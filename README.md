@@ -2,10 +2,10 @@
 
 Kit không gắn stack để team web, API, database, và mobile đạt Level 1–3 của playbook AI-Driven Development. Một agent mỗi repo: Claude Code, Codex, Kiro, hoặc Cursor.
 
-Không publish npm (`private: true`). Node 18+, không dependency. Cài từ git (repo private, máy chạy lệnh cần quyền đọc):
+Không publish npm (`private: true`). Node 18+, không dependency. Repo GitHub đang private, nên máy chạy lệnh cần quyền đọc `thiendev2109/specs-driven-kit`:
 
 ```bash
-npx --yes --package git+https://origin.cursor.com/git/shinz-nguyen/specs-driven-kit.git specs-driven-kit init --yes --tool claude --level 1
+npx --yes github:thiendev2109/specs-driven-kit init --yes --tool claude --level 1
 ```
 
 Sau init: điền `<BUILD_CMD>`, `<TEST_CMD>`, `<LINT_CMD>` trong file hướng dẫn, gán `<OWNER>`, xoá Examples không dùng. Đường dẫn module khác mặc định thì thêm `--module-paths web=src/web,backend=services/api`.
