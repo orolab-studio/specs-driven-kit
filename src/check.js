@@ -281,7 +281,7 @@ export function evaluate(dir) {
     const hits = text.match(/<[A-Z][A-Z0-9_]*>/g) || [];
     if (hits.length) unfilled.push(`${rel}: ${[...new Set(hits)].join(' ')}`);
   }
-  items.push(item('placeholders', unfilled.length === 0, unfilled[0] || 'filled', unfilled.join('; ')));
+  items.push(item('placeholders', unfilled.length === 0, unfilled.length ? 'placeholders' : 'filled', unfilled.join('; ')));
   const guard = read(dir, 'scripts/guard.sh');
   items.push(
     item(
@@ -300,7 +300,7 @@ export function evaluate(dir) {
   const boundaryEmpty = boundaryLine.trim() === '' || boundaryLine.includes('<');
   const boundary = boundarySuggestion(stack) || 'dependency-cruiser | lint-imports | deptrac | ArchUnit | go-arch-lint';
   items.push(item('boundary', true, 'scripts/commands.env', boundaryEmpty ? `warn: BOUNDARY_CMD empty. Suggested: ${boundary}` : ''));
-  const commandProblems = tools.filter((name) => !read(dir, commandRel(name, 'sdk')).includes('Slash: /sdk'));
+  const commandProblems = tools.filter((name) => !read(dir, commandRel(name, 'sdk')).includes('scripts/sdk status'));
   items.push(item('commands', commandProblems.length === 0, commandProblems[0] ? commandRel(commandProblems[0], 'sdk') : commandRel(tool, 'sdk')));
   for (const name of LEGACY_SKILLS) {
     if (exists(dir, path.join('skills', name, 'SKILL.md'))) {

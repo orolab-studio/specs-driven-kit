@@ -11,6 +11,7 @@ import {
 } from './constants.js';
 import { mergeSpec, parseBlocks, parseDelta } from './delta.js';
 import { writeFeatureMap } from './feature-map.js';
+import { readApproval } from './github.js';
 
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -135,13 +136,17 @@ function listedOwners(dir) {
 function approvalError(dir, proposal) {
   const raw = approvedBy(proposal);
   const name = normLogin(raw);
-  if (!name) return 'an owner adds the plan-approved label. Approved-by on the proposal is the local fallback';
-  if (isBotName(raw) || isBotName(name)) return `Approved-by ${raw} is not a human owner`;
   const owners = listedOwners(dir);
-  if (!owners.has(name)) {
+  if (name && (isBotName(raw) || isBotName(name))) return `Approved-by ${raw} is not a human owner`;
+  if (name && owners.has(name)) return '';
+  if (name && !owners.has(name)) {
     return `Approved-by ${raw} is not an owner in specs-driven/config.yaml or CODEOWNERS`;
   }
-  return '';
+  const github = readApproval(dir);
+  const actor = normLogin(github.actors?.['plan-approved'] || '');
+  if (github.labels?.includes('plan-approved') && actor && !isBotName(actor) && owners.has(actor)) return '';
+  const note = github.note || 'an owner adds the plan-approved label';
+  return `${note}. Approved-by on the proposal is the local fallback`;
 }
 
 export function planApproval(dir, proposal) {

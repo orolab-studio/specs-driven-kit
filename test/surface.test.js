@@ -65,7 +65,7 @@ test('setup detects the tool and stack, writes commands, and keeps edited comman
   assert.match(fs.readFileSync(path.join(dir, '.cursor/commands/sdk/new.md'), 'utf8'), /spec-change/);
   assert.match(fs.readFileSync(path.join(dir, '.github/workflows/agent-review.yml'), 'utf8'), /CURSOR_API_KEY/);
   assert.doesNotMatch(fs.readFileSync(path.join(dir, '.github/workflows/agent-ready.yml'), 'utf8'), /<CURSOR_AGENT_CMD>/);
-  assert.match(fs.readFileSync(path.join(dir, 'scripts/sdk'), 'utf8'), /npx --yes github:thiendev2109\/specs-driven-kit/);
+  assert.match(fs.readFileSync(path.join(dir, 'scripts/sdk'), 'utf8'), /github:thiendev2109\/specs-driven-kit#/);
   const check = run(['check', '--dir', dir]);
   assert.match(check.stdout, /WARN mutation/);
   assert.match(check.stdout, /firewall off/);

@@ -9,7 +9,8 @@ import { readConfig, selectedTools } from './config.js';
 import { packageRoot } from './constants.js';
 import { runDoctor } from './doctor.js';
 import { parseTools } from './layout.js';
-import { applyPlan, installGitHooks, parseAreas, parseModulePaths, planInit } from './scaffold.js';
+import { openDraft } from './github.js';
+import { applyPlan, installGitHooks, linkCodexPrompts, parseAreas, parseModulePaths, planInit } from './scaffold.js';
 import { detectTools } from './stack.js';
 import { renderStatus } from './status.js';
 import { applyChange, archiveChange, createChange, listChangeIds, validateChange, validateWorkspace } from './workspace.js';
@@ -19,6 +20,8 @@ const ALIASES = {
   init: 'setup',
   doctor: 'doctor',
   check: 'check',
+  phase: 'phase',
+  draft: 'draft',
   change: 'change',
   validate: 'validate',
   apply: 'apply',
@@ -102,6 +105,15 @@ function formatCheck(result) {
   return lines.join('\n');
 }
 
+function detectOwner(dir) {
+  const gh = spawnSync('gh', ['api', 'user', '--jq', '.login'], { cwd: dir, encoding: 'utf8', timeout: 4000 });
+  const login = (gh.stdout || '').trim();
+  if (gh.status === 0 && /^[A-Za-z0-9-]+$/.test(login)) return login;
+  const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: dir, encoding: 'utf8' });
+  const match = (remote.stdout || '').match(/github\.com[:/]([^/]+)\//);
+  return match && !match[1].includes('<') ? match[1] : '';
+}
+
 function applyRuleset(dir) {
   const config = readConfig(dir);
   if (!config || String(config.owner || '').includes('<')) {
@@ -167,7 +179,7 @@ export async function main(argv, io = {}) {
         areas: flags.areas ? parseAreas(flags.areas) : [],
         areasExplicit: Boolean(flags.areas),
         modules: parseModulePaths(flags['module-paths']),
-        owner: flags.owner,
+        owner: flags.owner || detectOwner(dir),
         force: Boolean(flags.force),
       });
       const results = await applyPlan(plan, {
@@ -179,16 +191,21 @@ export async function main(argv, io = {}) {
             ? async () => /^y(es)?$/i.test(await ask('Overwrite existing files? [y/N] '))
             : undefined,
       });
+      const pending = ['AGENTS.md', 'scripts/commands.env', 'GOVERNANCE.md', path.join('.github', 'CODEOWNERS')]
+        .map((rel) => (fs.existsSync(path.join(dir, rel)) ? fs.readFileSync(path.join(dir, rel), 'utf8') : ''))
+        .join('\n');
       const steps = flags['dry-run']
         ? ''
         : [
             'Next:',
-            '1. Fill <BUILD_CMD>, <TEST_CMD>, and <LINT_CMD> if they are still placeholders.',
-            '2. Set <OWNER> in GOVERNANCE.md and specs-driven/config.yaml.',
-            `3. ${hint}`,
-            '4. In the agent chat, type /sdk',
-            '5. bash scripts/sdk check',
-          ].join('\n');
+            /<(BUILD_CMD|TEST_CMD|LINT_CMD)>/.test(pending) ? 'Fill <BUILD_CMD>, <TEST_CMD>, and <LINT_CMD> if they are still placeholders.' : '',
+            /<OWNER>|<OWNER_GITHUB>/.test(pending) ? 'Set <OWNER> in GOVERNANCE.md and specs-driven/config.yaml.' : '',
+            hint,
+            'In the agent chat, type /sdk',
+            'bash scripts/sdk check',
+          ]
+            .filter(Boolean)
+            .join('\n');
       const hookNote = installGitHooks(dir, { dryRun: Boolean(flags['dry-run']) });
       const listed = results.map((item) => `${item.action} ${item.path}${item.note ? ` (${item.note})` : ''}`).join('\n');
       emit(stdout, flags, { ok: true, tool, hint, hooks: hookNote, results }, `${listed}\n${hookNote}${steps ? `\n${steps}` : ''}`);
@@ -204,6 +221,13 @@ export async function main(argv, io = {}) {
           ask: isTTY && !flags.yes ? ask : undefined,
           dir,
         });
+        if (tools.includes('codex') && isTTY && !flags.yes) {
+          const answer = await ask('Link .codex/prompts into ~/.codex/prompts? [y/N] ');
+          if (/^y(es)?$/i.test(answer)) {
+            const linked = linkCodexPrompts(dir);
+            stdout.write(linked.length ? `Linked ${linked.join(', ')}.\n` : 'Codex prompts were already linked.\n');
+          }
+        }
         if (isTTY && !flags.yes) {
           const answer = await ask('Apply the GitHub ruleset now? [y/N] ');
           if (/^y(es)?$/i.test(answer)) stdout.write(`${applyRuleset(dir)}\n`);
@@ -232,6 +256,27 @@ export async function main(argv, io = {}) {
         ask: isTTY && !flags.yes ? ask : undefined,
         dir,
       });
+    }
+
+    if (normalized === 'phase') {
+      const phase = id || '';
+      const file = path.join(dir, '.sdk', 'phase');
+      if (phase === 'ask') {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, 'ask\n');
+        stdout.write('phase ask\n');
+        return 0;
+      }
+      if (fs.existsSync(file)) fs.rmSync(file);
+      stdout.write('phase clear\n');
+      return 0;
+    }
+
+    if (normalized === 'draft') {
+      if (!id) throw new UsageError('Missing id.\nFix: sdk draft <id>');
+      const opened = openDraft(dir, id);
+      stdout.write(`${opened.message}\n`);
+      return opened.ok ? 0 : 1;
     }
 
     if (normalized === 'status') {

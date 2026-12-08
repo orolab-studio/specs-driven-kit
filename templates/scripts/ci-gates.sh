@@ -188,7 +188,7 @@ case "$part" in
   typecheck) run_typecheck || exit $? ;;
   test) run_test || exit $? ;;
   build) run_build || exit $? ;;
-  diff | mutation | trace | boundary | prune | all) ;;
+  diff | mutation | trace | boundary | prune | plan | all) ;;
   *)
     printf 'usage: ci-gates.sh [format|lint|typecheck|test|build|diff|mutation|trace|boundary|prune]\n' >&2
     exit 2
@@ -254,6 +254,48 @@ prune_report() {
 
 if [[ "$part" == prune ]]; then
   prune_report
+  exit 0
+fi
+
+plan_gate() {
+  local changes="$root/specs-driven/changes" change_dir id file failed=0 real=0 proposal
+  [[ -d "$changes" ]] || return 0
+  for change_dir in "$changes"/*; do
+    [[ -d "$change_dir" ]] || continue
+    id="$(basename "$change_dir")"
+    [[ "$id" == archive ]] && continue
+    real=0
+    while IFS= read -r file; do
+      [[ -f "$file" ]] || continue
+      if grep -q -E '<(OBSERVABLE_RESULT|TITLE|TRIGGER|RESPONSE|ONE_SENTENCE|PATH)>' "$file"; then
+        continue
+      fi
+      real=1
+      if grep -q '^### REQ-' "$file"; then
+        if ! grep -q -i '\bshall\b' "$file"; then
+          printf 'plan: %s missing shall\n' "$id" >&2
+          failed=1
+        fi
+        if ! grep -q -i -E '\b(when|if|while|where|unless|after|before)\b' "$file"; then
+          printf 'plan: %s has no trigger\n' "$id" >&2
+          failed=1
+        fi
+      fi
+    done < <(find "$change_dir" -type f -name '*.md')
+    [[ "$real" -eq 0 ]] && continue
+    proposal="$change_dir/proposal.md"
+    if [[ -f "$proposal" ]] && grep -q -E '^Risk:[[:space:]]*(med|high)[[:space:]]*$' "$proposal"; then
+      if ! grep -R -q -E '^Flag:[[:space:]]*(none|[A-Za-z0-9_-]+)[[:space:]]*$' "$change_dir"; then
+        printf 'plan: %s needs Flag: <name> or Flag: none\n' "$id" >&2
+        failed=1
+      fi
+    fi
+  done
+  [[ "$failed" -eq 0 ]]
+}
+
+if [[ "$part" == plan ]]; then
+  plan_gate || exit 1
   exit 0
 fi
 
@@ -325,10 +367,15 @@ else
       actor="$(actor_for tests-approved || true)"
       if has_label tests-approved && human_login "$actor"; then
         sha="${TESTS_APPROVED_SHA:-}"
-        if [[ -n "$sha" ]] && git cat-file -e "${sha}:${file}" 2>/dev/null; then
-          if ! git diff --quiet "$sha" HEAD -- "$file" && ! git cat-file -e "${base_commit}:${file}" 2>/dev/null; then
-            printf 'edited test after tests-approved: %s\n' "$file" >&2
-            printf 'Fix: revert the test or ask an owner to review the new diff\n' >&2
+        if [[ -n "$sha" ]]; then
+          if git cat-file -e "${sha}:${file}" 2>/dev/null; then
+            if ! git diff --quiet "$sha" HEAD -- "$file"; then
+              printf 'edited test after tests-approved: %s\n' "$file" >&2
+              printf 'Fix: revert the test or ask an owner to review the new diff\n' >&2
+              exit 1
+            fi
+          else
+            printf 'test added after tests-approved: %s\n' "$file" >&2
             exit 1
           fi
         fi
@@ -387,6 +434,14 @@ fi
 
 if [[ "$part" == all || "$part" == boundary ]]; then
   if [[ "${CI_LANE:-}" == hotfix ]]; then
+    if [[ -n "${LABEL_ACTORS:-}${GH_TOKEN:-}" ]]; then
+      load_review_state
+      if ! owner_login "$(actor_for hotfix || true)"; then
+        printf 'hotfix lane needs the hotfix label from an owner\n' >&2
+        printf 'Fix: an owner adds the hotfix label\n' >&2
+        exit 1
+      fi
+    fi
     printf 'notice: skip boundary (hotfix)\n'
   else
     boundary_cmd="${BOUNDARY_CMD:-$(read_env BOUNDARY_CMD)}"
@@ -408,6 +463,14 @@ if [[ -z "$mutation_min" || "$mutation_min" == "<MUTATION_MIN>" ]]; then
   mutation_min=70
 fi
 if [[ "${CI_LANE:-}" == hotfix && ("$part" == all || "$part" == mutation) ]]; then
+  if [[ -n "${LABEL_ACTORS:-}${GH_TOKEN:-}" ]]; then
+    load_review_state
+    if ! owner_login "$(actor_for hotfix || true)"; then
+      printf 'hotfix lane needs the hotfix label from an owner\n' >&2
+      printf 'Fix: an owner adds the hotfix label\n' >&2
+      exit 1
+    fi
+  fi
   printf 'notice: skip mutation (hotfix)\n'
   mutation_cmd=""
 fi
@@ -553,6 +616,9 @@ ac_in_title() {
   return 1
 }
 
+if [[ "$part" == all || "$part" == plan ]]; then
+  plan_gate || exit 1
+fi
 if [[ "$part" == all || "$part" == trace ]]; then
   trace_acs || exit 1
 fi

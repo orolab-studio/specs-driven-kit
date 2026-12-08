@@ -27,18 +27,87 @@ trim() {
   printf '%s' "$value"
 }
 
-relativize() {
-  local path
-  path="$(trim "$1")"
-  if [[ "$path" != /* ]]; then
-    printf '%s' "$path"
+repo_root() {
+  git rev-parse --show-toplevel 2>/dev/null || pwd
+}
+
+collapse_abs() {
+  local input="$1" part
+  local -a parts=() out=()
+  IFS=/ read -ra parts <<< "$input"
+  for part in "${parts[@]}"; do
+    [[ -z "$part" || "$part" == "." ]] && continue
+    if [[ "$part" == ".." ]]; then
+      [[ ${#out[@]} -eq 0 ]] && return 1
+      out=("${out[@]:0:${#out[@]}-1}")
+      continue
+    fi
+    out+=("$part")
+  done
+  local joined="" piece
+  for piece in "${out[@]}"; do
+    joined+="/${piece}"
+  done
+  printf '%s' "${joined:-/}"
+}
+
+follow_links() {
+  local path="$1" root="$2" depth="${3:-0}" name target rest
+  local -a parts=()
+  local i j current
+  [[ "$depth" -lt 12 ]] || return 1
+  [[ "$path" == "$root" || "$path" == "$root"/* ]] || return 1
+  [[ "$path" == "$root" ]] && { printf '%s' "$root"; return 0; }
+  IFS=/ read -ra parts <<< "${path#"$root"/}"
+  current="$root"
+  for i in "${!parts[@]}"; do
+    name="${parts[$i]}"
+    [[ -n "$name" ]] || continue
+    if [[ -L "$current/$name" ]]; then
+      target="$(readlink "$current/$name")"
+      [[ "$target" == /* ]] || target="$current/$target"
+      target="$(collapse_abs "$target")" || return 1
+      rest=""
+      for ((j = i + 1; j < ${#parts[@]}; j++)); do
+        rest+="/${parts[$j]}"
+      done
+      if [[ -n "$rest" ]]; then
+        target="$(collapse_abs "${target}${rest}")" || return 1
+      fi
+      follow_links "$target" "$root" $((depth + 1))
+      return $?
+    fi
+    current="$current/$name"
+  done
+  printf '%s' "$current"
+}
+
+normalize_repo_path() {
+  local raw root abs collapsed resolved
+  raw="$(trim "$1")"
+  [[ -n "$raw" ]] || return 0
+  root="$(repo_root)"
+  if [[ "$raw" == /* ]]; then
+    abs="$raw"
+  else
+    abs="$root/$raw"
+  fi
+  collapsed="$(collapse_abs "$abs")" || return 1
+  resolved="$(follow_links "$collapsed" "$root" 0)" || return 1
+  [[ "$resolved" == "$root" || "$resolved" == "$root"/* ]] || return 1
+  if [[ "$resolved" == "$root" ]]; then
+    printf ''
     return 0
   fi
-  local root
-  root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-  if [[ -n "$root" && "$path" == "$root"/* ]]; then
-    printf '%s' "${path#"$root"/}"
-    return 0
+  printf '%s' "${resolved#"$root"/}"
+}
+
+relativize() {
+  local path status
+  path="$(normalize_repo_path "$1")"
+  status=$?
+  if [[ "$status" -ne 0 ]]; then
+    block "escapes repo $1"
   fi
   printf '%s' "$path"
 }
@@ -240,6 +309,7 @@ change_approved() {
       return 0
     fi
   fi
+  load_pr_labels
   if has_label plan-approved; then
     actor="$(label_actor plan-approved || true)"
     if is_owner_login "$actor"; then
@@ -249,12 +319,54 @@ change_approved() {
   return 1
 }
 
+phase_is_ask() {
+  [[ "${SDK_PHASE:-}" == ask ]] && return 0
+  [[ -f .sdk/phase ]] || return 1
+  [[ "$(tr -d '[:space:]' < .sdk/phase)" == ask ]]
+}
+
 read_only_edit() {
-  [[ "${SDK_PHASE:-}" == ask ]] || return 0
+  phase_is_ask || return 0
   case "$1" in
     specs-driven/changes/_scratch | specs-driven/changes/_scratch/*) return 0 ;;
   esac
   block "read-only $1"
+}
+
+load_pr_labels() {
+  [[ -n "${PR_LABELS:-}" ]] && return 0
+  [[ "${SDK_SKIP_GH:-}" == 1 ]] && return 0
+  local cache=".sdk/label-cache" now mtime age json number labels repo events
+  mkdir -p .sdk 2>/dev/null || true
+  if [[ -f "$cache" ]]; then
+    now="$(date +%s)"
+    mtime="$(stat -c %Y "$cache" 2>/dev/null || echo 0)"
+    age="$((now - mtime))"
+    if [[ "$age" -lt 30 ]]; then
+      # shellcheck disable=SC1090
+      . "$cache"
+      return 0
+    fi
+  fi
+  if ! command -v gh >/dev/null 2>&1; then
+    GH_APPROVAL_NOTE="gh is not installed. Fix: install the GitHub CLI and run gh auth login"
+    return 0
+  fi
+  if ! json="$(gh pr view --json number,labels 2>/dev/null)"; then
+    GH_APPROVAL_NOTE="No pull request for this branch. Fix: /sdk:new"
+    return 0
+  fi
+  number="$(printf '%s' "$json" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s); process.stdout.write(String(j.number||""));})')"
+  labels="$(printf '%s' "$json" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s); process.stdout.write((j.labels||[]).map(l=>l.name).join(","));})')"
+  PR_LABELS="$labels"
+  LABEL_ACTORS=""
+  repo="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || true)"
+  if [[ -n "$repo" && -n "$number" ]]; then
+    events="$(gh api "repos/${repo}/issues/${number}/events" --jq '.[] | select(.event=="labeled") | "\(.label.name)=\(.actor.login)"' 2>/dev/null || true)"
+    LABEL_ACTORS="$(printf '%s\n' "$events" | awk -F= 'NF>=2 {a[$1]=$2} END {for (k in a) printf "%s=%s,", k, a[k]}')"
+  fi
+  export PR_LABELS LABEL_ACTORS
+  printf 'PR_LABELS=%q\nLABEL_ACTORS=%q\n' "$PR_LABELS" "$LABEL_ACTORS" > "$cache"
 }
 
 design=""
@@ -336,7 +448,7 @@ check_edit() {
   read_only_edit "$path"
   resolve_design
   if ! change_approved; then
-    block "not approved $path. Fix: an owner adds the plan-approved label"
+    block "not approved $path. ${GH_APPROVAL_NOTE:-Fix: an owner adds the plan-approved label}"
   fi
   if [[ -n "$design" && -f "$design" ]]; then
     if ! path_allowed "$path"; then
@@ -386,11 +498,15 @@ is_migrate_cmd() {
 }
 
 block_existing_test_args() {
-  local command="$1" token
+  local command="$1" token raw
+  raw="${command//\'/ }"
+  raw="${raw//\"/ }"
+  raw="${raw//\(/ }"
+  raw="${raw//\)/ }"
+  raw="${raw//,/ }"
   set -f
-  for token in $command; do
-    token="${token//\'/}"
-    token="${token//\"/}"
+  for token in $raw; do
+    [[ "$token" == /* || "$token" == */* || "$token" == *.* ]] || continue
     token="$(relativize "$token")"
     if is_test_path "$token" && [[ -e "$token" ]]; then
       block "test edit $token"
@@ -461,10 +577,7 @@ check_bash() {
   if is_agent_mode && [[ "$command" == *"Approved-by:"* ]]; then
     block "Approved-by change"
   fi
-  if [[ "$command" =~ (^|[[:space:]])sed[[:space:]] ]] && [[ "$command" =~ [[:space:]]-[A-Za-z]*i ]]; then
-    block_existing_test_args "$command"
-  fi
-  if [[ "$command" =~ (^|[[:space:];|&])(tee|rm|mv)([[:space:]]|$) ]] || [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+rm([[:space:]]|$) ]]; then
+  if [[ "$command" =~ (^|[[:space:];|&])(sed|tee|cp|rm|truncate|touch|mv|dd|python|python3|node|ruby|perl)([[:space:]]|$) ]] || [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+rm([[:space:]]|$) ]]; then
     block_existing_test_args "$command"
   fi
   if [[ "$command" =~ (^|[^0-9A-Za-z])(\>{1,2})[[:space:]]*([^[:space:];|&]+) ]]; then
@@ -483,6 +596,55 @@ check_bash() {
       block "non-local migration"
     fi
   fi
+  if bash_needs_allowlist && ! bash_is_readonly "$command"; then
+    if phase_is_ask; then
+      block "read-only command"
+    fi
+    block "not approved command. ${GH_APPROVAL_NOTE:-Fix: an owner adds the plan-approved label}"
+  fi
+}
+
+bash_segment_ok() {
+  local segment
+  segment="$(trim "$1")"
+  [[ -z "$segment" ]] && return 0
+  [[ "$segment" =~ ^(cat|ls|rg|grep|egrep|fgrep|echo|printf|pwd|head|tail|wc|true|false|git[[:space:]]+(status|diff|log|rev-parse|branch|show)|npm[[:space:]]+(test|run[[:space:]]+test)|pnpm[[:space:]]+(test|run[[:space:]]+test)|yarn[[:space:]]+test|pytest|go[[:space:]]+test|bash[[:space:]]+scripts/sdk([[:space:]].*)?)([[:space:]].*)?$ ]]
+}
+
+bash_is_readonly() {
+  local raw="$1" segment
+  raw="${raw//||/$'\n'}"
+  raw="${raw//&&/$'\n'}"
+  raw="${raw//;/$'\n'}"
+  raw="${raw//|/$'\n'}"
+  while IFS= read -r segment; do
+    bash_segment_ok "$segment" || return 1
+  done <<< "$raw"
+}
+
+has_open_change() {
+  local dir
+  for dir in specs-driven/changes/*; do
+    [[ -d "$dir" && -f "$dir/design.md" ]] || continue
+    [[ "$dir" == "specs-driven/changes/archive" ]] && continue
+    return 0
+  done
+  return 1
+}
+
+bash_needs_allowlist() {
+  phase_is_ask && return 0
+  has_open_change || return 1
+  local count
+  count="$(find specs-driven/changes -mindepth 2 -name design.md ! -path '*/archive/*' 2>/dev/null | wc -l | tr -d ' ')"
+  if [[ -z "${SPEC_CHANGE:-}" && "$count" != "1" ]]; then
+    return 0
+  fi
+  resolve_design
+  if change_approved; then
+    return 1
+  fi
+  return 0
 }
 
 check_patch() {

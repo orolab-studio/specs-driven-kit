@@ -17,10 +17,18 @@ function reportProject(dir, out) {
   out.write(`ssh-agent: ${ssh}\n`);
   const envFile = path.join(dir, 'scripts', 'commands.env');
   if (!fs.existsSync(envFile)) return;
-  const line = (fs.readFileSync(envFile, 'utf8').match(/^MUTATION_CMD=(.*)$/m) || [])[1] || '';
-  if (!line.trim() || line.includes('<')) {
-    const suggested = mutationSuggestion(detectStack(dir)) || 'see the comments in scripts/commands.env';
-    out.write(`warn: MUTATION_CMD empty. Suggested: ${suggested}\n`);
+  const envText = fs.readFileSync(envFile, 'utf8');
+  const envLines = envText.split('\n');
+  for (let index = 0; index < envLines.length; index += 1) {
+    const match = envLines[index].match(/^(FORMAT_CMD|LINT_CMD|TYPECHECK_CMD|TEST_CMD|BUILD_CMD|MUTATION_CMD)=(.*)$/);
+    if (!match || (match[2].trim() && !match[2].includes('<'))) continue;
+    const previous = envLines[index - 1] || '';
+    const suggested = previous.startsWith('# suggested')
+      ? previous.replace(/^# suggested[^:]*:\s*/, '')
+      : match[1] === 'MUTATION_CMD'
+        ? mutationSuggestion(detectStack(dir)) || 'see scripts/commands.env'
+        : '';
+    if (suggested) out.write(`warn: ${match[1]} empty. Suggested: ${suggested}\n`);
   }
 }
 

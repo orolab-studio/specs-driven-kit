@@ -3,7 +3,7 @@ description: Do the next step for the active change, or print status.
 ---
 <!-- specs-driven-kit:managed -->
 
-Slash: /sdk
+Slash: {{SLASH}}
 
 Run `bash scripts/sdk status` and follow the line that starts with `→`. Do not skip ahead.
 

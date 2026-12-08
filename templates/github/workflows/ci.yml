@@ -50,6 +50,8 @@ jobs:
       - name: dependency review
         if: (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && env.CI_LANE != 'hotfix'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+      - name: plan
+        run: bash scripts/ci-gates.sh plan
       - name: diff gates
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref && format('origin/{0}', github.event.pull_request.base.ref) || '' }}

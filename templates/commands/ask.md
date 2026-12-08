@@ -4,7 +4,9 @@ allowed-tools: Read, Grep, Glob, Bash(git status:*), Bash(git diff:*), Bash(git 
 ---
 <!-- specs-driven-kit:managed -->
 
-Slash: /sdk:ask
+Slash: {{SLASH}}
+
+Run `bash scripts/sdk phase ask` first. The guard reads `.sdk/phase`.
 
 Investigate the code and the specs. Compare options. Do not edit files and do not run write tools.
 

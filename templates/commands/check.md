@@ -3,7 +3,7 @@ description: Check the change, review it, and open or update the PR.
 ---
 <!-- specs-driven-kit:managed -->
 
-Slash: /sdk:check
+Slash: {{SLASH}}
 
 1. Run `bash scripts/sdk check <id> --trace`.
 2. Follow `skills/reviewer/SKILL.md`, including the PR evidence in that skill.

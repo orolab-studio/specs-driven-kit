@@ -57,10 +57,10 @@ export function mcpRel(tool) {
 
 export function invocationHint(tool) {
   assertTool(tool);
-  if (tool === 'codex') return 'Codex prompts are in .codex/prompts. If they do not load, copy them to ~/.codex/prompts. Then type /sdk.';
-  if (tool === 'kiro') return 'Kiro: .kiro/prompts (steering note .kiro/steering/sdk.md). Type /sdk.';
-  if (tool === 'cursor') return 'Cursor: /sdk';
-  return 'Claude Code: /sdk';
+  if (tool === 'codex') return 'Codex prompts are in .codex/prompts. Codex loads ~/.codex/prompts, and setup can link them.';
+  if (tool === 'kiro') return 'Kiro prompts: .kiro/prompts.';
+  if (tool === 'cursor') return 'Cursor commands: .cursor/commands.';
+  return 'Claude commands: .claude/commands.';
 }
 
 export function stripToBody(content) {

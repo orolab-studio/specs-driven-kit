@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseConfig, readConfig, writeConfig } from './config.js';
-import { AREA_SKILLS, AREAS, COMMANDS, CORE_SKILLS, DEFAULT_MODULES, MARKER, packageRoot } from './constants.js';
+import { AREA_SKILLS, AREAS, COMMANDS, CORE_SKILLS, MARKER, packageRoot } from './constants.js';
 import { renderFeatureMap } from './feature-map.js';
 import { claudePointer, invocationHint, kiroPointer, mcpRel, ruleRel, skillRoot, wrapInstruction, wrapRule } from './layout.js';
-import { detectStack, renderCommandsEnv } from './stack.js';
+import { detectModules, detectStack, renderCommandsEnv } from './stack.js';
 
 function readTemplate(rel) {
   return fs.readFileSync(path.join(packageRoot, 'templates', rel), 'utf8');
@@ -94,10 +95,72 @@ function mergeClaudeSettings(existingText, incomingText) {
   return { content: `${JSON.stringify(existing, null, 2)}\n` };
 }
 
+const GITIGNORE_LINES = ['.worktrees/', '.worktree.env', '.env', '.env.*', '!.env.example', '.local/', '.sdk/'];
+
+function slashFor(tool, name) {
+  if (tool === 'codex') return name === 'sdk' ? '/prompts:sdk' : `/prompts:sdk-${name}`;
+  if (tool === 'kiro') return name === 'sdk' ? '.kiro/prompts/sdk.md' : `.kiro/prompts/sdk-${name}.md`;
+  return name === 'sdk' ? '/sdk' : `/sdk:${name}`;
+}
+
+function withOwner(text, owner) {
+  if (!owner || String(owner).includes('<')) return text;
+  return text.replaceAll('<OWNER_GITHUB>', owner).replaceAll('<OWNER>', owner);
+}
+
+function fillCommands(text, envText) {
+  let next = text;
+  for (const key of ['BUILD_CMD', 'TEST_CMD', 'LINT_CMD']) {
+    const match = envText.match(new RegExp(`^${key}=(.*)$`, 'm'));
+    if (match && match[1] && !match[1].includes('<')) next = next.replaceAll(`<${key}>`, match[1]);
+  }
+  return next;
+}
+
+export function kitSha() {
+  const result = spawnSync('git', ['-C', packageRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
+  return result.status === 0 ? result.stdout.trim() : '';
+}
+
+function sdkWrapper(sha) {
+  return `#!/usr/bin/env bash
+KIT_SHA=${sha}
+if [[ -z "$KIT_SHA" ]]; then
+  printf 'specs-driven-kit SHA is not recorded. Fix: sdk setup\\n' >&2
+  exit 1
+fi
+if ! command -v npx >/dev/null 2>&1; then
+  printf 'npx is not installed. Fix: install Node.js 18+.\\n' >&2
+  exit 1
+fi
+if ! npx --yes "github:thiendev2109/specs-driven-kit#\${KIT_SHA}" "$@"; then
+  code=$?
+  printf 'Could not run specs-driven-kit@%s (exit %s). Check GitHub read access.\\n' "$KIT_SHA" "$code" >&2
+  exit "$code"
+fi
+`;
+}
+
+export function linkCodexPrompts(dir, home = os.homedir()) {
+  const source = path.join(dir, '.codex', 'prompts');
+  if (!fs.existsSync(source)) return [];
+  const dest = path.join(home, '.codex', 'prompts');
+  fs.mkdirSync(dest, { recursive: true });
+  const linked = [];
+  for (const name of fs.readdirSync(source)) {
+    const from = path.join(source, name);
+    const to = path.join(dest, name);
+    if (fs.existsSync(to)) continue;
+    fs.symlinkSync(from, to);
+    linked.push(name);
+  }
+  return linked;
+}
+
 function appendGitignore(existingText, incomingText) {
   if (!existingText) return { content: newline(incomingText) };
   const lines = existingText.split(/\r?\n/).map((line) => line.trim());
-  const wanted = ['.worktrees/', '.worktree.env'];
+  const wanted = GITIGNORE_LINES;
   const missing = wanted.filter((line) => {
     if (lines.includes(line)) return false;
     if (line === '.worktrees/' && lines.includes('.worktrees')) return false;
@@ -197,13 +260,15 @@ export function planInit(dir, options) {
       ? detected.areas
       : Object.keys(AREAS);
   const areas = [...new Set([...(existing?.areas || []), ...incomingAreas])];
-  const modules = { ...DEFAULT_MODULES, ...(existing?.modules || {}), ...(options.modules || {}) };
+  const modules = { ...detectModules(dir), ...(existing?.modules || {}), ...(options.modules || {}) };
   const owner = options.owner || existing?.owner || '<OWNER>';
-  const config = { tool: primary, tools, owner, areas, modules };
+  const sha = kitSha();
+  const config = { tool: primary, tools, owner, areas, modules, ...(sha ? { kit: sha } : {}) };
   const plan = [];
   const recipeAreas = options.areasExplicit ? options.areas : detected.areas;
   const skills = skillsFor(recipeAreas);
-  const instruction = readTemplate('instruction.md').replaceAll('{{SKILLS}}', skills.join(', '));
+  const commandsEnv = renderCommandsEnv(dir);
+  const instruction = fillCommands(readTemplate('instruction.md').replaceAll('{{SKILLS}}', skills.join(', ')), commandsEnv);
   pushFile(plan, dir, 'AGENTS.md', wrapInstruction('codex', instruction), { merge: 'instruction' });
   if (tools.includes('claude')) {
     pushFile(plan, dir, 'CLAUDE.md', claudePointer(), { merge: 'instruction' });
@@ -236,10 +301,10 @@ export function planInit(dir, options) {
     });
   }
   pushFile(plan, dir, path.join('specs-driven', 'config.yaml'), writeConfig(config), { merge: 'config' });
-  pushFile(plan, dir, path.join('specs-driven', 'PLAYBOOK.md'), readTemplate('PLAYBOOK.md'));
+  pushFile(plan, dir, path.join('specs-driven', 'PLAYBOOK.md'), withOwner(readTemplate('PLAYBOOK.md'), owner));
   pushFile(plan, dir, path.join('specs-driven', 'specs', '.gitkeep'), '\n');
   pushFile(plan, dir, path.join('specs-driven', 'changes', 'archive', '.gitkeep'), '\n');
-  pushFile(plan, dir, 'GOVERNANCE.md', fs.readFileSync(path.join(packageRoot, 'GOVERNANCE.md'), 'utf8'));
+  pushFile(plan, dir, 'GOVERNANCE.md', withOwner(fs.readFileSync(path.join(packageRoot, 'GOVERNANCE.md'), 'utf8'), owner));
   pushFile(plan, dir, path.join('.devcontainer', 'devcontainer.json'), readTemplate('devcontainer/devcontainer.json'));
   pushFile(plan, dir, path.join('.devcontainer', 'init-firewall.sh'), readTemplate('devcontainer/init-firewall.sh'), {
     executable: true,
@@ -249,7 +314,11 @@ export function planInit(dir, options) {
     const mcp = mcpRel(tool);
     if (mcp) pushFile(plan, dir, mcp, readTemplate('mcp/mcp.json'));
     for (const name of COMMANDS) {
-      pushFile(plan, dir, commandRel(tool, name), readTemplate(path.join('commands', `${name}.md`)));
+      let body = readTemplate(path.join('commands', `${name}.md`)).replaceAll('{{SLASH}}', slashFor(tool, name));
+      if (tool === 'codex') {
+        body += '\nCodex reads prompts from ~/.codex/prompts, not from the repo. setup links these files there when you answer yes.\n';
+      }
+      pushFile(plan, dir, commandRel(tool, name), body);
     }
   }
   if (tools.includes('kiro')) {
@@ -269,7 +338,7 @@ export function planInit(dir, options) {
   for (const script of ['guard.sh', 'ci-gates.sh', 'pre-commit.sh', 'notify.sh', 'worktree-new.sh', 'worktree-prune.sh']) {
     pushFile(plan, dir, path.join('scripts', script), readTemplate(path.join('scripts', script)));
   }
-  pushFile(plan, dir, path.join('scripts', 'sdk'), readTemplate(path.join('scripts', 'sdk')), { executable: true });
+  pushFile(plan, dir, path.join('scripts', 'sdk'), sdkWrapper(sha), { executable: true });
   pushFile(plan, dir, path.join('.githooks', 'pre-commit'), readTemplate(path.join('githooks', 'pre-commit')), {
     executable: true,
   });
@@ -278,7 +347,7 @@ export function planInit(dir, options) {
   });
   pushFile(plan, dir, '.gitleaks.toml', readTemplate('gitleaks.toml'));
   pushFile(plan, dir, 'lefthook.yml', readTemplate('lefthook.yml'));
-  pushFile(plan, dir, path.join('scripts', 'commands.env'), renderCommandsEnv(dir));
+  pushFile(plan, dir, path.join('scripts', 'commands.env'), commandsEnv);
   pushFile(plan, dir, ciWorkflowRel(dir), readTemplate(path.join('github', 'workflows', 'ci.yml')));
   const reviewName = primary === 'claude' ? 'agent-review.yml' : `agent-review-${primary}.yml`;
   const review = readTemplate(path.join('github', 'workflows', reviewName)).replaceAll('{{REVIEW_SKILL}}', 'skills/reviewer/SKILL.md');
@@ -292,7 +361,7 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('specs-driven', 'feature-map.md'), renderFeatureMap(dir));
   pushFile(plan, dir, path.join('specs-driven', 'agent-prompt.md'), readTemplate('agent-prompt.md'));
   pushFile(plan, dir, path.join('specs-driven', 'ruleset.json'), readTemplate('ruleset.json'));
-  pushFile(plan, dir, path.join('.github', 'CODEOWNERS'), readTemplate('github/CODEOWNERS'));
+  pushFile(plan, dir, path.join('.github', 'CODEOWNERS'), withOwner(readTemplate('github/CODEOWNERS'), owner));
   if (tools.includes('claude')) {
     pushFile(plan, dir, path.join('.claude', 'settings.json'), readTemplate(path.join('hooks', 'claude-settings.json')), {
       merge: 'claude-settings',

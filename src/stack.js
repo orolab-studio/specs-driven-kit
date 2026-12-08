@@ -1,5 +1,11 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEFAULT_MODULES } from './constants.js';
+
+function onPath(bin) {
+  return spawnSync('which', [bin], { encoding: 'utf8' }).status === 0;
+}
 
 function readJson(dir, rel) {
   const file = path.join(dir, rel);
@@ -58,6 +64,47 @@ export function mutationSuggestion(stack) {
   return '';
 }
 
+export function detectModules(dir) {
+  const modules = {};
+  const dirExists = (rel) => {
+    const full = path.join(dir, rel);
+    return fs.existsSync(full) && fs.statSync(full).isDirectory();
+  };
+  if (dirExists('src') && !dirExists('apps/web')) modules.web = 'src';
+  if (dirExists('src') && !dirExists('apps/api')) modules.backend = 'src';
+  if (!modules.web && dirExists('app') && !dirExists('apps/web')) modules.web = 'app';
+  if (!modules.backend && dirExists('app') && !dirExists('apps/api')) modules.backend = 'app';
+  if (dirExists('apps/web')) modules.web = 'apps/web';
+  if (dirExists('apps/api')) modules.backend = 'apps/api';
+  if (dirExists('db')) modules.db = 'db';
+  if (dirExists('apps/mobile')) modules.mobile = 'apps/mobile';
+  return { ...DEFAULT_MODULES, ...modules };
+}
+
+function textHas(dir, name, files) {
+  const needle = name.toLowerCase();
+  return files.some((rel) => {
+    const full = path.join(dir, rel);
+    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) return false;
+    const text = fs.readFileSync(full, 'utf8').toLowerCase();
+    let from = 0;
+    while (from < text.length) {
+      const at = text.indexOf(needle, from);
+      if (at === -1) return false;
+      const before = at === 0 ? '' : text[at - 1];
+      const after = text[at + needle.length] || '';
+      if (!/[a-z0-9_-]/i.test(before) && !/[a-z0-9_-]/i.test(after)) return true;
+      from = at + needle.length;
+    }
+    return false;
+  });
+}
+
+function commandLine(key, value, suggestion) {
+  if (value) return [`${key}=${value}`];
+  return [`# suggested ${key}: ${suggestion}`, `${key}=`];
+}
+
 export function boundarySuggestion(stack) {
   if (stack.kinds.includes('node')) return 'npx depcruise --validate .dependency-cruiser.cjs';
   if (stack.kinds.includes('python')) return 'lint-imports';
@@ -75,43 +122,77 @@ function scriptOr(scripts, name, command, fallback) {
 export function renderCommandsEnv(dir) {
   const stack = detectStack(dir);
   const scripts = stack.scripts || {};
+  const pyFiles = ['pyproject.toml', 'requirements.txt', 'requirements-dev.txt', 'setup.py'];
   let format = '<FORMAT_CMD>';
   let lint = '<LINT_CMD>';
   let typecheck = '<TYPECHECK_CMD>';
   let test = '<TEST_CMD>';
   let build = '<BUILD_CMD>';
+  const suggestions = {};
   if (stack.kinds.includes('node')) {
     format = scriptOr(scripts, 'format', 'npm run format', format);
     lint = scriptOr(scripts, 'lint', 'npm run lint', lint);
     test = scriptOr(scripts, 'test', 'npm test', test);
     build = scriptOr(scripts, 'build', 'npm run build', build);
-    if (stack.deps.typescript || scripts.typecheck) typecheck = scripts.typecheck ? 'npm run typecheck' : 'npx tsc --noEmit';
+    if (scripts.typecheck) typecheck = 'npm run typecheck';
+    else if (stack.deps.typescript || onPath('tsc')) typecheck = 'npx tsc --noEmit';
+    else {
+      typecheck = '';
+      suggestions.TYPECHECK_CMD = 'npx tsc --noEmit';
+    }
   } else if (stack.kinds.includes('python')) {
-    lint = 'ruff check .';
-    test = 'pytest';
-    typecheck = 'mypy .';
+    lint = textHas(dir, 'ruff', pyFiles) || onPath('ruff') ? 'ruff check .' : '';
+    typecheck = textHas(dir, 'mypy', pyFiles) || onPath('mypy') ? 'mypy .' : '';
+    test = textHas(dir, 'pytest', pyFiles) || onPath('pytest') ? 'pytest' : '';
+    if (!lint) suggestions.LINT_CMD = 'ruff check .';
+    if (!typecheck) suggestions.TYPECHECK_CMD = 'mypy .';
+    if (!test) suggestions.TEST_CMD = 'pytest';
+    format = '';
+    build = '';
   } else if (stack.kinds.includes('go')) {
-    lint = 'golangci-lint run';
-    test = 'go test ./...';
-    build = 'go build ./...';
+    lint = onPath('golangci-lint') ? 'golangci-lint run' : '';
+    test = onPath('go') ? 'go test ./...' : '';
+    build = onPath('go') ? 'go build ./...' : '';
+    if (!lint) suggestions.LINT_CMD = 'golangci-lint run';
+    if (!test) suggestions.TEST_CMD = 'go test ./...';
+    if (!build) suggestions.BUILD_CMD = 'go build ./...';
+    format = '';
   } else if (stack.kinds.includes('jvm')) {
     const gradle = has(dir, 'gradlew') || has(dir, 'build.gradle') || has(dir, 'build.gradle.kts');
-    test = gradle && !has(dir, 'pom.xml') ? './gradlew test' : 'mvn test';
-    build = gradle && !has(dir, 'pom.xml') ? './gradlew build' : 'mvn -DskipTests package';
+    const mvn = !gradle || has(dir, 'pom.xml');
+    if (mvn && (onPath('mvn') || has(dir, 'mvnw'))) {
+      test = 'mvn test';
+      build = 'mvn -DskipTests package';
+    } else if (onPath('gradle') || has(dir, 'gradlew')) {
+      test = './gradlew test';
+      build = './gradlew build';
+    } else {
+      test = '';
+      build = '';
+      suggestions.TEST_CMD = gradle ? './gradlew test' : 'mvn test';
+      suggestions.BUILD_CMD = gradle ? './gradlew build' : 'mvn -DskipTests package';
+    }
+    format = '';
+    lint = '';
+    typecheck = '';
   } else if (stack.kinds.includes('flutter')) {
-    test = 'flutter test';
-    build = 'flutter build';
-    lint = 'flutter analyze';
+    test = onPath('flutter') ? 'flutter test' : '';
+    build = onPath('flutter') ? 'flutter build' : '';
+    lint = onPath('flutter') ? 'flutter analyze' : '';
+    if (!test) suggestions.TEST_CMD = 'flutter test';
+    format = '';
   }
+  const filled = { FORMAT_CMD: format, LINT_CMD: lint, TYPECHECK_CMD: typecheck, TEST_CMD: test, BUILD_CMD: build };
+  const body = ['FORMAT_CMD', 'LINT_CMD', 'TYPECHECK_CMD', 'TEST_CMD', 'BUILD_CMD'].flatMap((key) => {
+    if (filled[key] === '' && suggestions[key]) return commandLine(key, '', suggestions[key]);
+    if (filled[key] === '') return [`${key}=`];
+    return [`${key}=${filled[key]}`];
+  });
   const mutation = mutationSuggestion(stack);
   const boundary = boundarySuggestion(stack);
   const lines = [
     '# Check mode only, for example `prettier --check`. Do not point this at a rewrite command.',
-    `FORMAT_CMD=${format}`,
-    `LINT_CMD=${lint}`,
-    `TYPECHECK_CMD=${typecheck}`,
-    `TEST_CMD=${test}`,
-    `BUILD_CMD=${build}`,
+    ...body,
     '# Optional. Not used by pre-commit. The command prints MUTATION_SCORE=<percent> or a trailing percent.',
     mutation ? `# suggested for this stack: ${mutation}` : '# JS: npx stryker run | Python: mutmut run | JVM: mvn org.pitest:pitest-maven:mutationCoverage | Go: go-mutesting ./...',
     'MUTATION_CMD=',

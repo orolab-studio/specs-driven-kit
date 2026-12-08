@@ -1,5 +1,9 @@
 .worktrees/
-.env
 .worktree.env
+.env
+.env.*
+!.env.example
+.local/
+.sdk/
 .npm-cache/
 .pnpm-store/

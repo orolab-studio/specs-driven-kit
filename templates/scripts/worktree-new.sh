@@ -32,9 +32,14 @@ fi
 dest="$root/.worktrees/$name"
 git worktree add -b "$name" "$dest"
 
-if [[ -f "$root/.env" && ! -f "$dest/.env" ]]; then
-  cp "$root/.env" "$dest/.env"
-fi
+shopt -s nullglob
+for envfile in "$root"/.env "$root"/.env.local "$root"/.env.*.local; do
+  [[ -f "$envfile" ]] || continue
+  if [[ ! -f "$dest/$(basename "$envfile")" ]]; then
+    cp "$envfile" "$dest/$(basename "$envfile")"
+  fi
+done
+shopt -u nullglob
 if [[ -f "$root/.env.example" && ! -f "$dest/.env.example" ]]; then
   cp "$root/.env.example" "$dest/.env.example"
 fi
