@@ -1,59 +1,123 @@
 # specs-driven-kit
 
-Stack-agnostic boilerplate for web, API, database, and mobile. One `init` installs L1–L8. One agent per repo: Claude Code, Codex, Kiro, or Cursor.
+Stack-agnostic kit for web, API, database, and mobile. One `setup` installs levels L1–L8. Drive the work from the agent chat.
 
-Not published to npm. Node 18+, no dependencies. The repo is private, so the machine running the command needs read access on GitHub:
+Not published to npm. Node 18+, no dependencies. The repo is private, so the machine needs read access on GitHub.
 
-## Requirements
+```bash
+npx --yes github:thiendev2109/specs-driven-kit setup --yes
+```
 
-Claude Code (or Codex, Kiro, or Cursor), git, and the GitHub CLI logged in (`gh auth login`). Also jq, gitleaks, and Lefthook (`brew install jq gitleaks lefthook` on macOS). `specs-driven-kit doctor` checks them and asks before installing. `--yes` installs on a terminal. CI and non-TTY runs never install. `doctor` exits non-zero while a required tool is missing.
+After that, `bash scripts/sdk` is the same CLI. Optional: `alias sdk='bash scripts/sdk'`.
+
+## Slash commands
+
+| Command | What it does |
+| --- | --- |
+| `/sdk` | Status, then the next step |
+| `/sdk:ask` | Read-only. Compare options. No edits |
+| `/sdk:new` | Plan (spec-change). Stops for `plan-approved` |
+| `/sdk:code` | Failing test, then implement |
+| `/sdk:check` | Gates, trace, reviewer, draft PR |
+| `/sdk:done` | Archive and refresh the feature map |
+
+## CLI
+
+| Command | What it does |
+| --- | --- |
+| `sdk setup` | Install, detect tools and stack, run doctor. On a TTY it asks before applying the ruleset |
+| `sdk check` | Repo, plan, and gate checks. `sdk check --prune` lists unused skills and MCP entries |
+
+`sdk` with no args prints those two lines and points at `/sdk`.
+
+## Approval
+
+An owner adds the GitHub label `plan-approved`. CI checks that the label actor is an owner in `specs-driven/config.yaml` or `CODEOWNERS`. A code-owner PR approval counts the same way. Agents cannot write `Approved-by`.
+
+`tests-approved` and `lint-config-approved` work the same way: a human owner adds the label. Tests added in the PR are frozen at that approval commit.
+
+## Levels
+
+| Level | What implements it | How to verify |
+| --- | --- | --- |
+| L1 Spec | `/sdk:new`, EARS deltas, `sdk check` | `sdk check` |
+| L2 Sandbox | Devcontainer, firewall opt-in, SSH opt-in, monthly prune | `sdk check` reports firewall and ssh-agent. `sdk check --prune` |
+| L3 Guard | `scripts/guard.sh` blocks source until `plan-approved`. Design globs and directories count | Edit a file outside the plan |
+| L4 Worktree | `scripts/worktree-new.sh` copies `.env`, sets a browser profile, writes `.worktree.env` | `bash scripts/worktree-new.sh <branch>` |
+| L5 Tests | `test-writer`, then `tests-approved` | CI diff gates |
+| L6 Mutation and trace | `MUTATION_CMD` warning and stack suggestion. Trace skips untouched templates | `bash scripts/ci-gates.sh mutation` |
+| L7 Notify and status | `notify.sh` on guard blocks and on stop. `/sdk` prints status. Cursor uses the `stop` hook | `/sdk` |
+| L8 Agent CI | Per-tool `agent-ready` / `agent-review`, feature flags, `BOUNDARY_CMD`, feature map, risk, hotfix lane | `sdk check` |
+
+## What setup detects
+
+Tools: `.claude/` or `CLAUDE.md`, `.cursor/`, `.codex/` or `AGENTS.md`, `.kiro/`. Nothing detected defaults to Claude. `--tool claude,codex` overrides detection. The first name is primary.
+
+Stack: `package.json`, Python, Go, JVM, Flutter, Android, iOS. Stack recipes (`add-web-page`, `add-api-endpoint`, `add-db-migration`, `add-mobile-screen`) install only for the detected stack, or for `--areas`. Re-run setup to add a newly relevant skill. It does not delete files you already have.
+
+`scripts/commands.env` is filled from the stack when the scripts exist. Empty `MUTATION_CMD` and `BOUNDARY_CMD` stay empty and `sdk check` warns with a suggestion (Stryker, mutmut, PIT, go-mutesting; dependency-cruiser, import-linter, deptrac, ArchUnit, go-arch-lint).
+
+## Skills
+
+| Skill or command | Purpose | Level |
+| --- | --- | --- |
+| `/sdk` | Next step and status | L7 |
+| `/sdk:ask` | Read-only explore | L2 |
+| `spec-change`, `/sdk:new` | Proposal, design, tasks, EARS delta, risk, feature flag | L1 |
+| `test-writer` | One new failing test | L5 |
+| `implementer`, `/sdk:code` | Code inside the design, tick tasks | L3 |
+| `reviewer`, `/sdk:check` | Blocking review, PR evidence, deep review when risk is high | L6 |
+| `/sdk:done` | Archive and feature map | L8 |
+| `fix` | Bugfix, or hotfix mode (`hotfix/` branch, fast CI) | L6 |
+| `parallel-batch` | Up to three approved worktrees | L4 |
+| `add-web-page`, `add-api-endpoint`, `add-db-migration`, `add-mobile-screen` | One stack recipe each | L1 |
+
+Old skills `debug-fix`, `hotfix`, and `pr-evidence` are folded into `fix` and `reviewer`. Setup does not delete them. `sdk check` says when they are safe to remove.
 
 ## Four layers
 
 | Layer | Tool | Blocks |
 | --- | --- | --- |
-| 1 Agent hooks | `.claude/settings.json` and the other tools' hook files | reading env files, `rm -rf`, force push, skipping git hooks |
-| 2 Git hooks | Lefthook | format, lint, type, test, and secrets before commit and push |
-| 3 CI | GitHub Actions | the same checks, plus build, Semgrep, and Dependency Review or OSV-Scanner |
-| 4 Merge policy | GitHub ruleset | merging before CI is green or without a human approval |
+| 1 Agent hooks | Each tool's hook file calls `scripts/guard.sh` | Env reads, `rm -rf`, force push, skipping hooks, source edits before approval |
+| 2 Git hooks | Lefthook | Format, lint, type, secrets. Pre-push runs tests |
+| 3 CI | GitHub Actions | The same checks, Semgrep, dependency review, diff gates, mutation, trace |
+| 4 Merge policy | GitHub ruleset | Merge before CI is green or without a human approval |
 
-CODEOWNERS forces an owner review on instruction, hook, workflow, and `specs-driven` config changes. CI rejects new linter suppression comments. OSV-Scanner is the documented alternative to Dependency Review. `require_last_push_approval` is false so a solo owner is not locked out.
+A `hotfix` label or `hotfix/*` branch skips mutation, boundary, Semgrep, dependency review, build, and typecheck. Gitleaks, format, lint, test, and diff gates still run.
 
-```bash
-npx --yes github:thiendev2109/specs-driven-kit init --yes --tool claude
-```
+`Risk: high` in the proposal needs an owner approval and a deep agent review. `Risk: med` needs a code owner. A med or high requirement needs `Flag: <name>` or `Flag: none`.
 
-`--yes` skips prompts. Without `--force`, existing files are kept. `--dry-run` only prints paths. `--areas` defaults to `web,backend,db,mobile`. `--tool` is one name, or a comma list (`claude,codex`). The first name is the primary agent. Instructions live in `AGENTS.md`. `CLAUDE.md` only imports `@AGENTS.md`. Skills live in `skills/` and are linked into each tool.
+## Auth for agent workflows
 
-After init, fill `<BUILD_CMD>`, `<TEST_CMD>`, and `<LINT_CMD>`, plus `scripts/commands.env`. Set `<OWNER>` and `<OWNER_GITHUB>`. `check` fails while those placeholders are still in the instruction file, governance, config, CODEOWNERS, the devcontainer, or `commands.env`.
+Generated for the primary tool. Actions are pinned to commit SHAs.
 
-Create `CLAUDE_CODE_OAUTH_TOKEN` with `claude setup-token` (Claude Pro, Max, Ultra, Team, or Enterprise) and store it as a repo secret. `agent-ready` and `agent-review` both use it. An API key is not the template default.
+| Tool | Review and implement | Secret | OIDC |
+| --- | --- | --- | --- |
+| Claude | `anthropics/claude-code-action` | `CLAUDE_CODE_OAUTH_TOKEN` | Set `anthropic_federation_rule_id`, `anthropic_organization_id`, and `anthropic_service_account_id`, and remove the OAuth token. Do not set both |
+| Codex | `openai/codex-action` then `codex exec` | `OPENAI_API_KEY` | `github-oidc: true` plus `identity-provider-id` and `service-account-id`. Do not also set the API key |
+| Cursor | `agent -p` (`cursor-agent` on older installs) | `CURSOR_API_KEY` | No headless OIDC |
+| Kiro | `kiro-cli chat --v3 --no-interactive` | `KIRO_API_KEY` | No OIDC |
 
-Apply the branch ruleset once, after replacing `<OWNER>` and `<REPO>`:
+`agent-ready` permissions: `contents: write` so the agent can push its own branch, `pull-requests: write`, `issues: write`. Claude and Codex also get `id-token: write` for the OIDC exchange. Review jobs are read-only except `pull-requests: write`.
+
+Codex prompts live in `.codex/prompts`. If the project does not load them, copy them to `~/.codex/prompts`. Kiro reads `.kiro/prompts` and `.kiro/steering/sdk.md`.
+
+## Sandbox
+
+The devcontainer does not mount an SSH agent. To opt in, set `sshAgent: opt-in` in `specs-driven/config.yaml` and mount `SSH_AUTH_SOCK`. The firewall stays off until `SDK_FIREWALL=1`. `sdk check` and `doctor` report both.
+
+Worktrees copy `.env` when it exists, keep a separate `BROWSER_PROFILE_DIR`, and write `PORT`, `DB_SCHEMA`, and `REDIS_PREFIX` to `.worktree.env`. `ci-gates.sh` and `pre-commit.sh` source that file. Apps read the same names from the environment (`process.env`, `os.environ`, `System.getenv`, `os.Getenv`).
+
+## Requirements
+
+Claude Code, Codex, Kiro, or Cursor, plus git and `gh auth login`. Also jq, gitleaks, and Lefthook. `doctor` checks them and asks before installing. `--yes` installs on a terminal. CI never installs.
+
+Apply the ruleset after the owner is set, or answer yes when setup asks:
 
 `gh api --method POST -H "Accept: application/vnd.github+json" repos/<OWNER>/<REPO>/rulesets --input specs-driven/ruleset.json`
 
-## What gets installed
-
-Instruction file, rules, skills, `specs-driven/` (plan, EARS, feature map), devcontainer, MCP, worktree scripts, `scripts/guard.sh`, Lefthook, CI, a ruleset sample, and the `agent-ready` and `agent-review` workflows. Details: [templates/PLAYBOOK.md](templates/PLAYBOOK.md). Ownership: [GOVERNANCE.md](GOVERNANCE.md).
-
-## PR review
-
-`.github/workflows/agent-review.yml` runs on every non-draft pull request (`opened`, `synchronize`, `ready_for_review`), before a human review. It reads the `reviewer` skill and the plan under `specs-driven/changes/`, then posts blocking comments only. It also answers `@claude` on PR comments. The same Claude step is installed for every `--tool`. Codex, Kiro, and Cursor do not get a separate review workflow. Actions are pinned to commit SHAs. Bedrock or Vertex is `use_bedrock` / `use_vertex` on the action and must not be combined with the OAuth token. Review job permissions: `contents: read`, `pull-requests: write`, `id-token: write`. `agent-ready` keeps `contents: write` so the agent can push its own branch. The devcontainer does not mount an SSH agent. Set `SDK_FIREWALL=1` to turn on the optional default-deny egress script.
-
-## Daily workflow
-
-issue → `change` → fill the plan (≤ 70 non-empty lines [estimate]) → `Approved-by` → failing tests → implement → review → CI → merge.
-
-| Command | What it does |
-| --- | --- |
-| `init` | Install everything |
-| `change <id> --capability <name>` | Proposal, design, tasks, delta |
-| `validate` / `apply` / `archive` | Check the plan, allow code, merge the spec |
-| `check` | List missing artifacts |
-| `doctor` | Check required CLIs and ask before installing |
-| `bash scripts/worktree-new.sh <branch>` | One task, one worktree |
+Details: [templates/PLAYBOOK.md](templates/PLAYBOOK.md). Ownership: [GOVERNANCE.md](GOVERNANCE.md).
 
 ## Compared with OpenSpec
 
-The proposal / design / tasks / delta / archive loop is inspired by [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT). This kit does not copy their source. It adds the internal L1–L8 playbook and EARS requirements (`REQ-`, `shall`, `AC-`). See [NOTICE.md](NOTICE.md).
+The proposal / design / tasks / delta / archive loop is inspired by [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT). This kit does not copy their source. It adds the L1–L8 playbook and EARS requirements (`REQ-`, `shall`, `AC-`). See [NOTICE.md](NOTICE.md).

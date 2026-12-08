@@ -4,7 +4,7 @@ Owner: `<OWNER>`. The owner reviews every PR that changes instructions, rules, s
 
 One primary agent (owner-approved). Additional tools are allowed. `specs-driven/config.yaml` lists them; the first entry is the primary.
 
-Add a tool with `specs-driven-kit init --yes --tool <name>`. `--force` replaces the list. Delete that tool's hook files when you drop it. Keep the root `AGENTS.md` and `skills/`.
+Add a tool with `sdk setup --yes --tool <name>`. `--force` replaces the list. Delete that tool's hook files when you drop it. Keep the root `AGENTS.md` and `skills/`.
 
 | Tool | Delete |
 | --- | --- |
