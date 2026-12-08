@@ -217,7 +217,7 @@ export function planInit(dir, options) {
   );
   pushFile(plan, dir, path.join('.github', 'workflows', 'agent-review.yml'), review);
   const agentRun = agentStep(primary);
-  const workflow = readTemplate(path.join('github', 'workflows', 'agent-ready.yml')).replace('{{AGENT_RUN}}', agentRun);
+  const workflow = readTemplate(path.join('github', 'workflows', 'agent-ready.yml')).replace(/[ \t]*# \{\{AGENT_RUN\}\}/, agentRun.trimEnd());
   pushFile(plan, dir, path.join('.github', 'workflows', 'agent-ready.yml'), workflow);
   pushFile(plan, dir, path.join('specs-driven', 'feature-map.md'), readTemplate('feature-map.md'));
   pushFile(plan, dir, path.join('specs-driven', 'agent-prompt.md'), readTemplate('agent-prompt.md'));

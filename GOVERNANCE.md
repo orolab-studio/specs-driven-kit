@@ -4,13 +4,13 @@ Owner: `<OWNER>`. The owner reviews every PR that changes instructions, rules, s
 
 One primary agent (owner-approved). Additional tools are allowed. `specs-driven/config.yaml` lists them; the first entry is the primary.
 
-Add a tool with `specs-driven-kit init --yes --tool <name>`. `--force` replaces the list. Delete a tool's hook files when you drop it:
+Add a tool with `specs-driven-kit init --yes --tool <name>`. `--force` replaces the list. Delete that tool's hook files when you drop it. Keep the root `AGENTS.md` and `skills/`.
 
 | Tool | Delete |
 | --- | --- |
 | Claude Code | `CLAUDE.md`, `.claude/` |
-| Codex | root `AGENTS.md`, `.agents/`, and `AGENTS.md` in each module |
-| Cursor | root `AGENTS.md`, `.cursor/` |
+| Codex | `.codex/`, `.agents/`, and `AGENTS.md` inside modules |
+| Cursor | `.cursor/` |
 | Kiro | `.kiro/` |
 
 Three layers: org (these rules), repo (files in git), personal (`~/.specs-driven-kit/`). Personal config may add skills or reminders. It must not disable the guard, CI, `Approved-by`, or loosen the ruleset. On conflict, the repo wins and cannot weaken the org rules.

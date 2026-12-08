@@ -270,12 +270,17 @@ check_bash() {
   if [[ "$command" =~ --no-verify ]] || [[ "$command" =~ (^|[[:space:]])(LEFTHOOK|HUSKY)=0([[:space:]]|$) ]] || [[ "$command" =~ core\.hooksPath ]]; then
     block "hook bypass"
   fi
-  if [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+push[[:space:]] ]] && [[ "$command" =~ (^|[[:space:]])(--force|--force-with-lease|-f)([[:space:]]|$) ]]; then
-    local branch
-    branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-    if [[ "$command" =~ (^|[[:space:]])(main|master)([[:space:]]|$) || "$branch" == main || "$branch" == master ]]; then
+  if [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+push([[:space:]]|$) ]]; then
+    if [[ "$command" =~ (^|[[:space:]])(--force|--force-with-lease)([[:space:]]|$) ]]; then
       block "force push"
     fi
+    set -f
+    for token in $command; do
+      if [[ "$token" == -* && "$token" != --* && "$token" == *f* ]]; then
+        block "force push"
+      fi
+    done
+    set +f
   fi
   if [[ "$command" =~ (^|[;&|[:space:]])(printenv)([[:space:]]|$) ]] || [[ "$command" =~ (^|[;&|])[[:space:]]*env[[:space:]]*$ ]] || [[ "$command" =~ (^|[;&|])[[:space:]]*env[[:space:]]*\| ]]; then
     block "secret read"

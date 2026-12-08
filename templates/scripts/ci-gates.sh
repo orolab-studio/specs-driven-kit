@@ -251,9 +251,19 @@ else
     printf '%s\n' "$mutation_out" >&2
     exit 1
   }
+  score=""
   score_regex="${MUTATION_SCORE_REGEX:-$(read_env MUTATION_SCORE_REGEX)}"
   if [[ -n "$score_regex" && "$score_regex" != "<MUTATION_SCORE_REGEX>" ]]; then
-    score="$(printf '%s\n' "$mutation_out" | grep -oE "$score_regex" | tail -n 1 || true)"
+    while IFS= read -r line; do
+      if [[ "$line" =~ $score_regex ]]; then
+        if [[ -n "${BASH_REMATCH[1]:-}" ]]; then
+          score="${BASH_REMATCH[1]}"
+        else
+          score="${BASH_REMATCH[0]}"
+        fi
+      fi
+    done <<< "$mutation_out"
+    score="${score%%%}"
   else
     score="$(printf '%s\n' "$mutation_out" | sed -n 's/.*MUTATION_SCORE=\([0-9][0-9.]*\).*/\1/p' | tail -n 1)"
   fi

@@ -9,7 +9,8 @@ const absent = (bin) => bin === 'git' || bin === 'gh';
 
 test('install hints follow the OS package manager', () => {
   assert.match(installCommand('jq', 'darwin'), /brew install jq/);
-  assert.match(installCommand('gitleaks', 'linux'), /gitleaks/);
+  assert.match(installCommand('gitleaks', 'linux'), /apt-get install -y gitleaks/);
+  assert.match(installCommand('lefthook', 'linux'), /apt-get install -y lefthook/);
   assert.match(installCommand('gh', 'win32'), /winget install/);
 });
 

@@ -256,6 +256,14 @@ test('guard relativizes absolute paths and blocks shell bypasses', () => {
   const forced = bash(guard, ['bash', 'git push --force origin main'], { cwd: dir });
   assert.equal(forced.status, 1);
   assert.match(forced.stderr, /force push/);
+  assert.equal(git(['checkout', '-b', 'feature-a']).status, 0);
+  const leased = bash(guard, ['bash', 'git push --force-with-lease origin feature-a'], { cwd: dir });
+  assert.equal(leased.status, 1);
+  assert.match(leased.stderr, /force push/);
+  const clustered = bash(guard, ['bash', 'git push -uf origin feature-a'], { cwd: dir });
+  assert.equal(clustered.status, 1);
+  const plainPush = bash(guard, ['bash', 'git push -u origin feature-a'], { cwd: dir });
+  assert.equal(plainPush.status, 0, plainPush.stderr);
 
   const patch = bash(guard, ['codex'], {
     cwd: dir,

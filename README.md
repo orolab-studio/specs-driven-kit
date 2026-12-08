@@ -13,9 +13,9 @@ Claude Code (or Codex, Kiro, or Cursor), git, and the GitHub CLI logged in (`gh 
 | Layer | Tool | Blocks |
 | --- | --- | --- |
 | 1 Agent hooks | `.claude/settings.json` and the other tools' hook files | reading env files, `rm -rf`, force push, skipping git hooks |
-| 2 Git hooks | Lefthook | format, lint, type, and secrets before commit; tests before push |
-| 3 CI | GitHub Actions | the same checks plus build, Semgrep, and Dependency Review |
-| 4 Merge policy | GitHub ruleset | merge before CI is green or without a human approval |
+| 2 Git hooks | Lefthook | format, lint, type, test, and secrets before commit and push |
+| 3 CI | GitHub Actions | the same checks, plus build, Semgrep, and Dependency Review or OSV-Scanner |
+| 4 Merge policy | GitHub ruleset | merging before CI is green or without a human approval |
 
 CODEOWNERS forces an owner review on instruction, hook, workflow, and `specs-driven` config changes. CI rejects new linter suppression comments. OSV-Scanner is the documented alternative to Dependency Review. `require_last_push_approval` is false so a solo owner is not locked out.
 

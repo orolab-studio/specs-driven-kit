@@ -143,6 +143,11 @@ test('mutation score is enforced and is not part of pre-commit', () => {
   assert.match(low.stderr, /below 70/);
   const high = run(dir, { MUTATION_CMD: "printf '%s\\n' 'Mutation score: 82%' '100% processed'" });
   assert.equal(high.status, 0, high.stderr);
+  const custom = run(dir, {
+    MUTATION_CMD: "printf '%s\\n' '100% processed' 'Mutation score: 81%'",
+    MUTATION_SCORE_REGEX: 'Mutation score: ([0-9.]+)%',
+  });
+  assert.equal(custom.status, 0, custom.stderr);
   const skipped = run(dir, { MUTATION_CMD: '<MUTATION_CMD>' });
   assert.equal(skipped.status, 0, skipped.stderr);
   assert.match(skipped.stdout, /skip mutation/);

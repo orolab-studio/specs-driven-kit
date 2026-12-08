@@ -44,7 +44,7 @@ Cursor: `.cursor/hooks.json` runs the guard on `beforeShellExecution`, `beforeRe
 
 Instructions live in `AGENTS.md`. `CLAUDE.md` only imports `@AGENTS.md`. Kiro gets a pointer. Codex and Cursor read `AGENTS.md`. Skills live in `skills/` and are linked into each tool. `scripts/guard.sh` is shared; each tool only adds its hook file.
 
-Four layers: agent hooks, Lefthook, CI, and the GitHub ruleset. Hooks block env reads, `rm -rf`, force-push to `main`/`master`, and hook bypasses (`--no-verify`, `LEFTHOOK=0`, `HUSKY=0`, `core.hooksPath`). The agent cannot edit `scripts/`, hook settings, `specs-driven/config.yaml`, CODEOWNERS, or workflows, and cannot change `Approved-by`.
+Four layers: agent hooks, Lefthook, CI, and the GitHub ruleset. Hooks block env reads, `rm -rf`, force push (`--force`, `-f`, `--force-with-lease`), and hook bypasses (`--no-verify`, `LEFTHOOK=0`, `HUSKY=0`, `core.hooksPath`). The agent cannot edit `scripts/`, hook settings, `specs-driven/config.yaml`, CODEOWNERS, or workflows, and cannot change `Approved-by`.
 
 In a git repo, `init` runs `lefthook install` when `lefthook` or `npx --no-install lefthook` is already available. Otherwise it sets `core.hooksPath=.githooks`. Pre-commit runs format, lint, and typecheck (check mode, staged files in `$STAGED_FILES`) plus `gitleaks git --staged`. Pre-push runs tests. Empty commands print `notice: skip` and do not fail. A missing gitleaks binary fails the commit, unless `SDK_SKIP_GITLEAKS=1`. CI uses pinned `gitleaks/gitleaks-action`, Semgrep `p/default`, and `dependency-review-action` on pull requests (OSV-Scanner is the alternative). `.gitleaks.toml` enables the default rules.
 

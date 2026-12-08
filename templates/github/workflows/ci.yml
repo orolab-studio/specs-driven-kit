@@ -35,10 +35,11 @@ jobs:
         run: bash scripts/ci-gates.sh test
       - name: build
         run: bash scripts/ci-gates.sh build
+      # semgrep 1.188.0. `semgrep ci` with p/default. OSV-Scanner can replace dependency-review-action.
       - name: semgrep
-        uses: semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
-        with:
-          config: p/default
+        run: |
+          python3 -m pip install --disable-pip-version-check "semgrep==1.188.0"
+          semgrep ci --config p/default
       - name: dependency review
         if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1

@@ -154,7 +154,9 @@ export function evaluate(dir) {
       'ci',
       ci.includes('ci-gates.sh') &&
         ci.includes('gitleaks/gitleaks-action') &&
-        ci.includes('semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d') &&
+        ci.includes('semgrep ci') &&
+        ci.includes('p/default') &&
+        ci.includes('semgrep==1.188.0') &&
         ci.includes('actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec') &&
         ci.includes('permissions:'),
       '.github/workflows/ci.yml',
