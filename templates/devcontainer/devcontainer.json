@@ -1,6 +1,7 @@
 {
   "name": "<REPO_NAME>",
   "image": "<CI_IMAGE>",
+  "workspaceFolder": "/workspaces/<REPO_NAME>",
   "postCreateCommand": "<INSTALL_CMD>",
   "forwardPorts": [],
   "remoteEnv": {

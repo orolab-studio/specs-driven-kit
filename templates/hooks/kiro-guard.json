@@ -1,0 +1,6 @@
+{
+  "name": "specs-driven-guard",
+  "description": "Gọi scripts/guard.sh. Schema hook Kiro có thể khác; đối chiếu docs Kiro trước khi bật.",
+  "when": "preToolUse",
+  "then": "bash scripts/guard.sh kiro"
+}

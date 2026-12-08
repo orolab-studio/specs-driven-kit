@@ -53,7 +53,6 @@ export function parseConfig(text) {
 export function writeConfig(config) {
   const lines = [
     'schema: level-up',
-    `level: ${config.level}`,
     `tool: ${config.tool}`,
     `owner: ${JSON.stringify(config.owner)}`,
     'areas:',

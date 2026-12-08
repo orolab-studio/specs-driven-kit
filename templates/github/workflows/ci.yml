@@ -1,0 +1,21 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: fetch base
+        if: github.base_ref != ''
+        run: git fetch origin ${{ github.base_ref }}
+      - name: gates
+        env:
+          BASE_REF: origin/${{ github.base_ref || 'main' }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: bash scripts/ci-gates.sh

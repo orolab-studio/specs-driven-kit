@@ -16,48 +16,39 @@ function read(dir, rel) {
   return fs.readFileSync(file, 'utf8');
 }
 
-function item(level, id, ok, rel, detail) {
-  return { level, id, ok, path: rel || '', detail: detail || '' };
+function item(id, ok, rel, detail) {
+  return { id, ok, path: rel || '', detail: detail || '' };
 }
 
-export function evaluate(dir, barOverride) {
+export function evaluate(dir) {
   const config = readConfig(dir);
   const items = [];
   if (!config) {
-    items.push(item(1, 'config', false, `${WORKSPACE}/config.yaml`, 'chưa init'));
-    return { ok: false, level: 0, bar: barOverride || 1, tool: null, items };
+    items.push(item('config', false, `${WORKSPACE}/config.yaml`, 'chưa init'));
+    return { ok: false, tool: null, items };
   }
-  const bar = barOverride || config.level || 1;
   const tool = config.tool;
   const instruction = instructionRel(tool);
   const instructionText = read(dir, instruction);
-  items.push(item(1, 'instruction', instructionText.includes(MARKER), instruction));
+  const playbook = read(dir, path.join(WORKSPACE, 'PLAYBOOK.md'));
+  items.push(item('instruction', instructionText.includes(MARKER), instruction));
 
   const areas = config.areas?.length ? config.areas : [];
-  if (areas.length === 0) items.push(item(1, 'rules', false, '', 'config không có areas'));
+  if (areas.length === 0) items.push(item('rules', false, '', 'config không có areas'));
   for (const area of areas) {
     const rel = ruleRel(tool, area, { ...DEFAULT_MODULES, ...(config.modules || {}) });
     const text = read(dir, rel);
-    items.push(
-      item(1, `rule:${area}`, text.includes(MARKER) && text.includes('Lỗi cần chặn'), rel),
-    );
+    items.push(item(`rule:${area}`, text.includes(MARKER) && text.includes('Lỗi cần chặn'), rel));
   }
 
-  const changeSkill = path.join(skillRoot(tool), 'spec-change', 'SKILL.md');
-  const tests = path.join(skillRoot(tool), 'write-tests', 'SKILL.md');
-  items.push(item(1, 'skill:spec-change', read(dir, changeSkill).includes('name: spec-change'), changeSkill));
-  items.push(item(1, 'skill:write-tests', read(dir, tests).includes('name: write-tests'), tests));
-  items.push(item(1, 'playbook', exists(dir, path.join(WORKSPACE, 'PLAYBOOK.md')), `${WORKSPACE}/PLAYBOOK.md`));
+  for (const name of ['spec-change', 'write-tests', 'test-writer', 'implementer', 'reviewer']) {
+    const rel = path.join(skillRoot(tool), name, 'SKILL.md');
+    items.push(item(`skill:${name}`, read(dir, rel).includes(`name: ${name}`), rel));
+  }
+  items.push(item('playbook', playbook.includes('Approved-by') && playbook.includes('Tier'), `${WORKSPACE}/PLAYBOOK.md`));
   const governance = read(dir, 'GOVERNANCE.md');
-  items.push(
-    item(
-      1,
-      'governance',
-      governance.includes('Đúng một agent') && governance.includes('DATA'),
-      'GOVERNANCE.md',
-    ),
-  );
-  items.push(item(1, 'workspace', exists(dir, path.join(WORKSPACE, 'changes')), `${WORKSPACE}/changes`));
+  items.push(item('governance', governance.includes('Đúng một agent') && governance.includes('DATA') && governance.includes('personal'), 'GOVERNANCE.md'));
+  items.push(item('workspace', exists(dir, path.join(WORKSPACE, 'changes')), `${WORKSPACE}/changes`));
 
   const managedInstructions = [
     ['claude', 'CLAUDE.md'],
@@ -66,38 +57,46 @@ export function evaluate(dir, barOverride) {
   ].filter(([, rel]) => read(dir, rel).includes(MARKER));
   const expected = tool === 'kiro' ? 'kiro' : tool === 'claude' ? 'claude' : 'agents';
   const extra = managedInstructions.filter(([name]) => name !== expected);
-  items.push(
-    item(
-      1,
-      'one-agent',
-      managedInstructions.length === 1 && extra.length === 0,
-      managedInstructions.map(([, rel]) => rel).join(', '),
-      extra.length ? 'còn file hướng dẫn của tool khác' : '',
-    ),
-  );
+  items.push(item('one-agent', managedInstructions.length === 1 && extra.length === 0, managedInstructions.map(([, rel]) => rel).join(', ')));
 
   const devcontainer = read(dir, path.join('.devcontainer', 'devcontainer.json'));
-  items.push(item(2, 'devcontainer', devcontainer.includes('<CI_IMAGE>'), '.devcontainer/devcontainer.json'));
+  items.push(item('devcontainer', devcontainer.includes('<CI_IMAGE>') && devcontainer.includes('workspaceFolder'), '.devcontainer/devcontainer.json'));
   const mcp = mcpRel(tool);
-  if (mcp) {
-    items.push(item(2, 'mcp', exists(dir, mcp) && read(dir, mcp).includes('mcpServers'), mcp));
-  } else {
-    const policy = read(dir, path.join(WORKSPACE, 'PLAYBOOK.md'));
-    items.push(item(2, 'mcp', policy.includes('codex mcp'), `${WORKSPACE}/PLAYBOOK.md`));
-  }
-  const secretBlob = [devcontainer, mcp ? read(dir, mcp) : ''].join('\n');
-  items.push(item(2, 'secrets', !SECRET.test(secretBlob), '', SECRET.test(secretBlob) ? 'thấy pattern secret' : ''));
+  if (mcp) items.push(item('mcp', exists(dir, mcp) && read(dir, mcp).includes('mcpServers'), mcp));
+  else items.push(item('mcp', playbook.includes('codex mcp'), `${WORKSPACE}/PLAYBOOK.md`));
+  const secretBlob = [devcontainer, mcp ? read(dir, mcp) : '', read(dir, path.join('.github', 'workflows', 'agent-ready.yml'))].join('\n');
+  items.push(item('secrets', !SECRET.test(secretBlob), '', SECRET.test(secretBlob) ? 'thấy pattern secret' : ''));
 
   const pr =
     exists(dir, path.join('.github', 'PULL_REQUEST_TEMPLATE.md')) ||
     exists(dir, path.join('.github', 'PULL_REQUEST_TEMPLATE', 'specs-driven.md'));
-  items.push(item(3, 'pr-template', pr, '.github/PULL_REQUEST_TEMPLATE.md'));
+  items.push(item('pr-template', pr, '.github/PULL_REQUEST_TEMPLATE.md'));
 
-  const relevant = items.filter((entry) => entry.level <= bar);
-  const ok = relevant.every((entry) => entry.ok);
-  let achieved = 0;
-  for (const level of [1, 2, 3]) {
-    if (items.filter((entry) => entry.level <= level).every((entry) => entry.ok)) achieved = level;
+  items.push(item('worktree-new', exists(dir, 'scripts/worktree-new.sh'), 'scripts/worktree-new.sh'));
+  items.push(item('worktree-prune', exists(dir, 'scripts/worktree-prune.sh'), 'scripts/worktree-prune.sh'));
+  items.push(item('worktree-doc', playbook.includes('.worktrees'), `${WORKSPACE}/PLAYBOOK.md`));
+
+  items.push(item('guard', read(dir, 'scripts/guard.sh').includes('outside plan'), 'scripts/guard.sh'));
+  items.push(item('pre-commit', exists(dir, 'lefthook.yml') && exists(dir, 'scripts/pre-commit.sh'), 'lefthook.yml'));
+  items.push(item('ci', read(dir, '.github/workflows/ci.yml').includes('ci-gates.sh'), '.github/workflows/ci.yml'));
+  items.push(item('ci-gates', read(dir, 'scripts/ci-gates.sh').includes('gitleaks') && read(dir, 'scripts/ci-gates.sh').includes('eslint-disable'), 'scripts/ci-gates.sh'));
+  items.push(item('ruleset', read(dir, `${WORKSPACE}/ruleset.json`).includes('pull_request'), `${WORKSPACE}/ruleset.json`));
+  if (tool === 'claude') {
+    items.push(item('hooks', read(dir, '.claude/settings.json').includes('scripts/guard.sh'), '.claude/settings.json'));
+  } else if (tool === 'kiro') {
+    items.push(item('hooks', read(dir, '.kiro/hooks/guard.json').includes('scripts/guard.sh'), '.kiro/hooks/guard.json'));
+  } else {
+    items.push(item('hooks', playbook.includes('không ship file hook'), `${WORKSPACE}/PLAYBOOK.md`));
   }
-  return { ok, level: achieved, bar, tool, items };
+
+  items.push(item('notify', exists(dir, 'scripts/notify.sh'), 'scripts/notify.sh'));
+  items.push(item('draft-pr', playbook.includes('draft'), `${WORKSPACE}/PLAYBOOK.md`));
+
+  const agent = read(dir, '.github/workflows/agent-ready.yml');
+  items.push(item('agent-ready', agent.includes('agent-ready') && agent.includes('id-token: write') && !agent.includes('gh pr merge'), '.github/workflows/agent-ready.yml'));
+  items.push(item('feature-map', exists(dir, `${WORKSPACE}/feature-map.md`), `${WORKSPACE}/feature-map.md`));
+  items.push(item('agent-prompt', read(dir, `${WORKSPACE}/agent-prompt.md`).includes('DATA'), `${WORKSPACE}/agent-prompt.md`));
+
+  const ok = items.every((entry) => entry.ok);
+  return { ok, tool, items };
 }

@@ -60,14 +60,8 @@ export function planInit(dir, options) {
   }
   const areas = [...new Set([...(existing?.areas || []), ...options.areas])];
   const modules = { ...DEFAULT_MODULES, ...(existing?.modules || {}), ...options.modules };
-  const raiseLevel = !existing || options.force;
-  const level = raiseLevel ? Math.max(existing?.level || 0, options.level) : existing.level;
   const owner = options.owner || existing?.owner || '<OWNER>';
-  const config = { level, tool: options.tool, owner, areas, modules };
-  let note = '';
-  if (existing && !options.force && options.level > existing.level) {
-    note = `config.yaml giữ level ${existing.level}. Thêm --force để ghi level ${options.level}.`;
-  }
+  const config = { tool: options.tool, owner, areas, modules };
   const plan = [];
   pushFile(plan, dir, instructionRel(options.tool), wrapInstruction(options.tool, readTemplate('instruction.md')));
   for (const area of areas) {
@@ -91,19 +85,43 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('specs-driven', 'specs', '.gitkeep'), '\n');
   pushFile(plan, dir, path.join('specs-driven', 'changes', 'archive', '.gitkeep'), '\n');
   pushFile(plan, dir, 'GOVERNANCE.md', fs.readFileSync(path.join(packageRoot, 'GOVERNANCE.md'), 'utf8'));
-  if (level >= 2) {
-    pushFile(plan, dir, path.join('.devcontainer', 'devcontainer.json'), readTemplate('devcontainer/devcontainer.json'));
-    const mcp = mcpRel(options.tool);
-    if (mcp) pushFile(plan, dir, mcp, readTemplate('mcp/mcp.json'));
+  pushFile(plan, dir, path.join('.devcontainer', 'devcontainer.json'), readTemplate('devcontainer/devcontainer.json'));
+  const mcp = mcpRel(options.tool);
+  if (mcp) pushFile(plan, dir, mcp, readTemplate('mcp/mcp.json'));
+  const prDefault = path.join('.github', 'PULL_REQUEST_TEMPLATE.md');
+  const prRel = fs.existsSync(path.join(dir, prDefault))
+    ? path.join('.github', 'PULL_REQUEST_TEMPLATE', 'specs-driven.md')
+    : prDefault;
+  pushFile(plan, dir, prRel, readTemplate('github/pull_request_template.md'));
+  for (const script of ['guard.sh', 'ci-gates.sh', 'pre-commit.sh', 'notify.sh', 'worktree-new.sh', 'worktree-prune.sh']) {
+    pushFile(plan, dir, path.join('scripts', script), readTemplate(path.join('scripts', script)));
   }
-  if (level >= 3) {
-    const prDefault = path.join('.github', 'PULL_REQUEST_TEMPLATE.md');
-    const prRel = fs.existsSync(path.join(dir, prDefault))
-      ? path.join('.github', 'PULL_REQUEST_TEMPLATE', 'specs-driven.md')
-      : prDefault;
-    pushFile(plan, dir, prRel, readTemplate('github/pull_request_template.md'));
+  pushFile(plan, dir, 'lefthook.yml', readTemplate('lefthook.yml'));
+  pushFile(plan, dir, path.join('scripts', 'commands.env'), readTemplate('commands.env'));
+  pushFile(plan, dir, path.join('.github', 'workflows', 'ci.yml'), readTemplate(path.join('github', 'workflows', 'ci.yml')));
+  const agentRun = agentStep(options.tool);
+  const workflow = readTemplate(path.join('github', 'workflows', 'agent-ready.yml')).replace('{{AGENT_RUN}}', agentRun);
+  pushFile(plan, dir, path.join('.github', 'workflows', 'agent-ready.yml'), workflow);
+  pushFile(plan, dir, path.join('specs-driven', 'feature-map.md'), readTemplate('feature-map.md'));
+  pushFile(plan, dir, path.join('specs-driven', 'agent-prompt.md'), readTemplate('agent-prompt.md'));
+  pushFile(plan, dir, path.join('specs-driven', 'ruleset.json'), readTemplate('ruleset.json'));
+  if (options.tool === 'claude') {
+    pushFile(plan, dir, path.join('.claude', 'settings.json'), readTemplate(path.join('hooks', 'claude-settings.json')));
   }
-  return { plan, config, hint: invocationHint(options.tool), note };
+  if (options.tool === 'kiro') {
+    pushFile(plan, dir, path.join('.kiro', 'hooks', 'guard.json'), readTemplate(path.join('hooks', 'kiro-guard.json')));
+  }
+  if (!fs.existsSync(path.join(dir, '.gitignore'))) {
+    pushFile(plan, dir, '.gitignore', readTemplate('gitignore'));
+  }
+  return { plan, config, hint: invocationHint(options.tool) };
+}
+
+function agentStep(tool) {
+  const text = readTemplate('agent-runs.yml');
+  const match = text.match(new RegExp(`# tool:${tool}\\n([\\s\\S]*?)(?=# tool:|$)`));
+  if (!match) throw new Error(`Thiếu agent run cho ${tool}`);
+  return match[1].replace(/\s+$/, '');
 }
 
 export async function applyPlan(plan, { force = false, dryRun = false, yes = false, confirm }) {
@@ -124,6 +142,7 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
     }
     fs.mkdirSync(path.dirname(item.dest), { recursive: true });
     fs.writeFileSync(item.dest, item.content);
+    if (item.dest.endsWith('.sh')) fs.chmodSync(item.dest, 0o755);
     results.push({ path: item.rel, action: exists ? 'overwrite' : 'create' });
   }
   return results;

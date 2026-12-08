@@ -72,7 +72,9 @@ function requirementErrors(req, label) {
   const errors = [];
   const text = `${req.title}\n${req.body}`;
   if (!/\bshall\b/i.test(text)) errors.push(`${label}: ${req.id} thiếu "shall"`);
-  if (!/\bAC-[A-Za-z0-9-]+\b/.test(req.body)) errors.push(`${label}: ${req.id} thiếu AC-`);
+  const acs = req.body.match(/\bAC-[A-Za-z0-9-]+\b/g) || [];
+  if (acs.length === 0) errors.push(`${label}: ${req.id} thiếu AC-`);
+  if (acs.length > 7) errors.push(`${label}: ${req.id} có ${acs.length} AC, tách requirement [estimate]`);
   errors.push(...placeholderErrors(text, `${label}: ${req.id}`));
   return errors;
 }
@@ -100,8 +102,13 @@ export function createChange(dir, id, capabilities = []) {
   return { id, capabilities };
 }
 
+function tierOf(proposal) {
+  const match = proposal.match(/^Tier:\s*(tier-0|quick|full)\s*$/m);
+  return match ? match[1] : '';
+}
+
 export function validateChange(dir, id, options = {}) {
-  const config = loadConfig(dir);
+  loadConfig(dir);
   assertId(id);
   const folder = changeDir(dir, id);
   if (!fs.existsSync(folder)) throw new Error(`Không thấy change: ${id}`);
@@ -117,11 +124,12 @@ export function validateChange(dir, id, options = {}) {
   };
   const proposal = read('proposal.md');
   const design = read('design.md');
-  const tasks = read('tasks.md');
+  const tier = tierOf(proposal);
   if (proposal) {
     for (const heading of PROPOSAL_HEADINGS) {
       if (!hasHeading(proposal, heading)) errors.push(`proposal.md thiếu ${heading}`);
     }
+    if (!tier) errors.push('proposal.md thiếu Tier: tier-0, quick, hoặc full');
     errors.push(...placeholderErrors(proposal, 'proposal.md'));
   }
   if (design) {
@@ -133,13 +141,14 @@ export function validateChange(dir, id, options = {}) {
   if (proposal && design) {
     const lines = nonEmptyLines(proposal) + nonEmptyLines(design);
     if (lines > SCREEN_LINES) {
-      const message = `proposal+design dài ${lines} dòng, giới hạn ${SCREEN_LINES} [estimate]`;
-      if (config.level >= 3) errors.push(message);
-      else warnings.push(message);
+      errors.push(`proposal+design dài ${lines} dòng, giới hạn ${SCREEN_LINES} [estimate]`);
     }
   }
-  if (tasks && !/^- \[[ xX]\] /m.test(tasks)) errors.push('tasks.md thiếu checklist `- [ ]`');
-  if (tasks) errors.push(...placeholderErrors(tasks, 'tasks.md'));
+  if (tier !== 'tier-0') {
+    const tasks = read('tasks.md');
+    if (tasks && !/^- \[[ xX]\] /m.test(tasks)) errors.push('tasks.md thiếu checklist `- [ ]`');
+    if (tasks) errors.push(...placeholderErrors(tasks, 'tasks.md'));
+  }
 
   for (const deltaFile of listDeltaFiles(dir, id)) {
     const parsed = parseDelta(fs.readFileSync(deltaFile.file, 'utf8'));
@@ -152,14 +161,14 @@ export function validateChange(dir, id, options = {}) {
     }
   }
 
-  if (options.forApply && config.level >= 3 && !approvedBy(proposal)) {
-    errors.push('level 3: thêm dòng `Approved-by: <tên>` vào proposal.md trước khi apply');
+  if (options.forApply && !approvedBy(proposal)) {
+    errors.push('thêm dòng `Approved-by: <tên>` vào proposal.md trước khi apply');
   }
-  return { id, ok: errors.length === 0, errors, warnings, level: config.level };
+  return { id, ok: errors.length === 0, errors, warnings, tier };
 }
 
 export function validateWorkspace(dir) {
-  const config = loadConfig(dir);
+  loadConfig(dir);
   const results = listChangeIds(dir).map((id) => validateChange(dir, id));
   const specErrors = [];
   const specRoot = path.join(dir, WORKSPACE, 'specs');
@@ -178,7 +187,6 @@ export function validateWorkspace(dir) {
     ok: results.every((item) => item.ok) && specErrors.length === 0,
     results,
     specErrors,
-    level: config.level,
   };
 }
 
@@ -189,7 +197,6 @@ export function applyChange(dir, id) {
     error.report = report;
     throw error;
   }
-  if (report.level < 3) report.warnings.push('level < 3: chưa bắt buộc Approved-by');
   return { id, warnings: report.warnings, tasks: path.join(changeDir(dir, id), 'tasks.md') };
 }
 

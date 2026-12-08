@@ -20,7 +20,7 @@ function writePlan(dir, id = 'add-health') {
   const folder = path.join(dir, 'specs-driven', 'changes', id);
   fs.writeFileSync(
     path.join(folder, 'proposal.md'),
-    `# Proposal: ${id}\n\n## Goal\n\nThêm health check.\n\n## Out of scope\n\n- Không đổi schema.\n\nApproved-by: shinz\n`,
+    `# Proposal: ${id}\n\n## Goal\n\nThêm health check.\n\n## Out of scope\n\n- Không đổi schema.\n\n## Must not change\n\n- Không đổi auth.\n\nTier: full\n\nApproved-by: shinz\n`,
   );
   fs.writeFileSync(
     path.join(folder, 'design.md'),
@@ -49,7 +49,7 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.match(dry.stdout, /would-create/);
   assert.equal(fs.existsSync(path.join(dir, 'CLAUDE.md')), false);
 
-  const real = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--level', '1', '--dir', dir]);
+  const real = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--dir', dir]);
   assert.equal(real.status, 0, real.stderr);
   assert.match(real.stdout, /<BUILD_CMD>/);
   assert.match(real.stdout, /<OWNER>/);
@@ -59,7 +59,13 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.equal(fs.existsSync(path.join(dir, '.claude/skills/add-mobile-screen/SKILL.md')), false);
   assert.equal(fs.existsSync(path.join(dir, '.claude/skills/spec-change/SKILL.md')), true);
   assert.equal(fs.existsSync(path.join(dir, '.claude/commands')), false);
-  assert.equal(fs.existsSync(path.join(dir, '.devcontainer/devcontainer.json')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.devcontainer/devcontainer.json')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'scripts/worktree-new.sh')), true);
+  assert.equal(fs.existsSync(path.join(dir, '.github/workflows/ci.yml')), true);
+  assert.equal(fs.existsSync(path.join(dir, '.github/workflows/agent-ready.yml')), true);
+  assert.match(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'), /scripts\/guard.sh/);
+  const rejected = run(['init', '--yes', '--tool', 'claude', '--level', '1', '--dir', tmp()]);
+  assert.equal(rejected.status, 2);
 });
 
 test('does not overwrite without --force', () => {
@@ -89,7 +95,7 @@ test('switching tool needs --force and still leaves the old instruction', () => 
 
 test('codex, kiro, and cursor layouts', () => {
   const codex = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'codex', '--areas', 'web', '--level', '2', '--dir', codex]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'codex', '--areas', 'web', '--dir', codex]).status, 0);
   assert.equal(fs.existsSync(path.join(codex, 'apps/web/AGENTS.md')), true);
   assert.equal(fs.existsSync(path.join(codex, '.agents/skills/spec-change/SKILL.md')), true);
   assert.equal(fs.existsSync(path.join(codex, '.mcp.json')), false);
@@ -97,15 +103,16 @@ test('codex, kiro, and cursor layouts', () => {
   assert.equal(run(['check', '--dir', codex]).status, 0);
 
   const kiro = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'kiro', '--areas', 'mobile', '--level', '2', '--dir', kiro]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'kiro', '--areas', 'mobile', '--dir', kiro]).status, 0);
   assert.match(fs.readFileSync(path.join(kiro, '.kiro/steering/product.md'), 'utf8'), /inclusion: always/);
   assert.match(fs.readFileSync(path.join(kiro, '.kiro/steering/mobile.md'), 'utf8'), /fileMatch/);
   assert.equal(fs.existsSync(path.join(kiro, '.kiro/skills/add-mobile-screen/SKILL.md')), true);
   assert.equal(fs.existsSync(path.join(kiro, '.kiro/settings/mcp.json')), true);
+  assert.match(fs.readFileSync(path.join(kiro, '.kiro/hooks/guard.json'), 'utf8'), /scripts\/guard.sh/);
   assert.equal(fs.existsSync(path.join(kiro, 'CLAUDE.md')), false);
 
   const cursor = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'cursor', '--areas', 'db', '--level', '3', '--dir', cursor]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'cursor', '--areas', 'db', '--dir', cursor]).status, 0);
   assert.equal(fs.existsSync(path.join(cursor, '.cursor/rules/database.mdc')), true);
   assert.equal(fs.existsSync(path.join(cursor, '.cursor/skills/add-db-migration/SKILL.md')), true);
   assert.equal(fs.existsSync(path.join(cursor, '.cursor/commands')), false);
@@ -114,23 +121,20 @@ test('codex, kiro, and cursor layouts', () => {
   assert.equal(run(['check', '--dir', cursor]).status, 0);
 });
 
-test('check fails a higher bar and a leaked secret', () => {
+test('check lists a complete install and a leaked secret', () => {
   const dir = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'claude', '--level', '1', '--dir', dir]).status, 0);
-  assert.equal(run(['check', '--dir', dir]).status, 0);
-  const higher = run(['check', '--level', '2', '--dir', dir]);
-  assert.equal(higher.status, 1);
-  assert.match(higher.stdout, /MISS L2/);
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  const ok = run(['check', '--dir', dir]);
+  assert.equal(ok.status, 0, ok.stdout);
+  assert.match(ok.stdout, /RESULT missing=0/);
 
-  const full = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'claude', '--level', '2', '--dir', full]).status, 0);
-  fs.appendFileSync(path.join(full, '.devcontainer/devcontainer.json'), '\nAKIA0123456789ABCDEF\n');
-  assert.equal(run(['check', '--dir', full]).status, 1);
+  fs.appendFileSync(path.join(dir, '.devcontainer/devcontainer.json'), '\nAKIA0123456789ABCDEF\n');
+  assert.equal(run(['check', '--dir', dir]).status, 1);
 });
 
 test('change lifecycle, approval gate, and archive', () => {
   const dir = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'claude', '--level', '3', '--areas', 'backend', '--dir', dir]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--areas', 'backend', '--dir', dir]).status, 0);
   assert.equal(run(['change', 'add-health', '--capability', 'health', '--dir', dir]).status, 0);
   const invalid = run(['validate', 'add-health', '--dir', dir]);
   assert.equal(invalid.status, 1);
@@ -139,7 +143,7 @@ test('change lifecycle, approval gate, and archive', () => {
   writePlan(dir);
   fs.writeFileSync(
     path.join(dir, 'specs-driven/changes/add-health/proposal.md'),
-    '# Proposal: add-health\n\n## Goal\n\nThêm health check.\n\n## Out of scope\n\n- Không đổi schema.\n\nApproved-by:\n',
+    '# Proposal: add-health\n\n## Goal\n\nThêm health check.\n\n## Out of scope\n\n- Không đổi schema.\n\n## Must not change\n\n- Không đổi auth.\n\nTier: full\n\nApproved-by:\n',
   );
   const blocked = run(['apply', 'add-health', '--dir', dir]);
   assert.equal(blocked.status, 1);
@@ -154,23 +158,23 @@ test('change lifecycle, approval gate, and archive', () => {
   assert.equal(fs.existsSync(path.join(dir, 'specs-driven/changes/add-health')), false);
 });
 
-test('level 1 can apply without Approved-by', () => {
+test('apply always requires Approved-by', () => {
   const dir = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'claude', '--level', '1', '--dir', dir]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
   assert.equal(run(['change', 'add-health', '--capability', 'health', '--dir', dir]).status, 0);
   writePlan(dir);
   fs.writeFileSync(
     path.join(dir, 'specs-driven/changes/add-health/proposal.md'),
-    '# Proposal: add-health\n\n## Goal\n\nThêm health check.\n\n## Out of scope\n\n- Không đổi schema.\n\nApproved-by:\n',
+    '# Proposal: add-health\n\n## Goal\n\nThêm health check.\n\n## Out of scope\n\n- Không đổi schema.\n\n## Must not change\n\n- Không đổi auth.\n\nTier: full\n\nApproved-by:\n',
   );
   const applied = run(['apply', 'add-health', '--dir', dir]);
-  assert.equal(applied.status, 0, applied.stderr);
-  assert.match(applied.stdout, /level < 3/);
+  assert.equal(applied.status, 1);
+  assert.match(applied.stderr, /Approved-by/);
 });
 
 test('level 3 rejects a plan longer than one screen', () => {
   const dir = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'claude', '--level', '3', '--dir', dir]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
   assert.equal(run(['change', 'add-health', '--capability', 'health', '--dir', dir]).status, 0);
   writePlan(dir);
   fs.appendFileSync(

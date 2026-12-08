@@ -1,0 +1,17 @@
+# tool:claude
+      - name: claude-code
+        uses: anthropics/claude-code-action@v1
+        with:
+          prompt_file: specs-driven/agent-prompt.md
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MAX_TURNS: "20"
+# tool:codex
+      - name: codex
+        run: codex exec < specs-driven/agent-prompt.md
+# tool:kiro
+      - name: kiro
+        run: <KIRO_CMD> specs-driven/agent-prompt.md
+# tool:cursor
+      - name: cursor
+        run: <CURSOR_AGENT_CMD> specs-driven/agent-prompt.md

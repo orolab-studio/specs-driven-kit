@@ -1,0 +1,5 @@
+# Pre-commit < 30s [estimate]. Test đầy đủ ở CI, không ở đây.
+pre-commit:
+  commands:
+    gates:
+      run: bash scripts/pre-commit.sh

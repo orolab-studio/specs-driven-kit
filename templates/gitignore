@@ -1,0 +1,5 @@
+.worktrees/
+.env
+.worktree.env
+.npm-cache/
+.pnpm-store/

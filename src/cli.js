@@ -12,14 +12,14 @@ import { applyChange, archiveChange, createChange, validateChange, validateWorks
 function helpText() {
   return `specs-driven-kit
 
-  init [dir] --tool <claude|codex|kiro|cursor> [--areas web,backend,db,mobile] [--level 1|2|3] [--yes] [--force] [--dry-run]
+  init [dir] --tool <claude|codex|kiro|cursor> [--areas web,backend,db,mobile] [--yes] [--force] [--dry-run]
   change <id> [--capability <name>]
   validate [id]
   apply <id>
   archive <id>
-  check [--level 1|2|3]
+  check
 
-Mặc định: mọi area, level 1. Không ghi đè file có sẵn nếu thiếu --force.
+Init cài đủ L1–L8. Không ghi đè file có sẵn nếu thiếu --force.
 Đúng một agent mỗi repo.
 `;
 }
@@ -42,13 +42,6 @@ function resolveWorkdir(flags, rest, cwd) {
   return { dir: cwd, positionals };
 }
 
-function parseLevel(value, fallback) {
-  if (value === undefined) return fallback;
-  const level = Number(value);
-  if (![1, 2, 3].includes(level)) throw new UsageError('--level phải là 1, 2 hoặc 3');
-  return level;
-}
-
 async function ask(question) {
   const rl = readline.createInterface({ input: stdin, output: processStdout });
   try {
@@ -59,8 +52,9 @@ async function ask(question) {
 }
 
 function formatCheck(result) {
-  const lines = result.items.map((entry) => `${entry.ok ? 'PASS' : 'MISS'} L${entry.level} ${entry.id} ${entry.path}`.trim());
-  lines.push(`RESULT level=${result.level} bar=${result.bar} ok=${result.ok}`);
+  const lines = result.items.map((entry) => `${entry.ok ? 'PASS' : 'MISS'} ${entry.id} ${entry.path}`.trim());
+  const missing = result.items.filter((entry) => !entry.ok).length;
+  lines.push(`RESULT missing=${missing}`);
   return lines.join('\n');
 }
 
@@ -90,10 +84,9 @@ export async function main(argv, io = {}) {
       if (!tool && isTTY && !flags.yes) tool = await ask('Tool (claude, codex, kiro, cursor): ');
       if (!tool) throw new UsageError('Thiếu --tool claude|codex|kiro|cursor');
       assertTool(tool);
-      const { plan, hint, note } = planInit(dir, {
+      const { plan, hint } = planInit(dir, {
         tool,
         areas: parseAreas(flags.areas),
-        level: parseLevel(flags.level, 1),
         modules: parseModulePaths(flags['module-paths']),
         owner: flags.owner,
         force: Boolean(flags.force),
@@ -115,14 +108,15 @@ export async function main(argv, io = {}) {
             '2. Gán <OWNER> trong GOVERNANCE.md và specs-driven/config.yaml.',
             `3. ${hint}`,
             '4. specs-driven-kit change <id> --capability <name>',
+            '5. Worktree: bash scripts/worktree-new.sh <branch>',
           ].join('\n');
       const listed = results.map((item) => `${item.action} ${item.path}`).join('\n');
-      emit(stdout, flags, { ok: true, tool, hint, note, results }, `${listed}${note ? `\n${note}` : ''}${steps ? `\n${steps}` : ''}`);
+      emit(stdout, flags, { ok: true, tool, hint, results }, `${listed}${steps ? `\n${steps}` : ''}`);
       return 0;
     }
 
     if (command === 'check') {
-      const result = evaluate(dir, flags.level ? parseLevel(flags.level) : undefined);
+      const result = evaluate(dir);
       emit(stdout, flags, result, formatCheck(result));
       return result.ok ? 0 : 1;
     }

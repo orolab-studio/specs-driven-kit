@@ -20,7 +20,7 @@ export const DEFAULT_MODULES = {
   mobile: 'apps/mobile',
 };
 
-export const CORE_SKILLS = ['spec-change', 'write-tests'];
+export const CORE_SKILLS = ['spec-change', 'write-tests', 'test-writer', 'implementer', 'reviewer'];
 
 export const AREA_SKILLS = {
   web: [],
@@ -31,5 +31,5 @@ export const AREA_SKILLS = {
 
 export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PLACEHOLDER = /<[A-Z][A-Z0-9_]*>/;
-export const PROPOSAL_HEADINGS = ['## Goal', '## Out of scope'];
+export const PROPOSAL_HEADINGS = ['## Goal', '## Out of scope', '## Must not change'];
 export const DESIGN_HEADINGS = ['## Files', '## Interfaces', '## Verify', '## Risks'];

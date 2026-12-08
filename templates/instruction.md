@@ -12,7 +12,7 @@ Không chép README vào file này.
 
 - `<MODULE_PATH>`: module đang sửa
 - `<WEB_ROOT>`, `<API_ROOT>`, `<DB_ROOT>`, `<MOBILE_ROOT>`: xoá dòng không có trong repo
-- `specs-driven/`: spec và change. Các bước nằm ở `specs-driven/PLAYBOOK.md`
+- `specs-driven/`: spec và change. Quy ước L1–L8 ở `specs-driven/PLAYBOOK.md`
 
 ## Boundaries
 
