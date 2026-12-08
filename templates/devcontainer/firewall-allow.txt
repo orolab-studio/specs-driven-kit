@@ -1,0 +1,11 @@
+# One host per line. Used only when SDK_FIREWALL=1.
+github.com
+api.github.com
+registry.npmjs.org
+pypi.org
+files.pythonhosted.org
+proxy.golang.org
+repo.maven.apache.org
+crates.io
+static.crates.io
+api.anthropic.com

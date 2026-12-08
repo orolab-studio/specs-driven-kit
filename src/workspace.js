@@ -68,10 +68,16 @@ export function listChangeIds(dir) {
     .sort();
 }
 
+const TRIGGER = /\b(when|if|while|where|unless|after|before)\b/i;
+const VAGUE = /\b(fast|nice|user-friendly|intuitive)\b/i;
+const BOT_NAME = /^(agent|dependabot)$/i;
+
 function requirementErrors(req, label) {
   const errors = [];
   const text = `${req.title}\n${req.body}`;
   if (!/\bshall\b/i.test(text)) errors.push(`${label}: ${req.id} missing "shall"`);
+  if (!TRIGGER.test(text)) errors.push(`${label}: ${req.id} has no trigger (when/if/while/where)`);
+  if (VAGUE.test(text)) errors.push(`${label}: ${req.id} uses an untestable word`);
   const acs = req.body.match(/\bAC-[A-Za-z0-9-]+\b/g) || [];
   if (acs.length === 0) errors.push(`${label}: ${req.id} missing AC-`);
   if (acs.length > 7) errors.push(`${label}: ${req.id} has ${acs.length} ACs; split the requirement [estimate]`);
@@ -82,6 +88,79 @@ function requirementErrors(req, label) {
 function approvedBy(proposal) {
   const match = proposal.match(/^Approved-by:\s*(\S.*?)\s*$/m);
   return match ? match[1].trim() : '';
+}
+
+function isBotName(name) {
+  return BOT_NAME.test(name) || /\[bot\]$/i.test(name);
+}
+
+function listedOwners(dir) {
+  const names = new Set();
+  const config = readConfig(dir);
+  const add = (name) => {
+    if (!name || PLACEHOLDER.test(name) || isBotName(name)) return;
+    names.add(name);
+  };
+  if (config) {
+    add(config.owner);
+    for (const name of config.owners || []) add(name);
+  }
+  const codeowners = path.join(dir, '.github', 'CODEOWNERS');
+  if (fs.existsSync(codeowners)) {
+    for (const match of fs.readFileSync(codeowners, 'utf8').matchAll(/@([A-Za-z0-9][A-Za-z0-9-]*)/g)) {
+      add(match[1]);
+    }
+  }
+  return names;
+}
+
+function approvalError(dir, proposal) {
+  const name = approvedBy(proposal);
+  if (!name) return 'add `Approved-by: <github-login>` to proposal.md before apply';
+  if (isBotName(name)) return `Approved-by ${name} is not a human owner`;
+  const owners = listedOwners(dir);
+  if (!owners.has(name)) {
+    return `Approved-by ${name} is not an owner in specs-driven/config.yaml or CODEOWNERS`;
+  }
+  return '';
+}
+
+function isTestFile(rel) {
+  const norm = rel.split(path.sep).join('/');
+  return (
+    /(^|\/)(tests?|__tests__)(\/|$)/.test(norm) ||
+    /\.(test|spec)\./.test(norm) ||
+    /_test\./.test(norm) ||
+    /Test\./.test(norm) ||
+    /(^|\/)test_[^/]*\.py$/.test(norm)
+  );
+}
+
+function walkTestFiles(dir, found = [], root = dir) {
+  if (!fs.existsSync(dir)) return found;
+  for (const name of fs.readdirSync(dir)) {
+    if (name === '.git' || name === 'node_modules' || name === '.worktrees' || name === WORKSPACE) continue;
+    const full = path.join(dir, name);
+    if (fs.statSync(full).isDirectory()) walkTestFiles(full, found, root);
+    else if (isTestFile(path.relative(root, full))) found.push(full);
+  }
+  return found;
+}
+
+function traceErrors(dir, id) {
+  const errors = [];
+  const seen = new Set();
+  for (const deltaFile of listDeltaFiles(dir, id)) {
+    const text = fs.readFileSync(deltaFile.file, 'utf8');
+    for (const ac of text.match(/\bAC-[A-Za-z0-9-]+\b/g) || []) seen.add(ac);
+  }
+  const blob = walkTestFiles(dir)
+    .map((file) => fs.readFileSync(file, 'utf8'))
+    .join('\n');
+  for (const ac of seen) {
+    if (!blob.includes(ac)) errors.push(`trace: ${ac} is not in a test file`);
+  }
+  return errors;
 }
 
 export function createChange(dir, id, capabilities = []) {
@@ -161,15 +240,17 @@ export function validateChange(dir, id, options = {}) {
     }
   }
 
-  if (options.forApply && !approvedBy(proposal)) {
-    errors.push('add `Approved-by: <name>` to proposal.md before apply');
+  if (options.forApply) {
+    const approval = approvalError(dir, proposal);
+    if (approval) errors.push(approval);
   }
+  if (options.trace) errors.push(...traceErrors(dir, id));
   return { id, ok: errors.length === 0, errors, warnings, tier };
 }
 
-export function validateWorkspace(dir) {
+export function validateWorkspace(dir, options = {}) {
   loadConfig(dir);
-  const results = listChangeIds(dir).map((id) => validateChange(dir, id));
+  const results = listChangeIds(dir).map((id) => validateChange(dir, id, options));
   const specErrors = [];
   const specRoot = path.join(dir, WORKSPACE, 'specs');
   if (fs.existsSync(specRoot)) {

@@ -3,13 +3,8 @@
   "image": "<CI_IMAGE>",
   "workspaceFolder": "/workspaces/<REPO_NAME>",
   "postCreateCommand": "<INSTALL_CMD>",
+  "postStartCommand": "bash .devcontainer/init-firewall.sh",
   "forwardPorts": [],
-  "remoteEnv": {
-    "SSH_AUTH_SOCK": "/ssh-agent"
-  },
-  "mounts": [
-    "source=${localEnv:SSH_AUTH_SOCK},target=/ssh-agent,type=bind"
-  ],
   "customizations": {
     "vscode": {
       "extensions": []

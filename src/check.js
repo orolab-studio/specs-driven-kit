@@ -41,7 +41,7 @@ export function evaluate(dir) {
     items.push(item(`rule:${area}`, text.includes(MARKER) && text.includes('Error this prevents'), rel));
   }
 
-  for (const name of ['spec-change', 'write-tests', 'test-writer', 'implementer', 'reviewer']) {
+  for (const name of ['spec-change', 'test-writer', 'implementer', 'reviewer']) {
     const rel = path.join(skillRoot(tool), name, 'SKILL.md');
     items.push(item(`skill:${name}`, read(dir, rel).includes(`name: ${name}`), rel));
   }
@@ -60,7 +60,18 @@ export function evaluate(dir) {
   items.push(item('one-agent', managedInstructions.length === 1 && extra.length === 0, managedInstructions.map(([, rel]) => rel).join(', ')));
 
   const devcontainer = read(dir, path.join('.devcontainer', 'devcontainer.json'));
-  items.push(item('devcontainer', devcontainer.includes('<CI_IMAGE>') && devcontainer.includes('workspaceFolder'), '.devcontainer/devcontainer.json'));
+  const firewall = read(dir, path.join('.devcontainer', 'init-firewall.sh'));
+  items.push(
+    item(
+      'devcontainer',
+      devcontainer.includes('"image"') &&
+        devcontainer.includes('workspaceFolder') &&
+        !devcontainer.includes('SSH_AUTH_SOCK') &&
+        firewall.includes('SDK_FIREWALL') &&
+        firewall.includes('iptables'),
+      '.devcontainer/devcontainer.json',
+    ),
+  );
   const mcp = mcpRel(tool);
   if (mcp) items.push(item('mcp', exists(dir, mcp) && read(dir, mcp).includes('mcpServers'), mcp));
   else items.push(item('mcp', playbook.includes('codex mcp'), `${WORKSPACE}/PLAYBOOK.md`));
@@ -84,11 +95,14 @@ export function evaluate(dir) {
   items.push(item('git-hooks', read(dir, '.githooks/pre-commit').includes('pre-commit.sh'), '.githooks/pre-commit'));
   items.push(item('ruleset', read(dir, `${WORKSPACE}/ruleset.json`).includes('pull_request'), `${WORKSPACE}/ruleset.json`));
   if (tool === 'claude') {
-    items.push(item('hooks', read(dir, '.claude/settings.json').includes('scripts/guard.sh'), '.claude/settings.json'));
+    const settings = read(dir, '.claude/settings.json');
+    items.push(item('hooks', settings.includes('scripts/guard.sh') && settings.includes('Read(./.env'), '.claude/settings.json'));
   } else if (tool === 'kiro') {
     items.push(item('hooks', read(dir, '.kiro/hooks/guard.json').includes('scripts/guard.sh'), '.kiro/hooks/guard.json'));
+  } else if (tool === 'codex') {
+    items.push(item('hooks', read(dir, '.codex/hooks.json').includes('scripts/guard.sh codex'), '.codex/hooks.json'));
   } else {
-    items.push(item('hooks', playbook.includes('does not ship a hook file'), `${WORKSPACE}/PLAYBOOK.md`));
+    items.push(item('hooks', read(dir, '.cursor/hooks.json').includes('scripts/guard.sh cursor'), '.cursor/hooks.json'));
   }
 
   items.push(item('notify', exists(dir, 'scripts/notify.sh'), 'scripts/notify.sh'));
@@ -96,26 +110,72 @@ export function evaluate(dir) {
 
   const agent = read(dir, '.github/workflows/agent-ready.yml');
   const agentReadyOk =
-    agent.includes('agent-ready') &&
+    agent.includes('issues:') &&
+    agent.includes('collaborators/') &&
+    agent.includes('push its own branch') &&
+    agent.includes('MAX_RETRIES=2') &&
     agent.includes('id-token: write') &&
     !agent.includes('gh pr merge') &&
     !agent.includes('ANTHROPIC_API_KEY') &&
-    (tool !== 'claude' || agent.includes('CLAUDE_CODE_OAUTH_TOKEN'));
+    !agent.includes('<OWNER_GITHUB>') &&
+    (tool !== 'claude' || (agent.includes('--max-budget-usd 5') && agent.includes('CLAUDE_CODE_OAUTH_TOKEN')));
   items.push(item('agent-ready', agentReadyOk, '.github/workflows/agent-ready.yml'));
   const review = read(dir, '.github/workflows/agent-review.yml');
   items.push(
     item(
       'agent-review',
-      review.includes('anthropics/claude-code-action@v1') &&
+      review.includes('anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f') &&
         review.includes('CLAUDE_CODE_OAUTH_TOKEN') &&
         review.includes('contents: read') &&
         review.includes('reviewer/SKILL.md') &&
-        review.includes('draft'),
+        review.includes('draft') &&
+        !review.includes('claude-code-action@v1'),
       '.github/workflows/agent-review.yml',
     ),
   );
-  items.push(item('feature-map', exists(dir, `${WORKSPACE}/feature-map.md`), `${WORKSPACE}/feature-map.md`));
+  const featureMap = read(dir, `${WORKSPACE}/feature-map.md`);
+  items.push(
+    item(
+      'feature-map',
+      featureMap.includes('Criteria met') && featureMap.includes('Deviations') && featureMap.includes('Evidence'),
+      `${WORKSPACE}/feature-map.md`,
+    ),
+  );
   items.push(item('agent-prompt', read(dir, `${WORKSPACE}/agent-prompt.md`).includes('DATA'), `${WORKSPACE}/agent-prompt.md`));
+  const codeowners = read(dir, path.join('.github', 'CODEOWNERS'));
+  items.push(item('codeowners', codeowners.includes('specs-driven/config.yaml') && codeowners.includes('.github/workflows/'), '.github/CODEOWNERS'));
+  const ruleset = read(dir, `${WORKSPACE}/ruleset.json`);
+  items.push(
+    item(
+      'ruleset-api',
+      ruleset.includes('require_code_owner_review') &&
+        ruleset.includes('require_last_push_approval') &&
+        ruleset.includes('dismiss_stale_reviews_on_push'),
+      `${WORKSPACE}/ruleset.json`,
+    ),
+  );
+  const placeholderFiles = [
+    instruction,
+    'GOVERNANCE.md',
+    path.join(WORKSPACE, 'config.yaml'),
+    path.join('.github', 'CODEOWNERS'),
+    path.join('.devcontainer', 'devcontainer.json'),
+    'scripts/commands.env',
+  ];
+  const unfilled = [];
+  for (const rel of placeholderFiles) {
+    const hits = read(dir, rel).match(/<[A-Z][A-Z0-9_]*>/g) || [];
+    if (hits.length) unfilled.push(`${rel}: ${[...new Set(hits)].join(' ')}`);
+  }
+  items.push(item('placeholders', unfilled.length === 0, unfilled[0] || 'filled', unfilled.join('; ')));
+  const guard = read(dir, 'scripts/guard.sh');
+  items.push(
+    item(
+      'guard-tests',
+      guard.includes('*.test.*') && guard.includes('SPEC_CHANGE') && !guard.includes('*spec*') && guard.includes('printenv'),
+      'scripts/guard.sh',
+    ),
+  );
 
   const ok = items.every((entry) => entry.ok);
   return { ok, tool, items };

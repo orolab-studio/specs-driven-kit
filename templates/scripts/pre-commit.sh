@@ -4,6 +4,8 @@
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
+# The agent must not smuggle SDK_ALLOW_TESTS into the hook. CI is the human gate.
+unset SDK_ALLOW_TESTS
 bash "$root/scripts/guard.sh" commit
 
 run_line() {

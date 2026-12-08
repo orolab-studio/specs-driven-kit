@@ -1,0 +1,17 @@
+# Replace <OWNER_GITHUB> with the GitHub login that reviews kit files. The @ is already here.
+CLAUDE.md @<OWNER_GITHUB>
+AGENTS.md @<OWNER_GITHUB>
+/.claude/ @<OWNER_GITHUB>
+/.kiro/ @<OWNER_GITHUB>
+/.cursor/ @<OWNER_GITHUB>
+/.codex/ @<OWNER_GITHUB>
+/.agents/ @<OWNER_GITHUB>
+/.github/workflows/ @<OWNER_GITHUB>
+/.github/CODEOWNERS @<OWNER_GITHUB>
+/specs-driven/config.yaml @<OWNER_GITHUB>
+/specs-driven/ruleset.json @<OWNER_GITHUB>
+/specs-driven/PLAYBOOK.md @<OWNER_GITHUB>
+/scripts/guard.sh @<OWNER_GITHUB>
+/scripts/ci-gates.sh @<OWNER_GITHUB>
+/.devcontainer/ @<OWNER_GITHUB>
+/lefthook.yml @<OWNER_GITHUB>

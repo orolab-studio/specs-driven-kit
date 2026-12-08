@@ -10,7 +10,13 @@ npx --yes github:thiendev2109/specs-driven-kit init --yes --tool claude
 
 `--yes` skips prompts. Without `--force`, existing files are kept. `--dry-run` only prints paths. `--areas` defaults to `web,backend,db,mobile`.
 
-After init, fill `<BUILD_CMD>`, `<TEST_CMD>`, and `<LINT_CMD>`, plus `scripts/commands.env`. Set `<OWNER>` and `<OWNER_GITHUB>`.
+After init, fill `<BUILD_CMD>`, `<TEST_CMD>`, and `<LINT_CMD>`, plus `scripts/commands.env`. Set `<OWNER>` and `<OWNER_GITHUB>`. `check` fails while those placeholders are still in the instruction file, governance, config, CODEOWNERS, the devcontainer, or `commands.env`.
+
+Create `CLAUDE_CODE_OAUTH_TOKEN` with `claude setup-token` (Claude Pro, Max, Ultra, Team, or Enterprise) and store it as a repo secret. `agent-ready` and `agent-review` both use it. An API key is not the template default.
+
+Apply the branch ruleset once, after replacing `<OWNER>` and `<REPO>`:
+
+`gh api --method POST -H "Accept: application/vnd.github+json" repos/<OWNER>/<REPO>/rulesets --input specs-driven/ruleset.json`
 
 ## What gets installed
 
@@ -18,9 +24,7 @@ Instruction file, rules, skills, `specs-driven/` (plan, EARS, feature map), devc
 
 ## PR review
 
-`.github/workflows/agent-review.yml` runs on every non-draft pull request (`opened`, `synchronize`, `ready_for_review`), before a human review. It reads the `reviewer` skill and the plan under `specs-driven/changes/`, then posts blocking comments only. It also answers `@claude` on PR comments. The same Claude step is installed for every `--tool`. Codex, Kiro, and Cursor do not get a separate review workflow.
-
-Create the secret with `claude setup-token` and store it as the repo secret `CLAUDE_CODE_OAUTH_TOKEN` (Claude Pro, Max, Ultra, Team, or Enterprise). `agent-ready` uses that secret too. An API key is not the template default. Bedrock or Vertex is `use_bedrock` / `use_vertex` on the action instead, and must not be combined with this token. The job permissions match the action's review sample: `contents: read`, `pull-requests: write`, `id-token: write`.
+`.github/workflows/agent-review.yml` runs on every non-draft pull request (`opened`, `synchronize`, `ready_for_review`), before a human review. It reads the `reviewer` skill and the plan under `specs-driven/changes/`, then posts blocking comments only. It also answers `@claude` on PR comments. The same Claude step is installed for every `--tool`. Codex, Kiro, and Cursor do not get a separate review workflow. Actions are pinned to commit SHAs. Bedrock or Vertex is `use_bedrock` / `use_vertex` on the action and must not be combined with the OAuth token. Review job permissions: `contents: read`, `pull-requests: write`, `id-token: write`. `agent-ready` keeps `contents: write` so the agent can push its own branch. The devcontainer does not mount an SSH agent. Set `SDK_FIREWALL=1` to turn on the optional default-deny egress script.
 
 ## Daily workflow
 

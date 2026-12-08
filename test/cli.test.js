@@ -16,6 +16,29 @@ function tmp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-'));
 }
 
+function fillPlaceholders(dir) {
+  for (const rel of [
+    'CLAUDE.md',
+    'AGENTS.md',
+    '.kiro/steering/product.md',
+    'GOVERNANCE.md',
+    'specs-driven/config.yaml',
+    '.github/CODEOWNERS',
+    '.devcontainer/devcontainer.json',
+    'scripts/commands.env',
+  ]) {
+    const file = path.join(dir, rel);
+    if (!fs.existsSync(file)) continue;
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/<[A-Z][A-Z0-9_]*>/g, 'filled'));
+  }
+}
+
+function setOwner(dir, name) {
+  const file = path.join(dir, 'specs-driven/config.yaml');
+  const text = fs.readFileSync(file, 'utf8').replace(/^owner:.*$/m, `owner: ${JSON.stringify(name)}`);
+  fs.writeFileSync(file, text);
+}
+
 function writePlan(dir, id = 'add-health') {
   const folder = path.join(dir, 'specs-driven', 'changes', id);
   fs.writeFileSync(
@@ -101,12 +124,24 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.equal(fs.existsSync(path.join(dir, '.github/workflows/ci.yml')), true);
   assert.equal(fs.existsSync(path.join(dir, '.github/workflows/agent-ready.yml')), true);
   const review = fs.readFileSync(path.join(dir, '.github/workflows/agent-review.yml'), 'utf8');
-  assert.match(review, /anthropics\/claude-code-action@v1/);
+  assert.match(review, /claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f/);
+  assert.doesNotMatch(review, /claude-code-action@v1/);
   assert.match(review, /CLAUDE_CODE_OAUTH_TOKEN/);
   assert.match(review, /contents: read/);
   assert.match(review, /reviewer\/SKILL.md/);
   assert.doesNotMatch(review, /ANTHROPIC_API_KEY/);
-  assert.match(fs.readFileSync(path.join(dir, '.github/workflows/agent-ready.yml'), 'utf8'), /CLAUDE_CODE_OAUTH_TOKEN/);
+  const ready = fs.readFileSync(path.join(dir, '.github/workflows/agent-ready.yml'), 'utf8');
+  assert.match(ready, /CLAUDE_CODE_OAUTH_TOKEN/);
+  assert.match(ready, /issues:/);
+  assert.match(ready, /collaborators\//);
+  assert.match(ready, /--max-budget-usd 5/);
+  assert.match(ready, /MAX_RETRIES=2/);
+  assert.match(ready, /push its own branch/);
+  assert.doesNotMatch(ready, /<OWNER_GITHUB>/);
+  assert.equal(fs.existsSync(path.join(dir, '.claude/skills/write-tests/SKILL.md')), false);
+  assert.match(fs.readFileSync(path.join(dir, '.mcp.json'), 'utf8'), /database-readonly/);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, '.mcp.json'), 'utf8'), /context7/);
+  assert.match(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'), /Read\(\.\/\.env/);
   assert.match(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'), /scripts\/guard.sh/);
   const rejected = run(['init', '--yes', '--tool', 'claude', '--level', '1', '--dir', tmp()]);
   assert.equal(rejected.status, 2);
@@ -134,6 +169,7 @@ test('switching tool needs --force and still leaves the old instruction', () => 
   assert.equal(run(['check', '--dir', dir]).status, 1);
   fs.rmSync(path.join(dir, 'CLAUDE.md'));
   fs.rmSync(path.join(dir, '.claude'), { recursive: true });
+  fillPlaceholders(dir);
   assert.equal(run(['check', '--dir', dir]).status, 0);
 });
 
@@ -144,6 +180,8 @@ test('codex, kiro, and cursor layouts', () => {
   assert.equal(fs.existsSync(path.join(codex, '.agents/skills/spec-change/SKILL.md')), true);
   assert.equal(fs.existsSync(path.join(codex, '.mcp.json')), false);
   assert.match(fs.readFileSync(path.join(codex, 'specs-driven/PLAYBOOK.md'), 'utf8'), /codex mcp/);
+  assert.match(fs.readFileSync(path.join(codex, '.codex/hooks.json'), 'utf8'), /guard\.sh codex/);
+  fillPlaceholders(codex);
   assert.equal(run(['check', '--dir', codex]).status, 0);
 
   const kiro = tmp();
@@ -162,12 +200,20 @@ test('codex, kiro, and cursor layouts', () => {
   assert.equal(fs.existsSync(path.join(cursor, '.cursor/commands')), false);
   assert.equal(fs.existsSync(path.join(cursor, '.github/PULL_REQUEST_TEMPLATE.md')), true);
   assert.match(fs.readFileSync(path.join(cursor, '.devcontainer/devcontainer.json'), 'utf8'), /<CI_IMAGE>/);
+  assert.equal(fs.readFileSync(path.join(cursor, '.devcontainer/devcontainer.json'), 'utf8').includes('SSH_AUTH_SOCK'), false);
+  assert.match(fs.readFileSync(path.join(cursor, '.cursor/hooks.json'), 'utf8'), /guard\.sh cursor/);
+  fillPlaceholders(cursor);
   assert.equal(run(['check', '--dir', cursor]).status, 0);
 });
 
 test('check lists a complete install and a leaked secret', () => {
   const dir = tmp();
   assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  const raw = run(['check', '--dir', dir]);
+  assert.equal(raw.status, 1);
+  assert.match(raw.stdout, /MISS placeholders/);
+  assert.match(raw.stdout, /<CI_IMAGE>|<OWNER_GITHUB>|<BUILD_CMD>/);
+  fillPlaceholders(dir);
   const ok = run(['check', '--dir', dir]);
   assert.equal(ok.status, 0, ok.stdout);
   assert.match(ok.stdout, /RESULT missing=0/);
@@ -194,6 +240,7 @@ test('change lifecycle, approval gate, and archive', () => {
   assert.match(blocked.stderr, /Approved-by/);
 
   writePlan(dir);
+  setOwner(dir, 'shinz');
   assert.equal(run(['apply', 'add-health', '--dir', dir]).status, 0);
   assert.equal(run(['archive', 'add-health', '--dir', dir]).status, 0);
   const spec = fs.readFileSync(path.join(dir, 'specs-driven/specs/health/spec.md'), 'utf8');
@@ -228,4 +275,63 @@ test('level 3 rejects a plan longer than one screen', () => {
   const result = run(['validate', 'add-health', '--dir', dir]);
   assert.equal(result.status, 1);
   assert.match(result.stdout, /70/);
+});
+
+test('apply rejects an approver who is not a configured human owner', () => {
+  const dir = tmp();
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  assert.equal(run(['change', 'add-health', '--capability', 'health', '--dir', dir]).status, 0);
+  writePlan(dir);
+  setOwner(dir, 'shinz');
+  fs.writeFileSync(
+    path.join(dir, 'specs-driven/changes/add-health/proposal.md'),
+    '# Proposal: add-health\n\n## Goal\n\nAdd a health check.\n\n## Out of scope\n\n- Do not change the schema.\n\n## Must not change\n\n- Do not change auth.\n\nTier: full\n\nApproved-by: agent\n',
+  );
+  const agent = run(['apply', 'add-health', '--dir', dir]);
+  assert.equal(agent.status, 1);
+  assert.match(agent.stderr, /not a human owner/);
+
+  fs.writeFileSync(
+    path.join(dir, 'specs-driven/changes/add-health/proposal.md'),
+    '# Proposal: add-health\n\n## Goal\n\nAdd a health check.\n\n## Out of scope\n\n- Do not change the schema.\n\n## Must not change\n\n- Do not change auth.\n\nTier: full\n\nApproved-by: ada\n',
+  );
+  const stranger = run(['apply', 'add-health', '--dir', dir]);
+  assert.equal(stranger.status, 1);
+  assert.match(stranger.stderr, /not an owner/);
+
+  fs.writeFileSync(path.join(dir, '.github/CODEOWNERS'), 'CLAUDE.md @ada\n');
+  fs.writeFileSync(
+    path.join(dir, 'specs-driven/changes/add-health/proposal.md'),
+    '# Proposal: add-health\n\n## Goal\n\nAdd a health check.\n\n## Out of scope\n\n- Do not change the schema.\n\n## Must not change\n\n- Do not change auth.\n\nTier: full\n\nApproved-by: ada\n',
+  );
+  assert.equal(run(['apply', 'add-health', '--dir', dir]).status, 0);
+});
+
+test('validate --trace and untestable requirements fail', () => {
+  const dir = tmp();
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n');
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  const ignore = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
+  assert.match(ignore, /\.worktrees\//);
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  assert.equal((fs.readFileSync(path.join(dir, '.gitignore'), 'utf8').match(/\.worktrees\//g) || []).length, 1);
+
+  assert.equal(run(['change', 'add-health', '--capability', 'health', '--dir', dir]).status, 0);
+  writePlan(dir);
+  const traced = run(['validate', 'add-health', '--trace', '--dir', dir]);
+  assert.equal(traced.status, 1);
+  assert.match(traced.stdout, /trace: AC-001/);
+  fs.mkdirSync(path.join(dir, 'tests'));
+  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'AC-001\n');
+  assert.equal(run(['validate', 'add-health', '--trace', '--dir', dir]).status, 0);
+
+  fs.writeFileSync(
+    path.join(dir, 'specs-driven/changes/add-health/specs/health/spec.md'),
+    '# Delta: health\n\n## ADDED Requirements\n\n### REQ-001 Health check\n\nThe service shall be fast and user-friendly.\n\n**Acceptance:**\n\n- AC-001: HTTP 200.\n',
+  );
+  const vague = run(['validate', 'add-health', '--dir', dir]);
+  assert.equal(vague.status, 1);
+  assert.match(vague.stdout, /no trigger/);
+  assert.match(vague.stdout, /untestable/);
 });

@@ -11,6 +11,9 @@ fi
 root="$(git rev-parse --show-toplevel)"
 dest="$root/.worktrees/$name"
 rm -rf "$dest/.local" "$dest/.worktree.env" "$dest/.env"
+if [[ -f "$dest/.env.example" ]] && ! git -C "$dest" ls-files --error-unmatch .env.example >/dev/null 2>&1; then
+  rm -f "$dest/.env.example"
+fi
 git -C "$root" worktree remove "$dest"
 git -C "$root" branch -d "$name"
 printf 'pruned %s\n' "$name"

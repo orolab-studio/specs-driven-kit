@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|apply_patch|Edit|Write|Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash scripts/guard.sh codex"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash scripts/notify.sh agent-stop"
+          }
+        ]
+      }
+    ]
+  }
+}

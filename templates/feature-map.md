@@ -2,8 +2,8 @@
 
 Date: <DATE>
 
-| Feature | Change | Owner | Risk | Flag |
+| Feature (spec) | Criteria met | Risk | Evidence | Deviations |
 | --- | --- | --- | --- | --- |
-| <FEATURE> | `specs-driven/changes/<id>` | <OWNER> | low | <FLAG> |
+| <FEATURE> | <AC-ids> | low | <test or PR> | none |
 
 Update daily. High risk gets a human review. The agent does not merge.

@@ -18,12 +18,16 @@ function unquote(value) {
 }
 
 export function parseConfig(text) {
-  const config = { areas: [], modules: {} };
+  const config = { areas: [], owners: [], modules: {} };
   let section = null;
   for (const raw of text.replace(/\r\n/g, '\n').split('\n')) {
     if (!raw.trim() || raw.trim().startsWith('#')) continue;
     if (raw.trim() === 'areas:') {
       section = 'areas';
+      continue;
+    }
+    if (raw.trim() === 'owners:') {
+      section = 'owners';
       continue;
     }
     if (raw.trim() === 'modules:') {
@@ -32,6 +36,10 @@ export function parseConfig(text) {
     }
     if (section === 'areas' && raw.trim().startsWith('- ')) {
       config.areas.push(unquote(raw.trim().slice(2)));
+      continue;
+    }
+    if (section === 'owners' && raw.trim().startsWith('- ')) {
+      config.owners.push(unquote(raw.trim().slice(2)));
       continue;
     }
     if (section === 'modules' && raw.startsWith('  ') && !raw.startsWith('   -')) {
@@ -55,6 +63,7 @@ export function writeConfig(config) {
     'schema: level-up',
     `tool: ${config.tool}`,
     `owner: ${JSON.stringify(config.owner)}`,
+    ...(config.owners?.length ? ['owners:', ...config.owners.map((name) => `  - ${JSON.stringify(name)}`)] : []),
     'areas:',
     ...config.areas.map((area) => `  - ${area}`),
     'modules:',

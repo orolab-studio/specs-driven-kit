@@ -23,31 +23,103 @@ test('guard blocks destructive commands, tests, migrations, and files outside th
   const ok = bash(guard, ['bash', 'echo ok']);
   assert.equal(ok.status, 0, ok.stderr);
 
-  const testEdit = bash(guard, ['edit', 'apps/web/health.test.js']);
-  assert.equal(testEdit.status, 1);
-  const allowed = bash(guard, ['edit', 'apps/web/health.test.js'], { env: { ...process.env, SDK_ALLOW_TESTS: '1' } });
-  assert.equal(allowed.status, 0, allowed.stderr);
-
-  const migration = bash(guard, ['edit', 'db/migrations/001.sql']);
-  assert.equal(migration.status, 1);
+  const dumped = bash(guard, ['bash', 'printenv']);
+  assert.equal(dumped.status, 1);
+  assert.match(dumped.stderr, /secret read/);
+  assert.equal(bash(guard, ['bash', 'env']).status, 1);
+  assert.equal(bash(guard, ['bash', 'cat .env.local']).status, 1);
+  const unsetDb = bash(guard, ['bash', 'npm run migrate'], { env: { ...process.env, DATABASE_URL: '' } });
+  assert.equal(unsetDb.status, 1);
+  assert.match(unsetDb.stderr, /non-local/);
+  const localDb = bash(guard, ['bash', 'npm run migrate'], {
+    env: { ...process.env, DATABASE_URL: 'postgres://u@127.0.0.1/db' },
+  });
+  assert.equal(localDb.status, 0, localDb.stderr);
+  const remoteDb = bash(guard, ['bash', 'npm run migrate'], {
+    env: { ...process.env, DATABASE_URL: 'postgres://u@db.internal/app' },
+  });
+  assert.equal(remoteDb.status, 1);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-'));
   fs.mkdirSync(path.join(dir, 'specs-driven/changes/add-health'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/design.md'), '## Files\n\n- `apps/api/health.js`: handler\n');
+  fs.mkdirSync(path.join(dir, 'apps/web'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'apps/api'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'apps/web/health.test.js'), 'old\n');
+  fs.writeFileSync(
+    path.join(dir, 'specs-driven/changes/add-health/design.md'),
+    '## Files\n\n- `apps/api/health.js`: handler\n- `lib/inspect.ts`: parser\n- `apps/web/health.test.js`: test\n',
+  );
+  const testEdit = bash(guard, ['edit', 'apps/web/health.test.js'], { cwd: dir });
+  assert.equal(testEdit.status, 1);
+  assert.match(testEdit.stderr, /test edit/);
+  const allowed = bash(guard, ['edit', 'apps/web/health.test.js'], {
+    cwd: dir,
+    env: { ...process.env, SDK_ALLOW_TESTS: '1', PR_LABELS: 'tests-approved', LABEL_ACTORS: 'tests-approved=shinz' },
+  });
+  assert.equal(allowed.status, 1, allowed.stderr);
+  const ciAllow = bash(guard, ['ci', 'apps/web/health.test.js'], {
+    cwd: dir,
+    env: { ...process.env, SDK_ALLOW_TESTS: '1', PR_LABELS: 'tests-approved', LABEL_ACTORS: 'tests-approved=shinz' },
+  });
+  assert.equal(ciAllow.status, 0, ciAllow.stderr);
+  const ciBot = bash(guard, ['ci', 'apps/web/health.test.js'], {
+    cwd: dir,
+    env: { ...process.env, SDK_ALLOW_TESTS: '1', PR_LABELS: 'tests-approved', LABEL_ACTORS: 'tests-approved=claude[bot]' },
+  });
+  assert.equal(ciBot.status, 1);
+
+  const migration = bash(guard, ['edit', 'db/migrations/001.sql'], { cwd: dir });
+  assert.equal(migration.status, 1);
+
   const outside = bash(guard, ['edit', 'apps/api/other.js'], { cwd: dir });
   assert.equal(outside.status, 1);
   assert.match(outside.stderr, /outside plan/);
+  const prefix = bash(guard, ['edit', 'apps/api/health.js.bak'], { cwd: dir });
+  assert.equal(prefix.status, 1);
+  assert.match(prefix.stderr, /outside plan/);
   const inside = bash(guard, ['edit', 'apps/api/health.js'], { cwd: dir });
   assert.equal(inside.status, 0, inside.stderr);
+  const inspect = bash(guard, ['edit', 'lib/inspect.ts'], { cwd: dir });
+  assert.equal(inspect.status, 0, inspect.stderr);
+  assert.doesNotMatch(inspect.stderr, /test edit/);
 
-  const hooked = bash(guard, ['claude'], { input: '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' });
+  fs.mkdirSync(path.join(dir, 'specs-driven/changes/other-change'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/other-change/design.md'), '## Files\n\n- `apps/api/other.js`\n');
+  const many = bash(guard, ['edit', 'apps/api/health.js'], { cwd: dir });
+  assert.equal(many.status, 1);
+  assert.match(many.stderr, /multiple open changes/);
+  const chosen = bash(guard, ['edit', 'apps/api/health.js'], { cwd: dir, env: { ...process.env, SPEC_CHANGE: 'add-health' } });
+  assert.equal(chosen.status, 0, chosen.stderr);
+  const git = (args) =>
+    spawnSync('git', ['-c', 'user.email=dev@example.com', '-c', 'user.name=Dev', ...args], { cwd: dir, encoding: 'utf8' });
+  assert.equal(git(['init']).status, 0);
+  fs.writeFileSync(path.join(dir, 'README.md'), 'hi\n');
+  assert.equal(git(['add', 'README.md']).status, 0);
+  assert.equal(git(['commit', '-m', 'init']).status, 0);
+  assert.equal(git(['checkout', '-b', 'add-health']).status, 0);
+  const branched = bash(guard, ['edit', 'apps/api/health.js'], { cwd: dir, env: { ...process.env, SPEC_CHANGE: '' } });
+  assert.equal(branched.status, 0, branched.stderr);
+
+  const hooked = bash(guard, ['claude'], { cwd: dir, input: '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' });
   assert.equal(hooked.status, 2);
   assert.match(hooked.stderr, /blocked:/);
   const edit = bash(guard, ['claude'], {
-    input: '{"tool_name":"Edit","tool_input":{"file_path":"src/app.test.js"}}',
+    cwd: dir,
+    env: { ...process.env, SDK_ALLOW_TESTS: '1' },
+    input: '{"tool_name":"Edit","tool_input":{"file_path":"apps/web/health.test.js"}}',
   });
   assert.equal(edit.status, 2);
   assert.match(edit.stderr, /test edit/);
+  const readEnv = bash(guard, ['claude'], {
+    cwd: dir,
+    input: '{"tool_name":"Read","tool_input":{"file_path":".env"}}',
+  });
+  assert.equal(readEnv.status, 2);
+  assert.match(readEnv.stderr, /secret read/);
+  const cursor = bash(guard, ['cursor'], { cwd: dir, input: '{"command":"printenv"}' });
+  assert.equal(cursor.status, 2);
+  assert.match(cursor.stderr, /secret read/);
   const kiro = bash(guard, ['kiro'], {
     input: '{"tool_name":"execute_bash","tool_input":{"command":"rm -rf /"}}',
   });
@@ -86,8 +158,11 @@ test('worktree-new assigns isolation env and prune removes a merged branch', () 
     assert.equal(result.status, 0, result.stderr);
   };
   git(['init']);
+  git(['config', 'user.email', 'dev@example.com']);
+  git(['config', 'user.name', 'Dev']);
   fs.writeFileSync(path.join(dir, 'README.md'), 'hi\n');
   fs.writeFileSync(path.join(dir, '.env'), 'TOKEN=local\n');
+  fs.writeFileSync(path.join(dir, '.env.example'), 'EXAMPLE=1\n');
   git(['add', 'README.md']);
   git(['commit', '-m', 'init']);
 
@@ -98,8 +173,12 @@ test('worktree-new assigns isolation env and prune removes a merged branch', () 
   assert.match(env, /DB_SCHEMA=wt_feature_a/);
   assert.match(env, /REDIS_PREFIX=wt_feature_a:/);
   assert.match(env, /STORAGE_DIR=/);
-  assert.equal(fs.readFileSync(path.join(dir, '.worktrees/feature-a/.env'), 'utf8'), 'TOKEN=local\n');
+  assert.match(env, /GIT_USER=dev@example.com/);
+  assert.equal(fs.existsSync(path.join(dir, '.worktrees/feature-a/.env')), false);
+  assert.equal(fs.readFileSync(path.join(dir, '.worktrees/feature-a/.env.example'), 'utf8'), 'EXAMPLE=1\n');
 
+  fs.mkdirSync(path.join(dir, '.worktrees/someone-else'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.worktrees/someone-else/.worktree.env'), 'GIT_USER=other@example.com\n');
   for (const name of ['feature-b', 'feature-c']) {
     const next = bash(newer, [name], { cwd: dir });
     assert.equal(next.status, 0, next.stderr);

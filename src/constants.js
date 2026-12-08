@@ -20,7 +20,7 @@ export const DEFAULT_MODULES = {
   mobile: 'apps/mobile',
 };
 
-export const CORE_SKILLS = ['spec-change', 'write-tests', 'test-writer', 'implementer', 'reviewer'];
+export const CORE_SKILLS = ['spec-change', 'test-writer', 'implementer', 'reviewer'];
 
 export const AREA_SKILLS = {
   web: [],

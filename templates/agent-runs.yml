@@ -1,20 +1,98 @@
 # tool:claude
+      # MAX_RETRIES=2. --max-budget-usd is the Claude Code print-mode cap (CLI reference).
       - name: claude-code
-        uses: anthropics/claude-code-action@v1
+        id: agent
+        continue-on-error: true
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: |
             REPO: ${{ github.repository }}
-            PR NUMBER: ${{ github.event.pull_request.number }}
+            ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
             Read specs-driven/agent-prompt.md and follow it. Do not merge.
-          claude_args: |
-            --max-turns 20
+          claude_args: --max-turns 20 --max-budget-usd 5
+      - name: claude-code retry
+        id: agent_retry
+        if: steps.agent.outcome == 'failure'
+        continue-on-error: true
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
+            Read specs-driven/agent-prompt.md and follow it. Do not merge.
+          claude_args: --max-turns 20 --max-budget-usd 5
+      - name: claude-code retry 2
+        if: steps.agent.outcome == 'failure' && steps.agent_retry.outcome == 'failure'
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
+            Read specs-driven/agent-prompt.md and follow it. Do not merge.
+          claude_args: --max-turns 20 --max-budget-usd 5
 # tool:codex
       - name: codex
-        run: codex exec < specs-driven/agent-prompt.md
+        run: |
+          set -euo pipefail
+          # MAX_RETRIES=2. No verified Codex budget flag; do not invent one.
+          prompt="$(mktemp)"
+          {
+            echo "ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}"
+            cat specs-driven/agent-prompt.md
+          } > "$prompt"
+          attempt=1
+          while true; do
+            if codex exec < "$prompt"; then
+              exit 0
+            fi
+            if [ "$attempt" -ge 3 ]; then
+              echo "codex failed after ${attempt} attempts (MAX_RETRIES=2)"
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+          done
 # tool:kiro
       - name: kiro
-        run: <KIRO_CMD> specs-driven/agent-prompt.md
+        run: |
+          set -euo pipefail
+          # MAX_RETRIES=2. No verified Kiro budget flag; do not invent one.
+          prompt="$(mktemp)"
+          {
+            echo "ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}"
+            cat specs-driven/agent-prompt.md
+          } > "$prompt"
+          attempt=1
+          while true; do
+            if <KIRO_CMD> "$prompt"; then
+              exit 0
+            fi
+            if [ "$attempt" -ge 3 ]; then
+              echo "kiro failed after ${attempt} attempts (MAX_RETRIES=2)"
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+          done
 # tool:cursor
       - name: cursor
-        run: <CURSOR_AGENT_CMD> specs-driven/agent-prompt.md
+        run: |
+          set -euo pipefail
+          # MAX_RETRIES=2. No verified Cursor budget flag; do not invent one.
+          prompt="$(mktemp)"
+          {
+            echo "ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}"
+            cat specs-driven/agent-prompt.md
+          } > "$prompt"
+          attempt=1
+          while true; do
+            if <CURSOR_AGENT_CMD> "$prompt"; then
+              exit 0
+            fi
+            if [ "$attempt" -ge 3 ]; then
+              echo "cursor failed after ${attempt} attempts (MAX_RETRIES=2)"
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+          done

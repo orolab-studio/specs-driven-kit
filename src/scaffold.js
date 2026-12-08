@@ -74,7 +74,25 @@ function mergeClaudeSettings(existingText, incomingText) {
     }
     existing.hooks[event] = current;
   }
+  if (incoming.version && !existing.version) existing.version = incoming.version;
+  if (Array.isArray(incoming.permissions?.deny)) {
+    if (!existing.permissions || typeof existing.permissions !== 'object' || Array.isArray(existing.permissions)) {
+      existing.permissions = {};
+    }
+    const deny = new Set([...(existing.permissions.deny || []), ...incoming.permissions.deny]);
+    existing.permissions.deny = [...deny];
+  }
   return { content: `${JSON.stringify(existing, null, 2)}\n` };
+}
+
+function appendGitignore(existingText, incomingText) {
+  if (!existingText) return { content: newline(incomingText) };
+  const lines = existingText.split(/\r?\n/).map((line) => line.trim());
+  if (lines.includes('.worktrees/') || lines.includes('.worktrees')) {
+    return { content: existingText.endsWith('\n') ? existingText : `${existingText}\n`, unchanged: true };
+  }
+  const base = existingText.endsWith('\n') ? existingText : `${existingText}\n`;
+  return { content: `${base}.worktrees/\n` };
 }
 
 function mergeKiroHooks(existingText, incomingText) {
@@ -132,6 +150,10 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('specs-driven', 'changes', 'archive', '.gitkeep'), '\n');
   pushFile(plan, dir, 'GOVERNANCE.md', fs.readFileSync(path.join(packageRoot, 'GOVERNANCE.md'), 'utf8'));
   pushFile(plan, dir, path.join('.devcontainer', 'devcontainer.json'), readTemplate('devcontainer/devcontainer.json'));
+  pushFile(plan, dir, path.join('.devcontainer', 'init-firewall.sh'), readTemplate('devcontainer/init-firewall.sh'), {
+    executable: true,
+  });
+  pushFile(plan, dir, path.join('.devcontainer', 'firewall-allow.txt'), readTemplate('devcontainer/firewall-allow.txt'));
   const mcp = mcpRel(options.tool);
   if (mcp) pushFile(plan, dir, mcp, readTemplate('mcp/mcp.json'));
   const prDefault = path.join('.github', 'PULL_REQUEST_TEMPLATE.md');
@@ -156,6 +178,7 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('specs-driven', 'feature-map.md'), readTemplate('feature-map.md'));
   pushFile(plan, dir, path.join('specs-driven', 'agent-prompt.md'), readTemplate('agent-prompt.md'));
   pushFile(plan, dir, path.join('specs-driven', 'ruleset.json'), readTemplate('ruleset.json'));
+  pushFile(plan, dir, path.join('.github', 'CODEOWNERS'), readTemplate('github/CODEOWNERS'));
   if (options.tool === 'claude') {
     pushFile(plan, dir, path.join('.claude', 'settings.json'), readTemplate(path.join('hooks', 'claude-settings.json')), {
       merge: 'claude-settings',
@@ -166,9 +189,17 @@ export function planInit(dir, options) {
       merge: 'kiro-hooks',
     });
   }
-  if (!fs.existsSync(path.join(dir, '.gitignore'))) {
-    pushFile(plan, dir, '.gitignore', readTemplate('gitignore'));
+  if (options.tool === 'codex') {
+    pushFile(plan, dir, path.join('.codex', 'hooks.json'), readTemplate(path.join('hooks', 'codex-hooks.json')), {
+      merge: 'json-hooks',
+    });
   }
+  if (options.tool === 'cursor') {
+    pushFile(plan, dir, path.join('.cursor', 'hooks.json'), readTemplate(path.join('hooks', 'cursor-hooks.json')), {
+      merge: 'json-hooks',
+    });
+  }
+  pushFile(plan, dir, '.gitignore', readTemplate('gitignore'), { merge: 'gitignore' });
   return { plan, config, hint: invocationHint(options.tool) };
 }
 
@@ -187,15 +218,31 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
   for (const item of plan) {
     const exists = fs.existsSync(item.dest);
     const writeOver = overwrite || item.always;
+    if (item.merge === 'gitignore') {
+      if (dryRun) {
+        results.push({ path: item.rel, action: exists ? 'would-append' : 'would-create' });
+        continue;
+      }
+      const current = exists ? fs.readFileSync(item.dest, 'utf8') : '';
+      const merged = appendGitignore(current, item.content);
+      if (merged.unchanged) {
+        results.push({ path: item.rel, action: 'skip' });
+        continue;
+      }
+      fs.mkdirSync(path.dirname(item.dest), { recursive: true });
+      fs.writeFileSync(item.dest, merged.content);
+      results.push({ path: item.rel, action: exists ? 'append' : 'create' });
+      continue;
+    }
     if (dryRun) {
       results.push({ path: item.rel, action: exists ? (writeOver ? 'would-overwrite' : 'would-skip') : 'would-create' });
       continue;
     }
     if (item.merge) {
       const current = exists ? fs.readFileSync(item.dest, 'utf8') : '';
-      const merged = item.merge === 'claude-settings'
-        ? mergeClaudeSettings(current, item.content)
-        : mergeKiroHooks(current, item.content);
+      const merged = item.merge === 'kiro-hooks'
+        ? mergeKiroHooks(current, item.content)
+        : mergeClaudeSettings(current, item.content);
       if (merged.skip) {
         results.push({ path: item.rel, action: 'skip', note: merged.note || '' });
         continue;

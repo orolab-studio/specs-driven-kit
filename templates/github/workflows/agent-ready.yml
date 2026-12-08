@@ -1,21 +1,51 @@
+# Starts from an issue labeled agent-ready (L8). A pull_request label is the same gate.
+# contents: write stays so actions/checkout can persist credentials and the agent can push its own branch.
+# issues: write lets the job comment on the issue that started the run.
 name: agent-ready
 on:
+  issues:
+    types: [labeled]
   pull_request:
     types: [labeled]
 permissions:
   contents: write
   pull-requests: write
+  issues: write
   id-token: write
 concurrency:
-  group: agent-ready-${{ github.event.pull_request.number }}
+  group: agent-ready-${{ github.event.issue.number || github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
   agent:
-    if: github.event.label.name == 'agent-ready' && github.event.sender.login == '<OWNER_GITHUB>'
+    if: >-
+      github.event.label.name == 'agent-ready' &&
+      (github.event_name == 'pull_request' ||
+       (github.event_name == 'issues' && !contains(toJSON(github.event.issue), '"pull_request"')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - name: sender has write
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          login="${{ github.event.sender.login }}"
+          if [[ -z "$login" || "$login" == *'[bot]' ]]; then
+            echo "refusing bot or empty sender: ${login}"
+            exit 1
+          fi
+          if ! perm="$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${login}/permission" --jq .permission)"; then
+            echo "could not read permission for ${login}. The sender needs write or admin on this repo."
+            exit 1
+          fi
+          case "$perm" in
+            admin|maintain|write) echo "sender ${login} is ${perm}" ;;
+            *) echo "sender ${login} has ${perm}; need write or admin"; exit 1 ;;
+          esac
       - name: cap open agent PRs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -26,5 +56,3 @@ jobs:
             exit 1
           fi
 {{AGENT_RUN}}
-      - name: do not merge
-        run: echo "The agent does not merge. MAX_TURNS=20 MAX_RETRIES=2 BUDGET_USD=5 [estimate]. Logs stay on this job."

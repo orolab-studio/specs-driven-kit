@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 1 task = 1 worktree = 1 branch. At most 3 worktrees besides the main tree [estimate].
-# Copy .env when it exists (it is gitignored). Install deps from the npm/pnpm cache when package.json exists.
-# Write PORT, DB_SCHEMA, REDIS_PREFIX, and STORAGE_DIR to .worktree.env.
+# 1 task = 1 worktree = 1 branch. At most 3 worktrees for the current git user.email [estimate].
+# Do not copy .env. Copy .env.example when it exists and is not already in the worktree.
+# Write PORT, DB_SCHEMA, REDIS_PREFIX, STORAGE_DIR, and GIT_USER to .worktree.env.
 set -euo pipefail
 
 name="${1:-}"
@@ -12,17 +12,28 @@ fi
 
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
-extra="$(($(git worktree list | wc -l) - 1))"
-if [[ "$extra" -ge 3 ]]; then
-  printf 'Already %s worktrees. Limit is 3 sessions per developer [estimate].\n' "$extra" >&2
+email="$(git config --get user.email || true)"
+if [[ -z "$email" ]]; then
+  printf 'Set git user.email. The worktree limit is per developer.\n' >&2
+  exit 1
+fi
+mine=0
+for envfile in "$root"/.worktrees/*/.worktree.env; do
+  [[ -f "$envfile" ]] || continue
+  if grep -F -q -- "GIT_USER=${email}" "$envfile"; then
+    mine="$((mine + 1))"
+  fi
+done
+if [[ "$mine" -ge 3 ]]; then
+  printf 'Already %s worktrees for %s. Limit is 3 per developer [estimate].\n' "$mine" "$email" >&2
   exit 1
 fi
 
 dest="$root/.worktrees/$name"
 git worktree add -b "$name" "$dest"
 
-if [[ -f "$root/.env" ]]; then
-  cp "$root/.env" "$dest/.env"
+if [[ -f "$root/.env.example" && ! -f "$dest/.env.example" ]]; then
+  cp "$root/.env.example" "$dest/.env.example"
 fi
 
 hash="$(printf '%s' "$name" | cksum | awk '{print $1}')"
@@ -34,6 +45,7 @@ PORT=${port}
 DB_SCHEMA=${schema}
 REDIS_PREFIX=${schema}:
 STORAGE_DIR=${dest}/.local/storage
+GIT_USER=${email}
 EOF
 
 if [[ -f "$dest/package.json" ]]; then

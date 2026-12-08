@@ -14,7 +14,7 @@ function helpText() {
 
   init [dir] --tool <claude|codex|kiro|cursor> [--areas web,backend,db,mobile] [--yes] [--force] [--dry-run]
   change <id> [--capability <name>]
-  validate [id]
+  validate [id] [--trace]
   apply <id>
   archive <id>
   check
@@ -130,9 +130,10 @@ export async function main(argv, io = {}) {
     }
 
     if (command === 'validate') {
+      const trace = Boolean(flags.trace);
       const payload = id
-        ? { ok: true, results: [validateChange(dir, id)], specErrors: [] }
-        : validateWorkspace(dir);
+        ? { ok: true, results: [validateChange(dir, id, { trace })], specErrors: [] }
+        : validateWorkspace(dir, { trace });
       if (id) payload.ok = payload.results[0].ok;
       if (flags.json) emit(stdout, flags, payload, '');
       else {

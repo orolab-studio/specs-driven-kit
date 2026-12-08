@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const gates = path.join(root, 'templates/scripts/ci-gates.sh');
+const preCommit = path.join(root, 'templates/scripts/pre-commit.sh');
+
+function git(dir, args) {
+  const result = spawnSync('git', ['-c', 'user.email=dev@example.com', '-c', 'user.name=Dev', ...args], {
+    cwd: dir,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result;
+}
+
+function repo() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gates-'));
+  git(dir, ['init']);
+  fs.writeFileSync(path.join(dir, 'README.md'), 'hi\n');
+  git(dir, ['add', 'README.md']);
+  git(dir, ['commit', '-m', 'init']);
+  return dir;
+}
+
+function run(dir, env = {}) {
+  return spawnSync('bash', [gates], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GH_TOKEN: '',
+      PR_NUMBER: '',
+      GITHUB_REPOSITORY: '',
+      BEFORE_SHA: '',
+      BASE_REF: '',
+      PR_LABELS: '',
+      LABEL_ACTORS: '',
+      PLAN_HUMAN_APPROVAL: '',
+      PLAN_APPROVER: '',
+      MUTATION_CMD: '',
+      ...env,
+    },
+  });
+}
+
+function head(dir) {
+  return git(dir, ['rev-parse', 'HEAD']).stdout.trim();
+}
+
+test('push diff uses BEFORE_SHA and catches suppressions', () => {
+  const dir = repo();
+  const before = head(dir);
+  fs.writeFileSync(path.join(dir, 'app.js'), '/* eslint-disable no-console */\n@SuppressWarnings("raw")\n# noqa\nphpcs:ignore\nrubocop:disable\n');
+  git(dir, ['add', 'app.js']);
+  git(dir, ['commit', '-m', 'suppress']);
+  const result = run(dir, { BEFORE_SHA: before });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /new suppression/);
+});
+
+test('labels match exactly and a human label is required to delete a test', () => {
+  const dir = repo();
+  const before = head(dir);
+  fs.writeFileSync(path.join(dir, 'eslint.config.js'), 'export default [];\n');
+  git(dir, ['add', 'eslint.config.js']);
+  git(dir, ['commit', '-m', 'lint']);
+  const fuzzy = run(dir, { BEFORE_SHA: before, PR_LABELS: 'not-lint-config-approved' });
+  assert.equal(fuzzy.status, 1);
+  assert.match(fuzzy.stderr, /lint-config-approved/);
+  const exact = run(dir, { BEFORE_SHA: before, PR_LABELS: 'lint-config-approved' });
+  assert.equal(exact.status, 0, exact.stderr);
+
+  fs.mkdirSync(path.join(dir, 'tests'));
+  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'it("ok")\n');
+  git(dir, ['add', 'tests/health.test.js']);
+  git(dir, ['commit', '-m', 'test']);
+  const base = head(dir);
+  git(dir, ['rm', 'tests/health.test.js']);
+  git(dir, ['commit', '-m', 'drop test']);
+  const deleted = run(dir, { BEFORE_SHA: base, PR_LABELS: 'tests-approved-extra' });
+  assert.equal(deleted.status, 1);
+  assert.match(deleted.stderr, /deleted test/);
+  const bot = run(dir, {
+    BEFORE_SHA: base,
+    PR_LABELS: 'tests-approved',
+    LABEL_ACTORS: 'tests-approved=claude[bot]',
+  });
+  assert.equal(bot.status, 1);
+  const human = run(dir, {
+    BEFORE_SHA: base,
+    PR_LABELS: 'tests-approved',
+    LABEL_ACTORS: 'tests-approved=shinz',
+  });
+  assert.equal(human.status, 0, human.stderr);
+});
+
+test('editing an existing test still fails when deletion is allowed', () => {
+  const dir = repo();
+  fs.mkdirSync(path.join(dir, 'tests'));
+  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'it("ok")\n');
+  git(dir, ['add', 'tests/health.test.js']);
+  git(dir, ['commit', '-m', 'test']);
+  const before = head(dir);
+  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'it("changed")\n');
+  git(dir, ['add', 'tests/health.test.js']);
+  git(dir, ['commit', '-m', 'edit test']);
+  const result = run(dir, {
+    BEFORE_SHA: before,
+    PR_LABELS: 'tests-approved',
+    LABEL_ACTORS: 'tests-approved=shinz',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /edited existing test/);
+});
+
+test('a growing phpstan baseline fails', () => {
+  const dir = repo();
+  fs.writeFileSync(path.join(dir, 'phpstan-baseline.neon'), 'a\n');
+  git(dir, ['add', 'phpstan-baseline.neon']);
+  git(dir, ['commit', '-m', 'base']);
+  const before = head(dir);
+  fs.writeFileSync(path.join(dir, 'phpstan-baseline.neon'), 'a\nb\nc\n');
+  git(dir, ['add', 'phpstan-baseline.neon']);
+  git(dir, ['commit', '-m', 'grow']);
+  const grew = run(dir, { BEFORE_SHA: before });
+  assert.equal(grew.status, 1);
+  assert.match(grew.stderr, /baseline grew/);
+});
+
+test('mutation score is enforced and is not part of pre-commit', () => {
+  const dir = repo();
+  assert.doesNotMatch(fs.readFileSync(preCommit, 'utf8'), /MUTATION/);
+  const low = run(dir, { MUTATION_CMD: 'printf "MUTATION_SCORE=69\\n"' });
+  assert.equal(low.status, 1);
+  assert.match(low.stderr, /below 70/);
+  const high = run(dir, { MUTATION_CMD: "echo 'score 80%'" });
+  assert.equal(high.status, 0, high.stderr);
+  const skipped = run(dir, { MUTATION_CMD: '<MUTATION_CMD>' });
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.match(skipped.stdout, /skip mutation/);
+});
+
+test('trace requires each AC in a test file and plan approval is human', () => {
+  const dir = repo();
+  const before = head(dir);
+  fs.mkdirSync(path.join(dir, 'specs-driven/changes/add-health'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'specs-driven/changes/add-health/proposal.md'),
+    'Approved-by: shinz\n',
+  );
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/spec.md'), 'AC-001\n');
+  git(dir, ['add', 'specs-driven']);
+  git(dir, ['commit', '-m', 'plan']);
+  const missing = run(dir, { BEFORE_SHA: before });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /Approved-by|trace: AC-001/);
+
+  fs.mkdirSync(path.join(dir, 'tests'));
+  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'covers AC-001\n');
+  git(dir, ['add', 'tests/health.test.js']);
+  git(dir, ['commit', '-m', 'trace']);
+  const agent = run(dir, { BEFORE_SHA: before, PLAN_HUMAN_APPROVAL: '1', PLAN_APPROVER: 'agent' });
+  assert.equal(agent.status, 1);
+  assert.match(agent.stderr, /Approved-by/);
+  const human = run(dir, { BEFORE_SHA: before, PLAN_HUMAN_APPROVAL: '1', PLAN_APPROVER: 'shinz' });
+  assert.equal(human.status, 0, human.stderr);
+});
