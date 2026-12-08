@@ -34,7 +34,7 @@ Use MCP only when the task needs external data. Claude: `.mcp.json`. Kiro: `.kir
 
 ## Enforcement
 
-`scripts/guard.sh` blocks destructive commands, secret reads (`printenv`, `env`, `.env`), non-local migrations (an unset `DATABASE_URL` counts as non-local), edits to existing tests, migration edits, and source edits before `plan-approved` or an owner `Approved-by`. After approval, only the design scope is writable. A directory and a glob in `design.md` count (`apps/api/**`, `lib/*.ts`). New test files are allowed before approval. `/sdk:ask` stays read-only outside `specs-driven/changes/_scratch/` when `SDK_PHASE=ask`. The active change is `SPEC_CHANGE` or the branch name. A block also runs `scripts/notify.sh`.
+`scripts/guard.sh` blocks destructive commands, secret reads (`printenv`, `env`, `.env`), non-local migrations (an unset `DATABASE_URL` counts as non-local), edits to existing tests, migration edits, and source edits before `plan-approved` or an owner `Approved-by`. Paths are normalized (`..`, `.`, absolute paths, and symlinks) and anything outside the repo is rejected. After approval, only the design scope is writable. A directory and a glob in `design.md` count (`apps/api/**`, `lib/*.ts`). New test files are allowed before approval. `/sdk:ask` runs `bash scripts/sdk phase ask`, which writes `.sdk/phase`. Until `/sdk:new` or `/sdk:code` clears it, Bash is limited to read-only commands. The active change is `SPEC_CHANGE` or the branch name. A block also runs `scripts/notify.sh`. Locally, the guard and `sdk apply` read the `plan-approved` label from `gh pr view` when `Approved-by` is empty.
 
 The agent shell ignores `SDK_ALLOW_TESTS`. Pre-commit unsets it. CI allows deleting a test only when a human added the exact label `tests-approved`.
 

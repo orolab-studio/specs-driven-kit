@@ -8,7 +8,7 @@ Not published to npm. Node 18+, no dependencies. The repo is private, so the mac
 npx --yes github:thiendev2109/specs-driven-kit setup --yes
 ```
 
-After that, `bash scripts/sdk` is the same CLI. Optional: `alias sdk='bash scripts/sdk'`.
+After that, `bash scripts/sdk` is the same CLI, pinned to the kit SHA recorded at setup. Optional: `alias sdk='bash scripts/sdk'`.
 
 ## Slash commands
 
