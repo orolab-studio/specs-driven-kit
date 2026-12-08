@@ -15,7 +15,7 @@ const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export function assertId(id, label = 'id') {
   if (!id || !ID_RE.test(id)) {
-    throw new Error(`${label} phải là kebab-case: ${id || '(trống)'}`);
+    throw new Error(`${label} must be kebab-case: ${id || '(empty)'}`);
   }
   return id;
 }
@@ -33,7 +33,7 @@ function template(name, vars) {
 
 function loadConfig(dir) {
   const config = readConfig(dir);
-  if (!config) throw new Error('Chưa init. Chạy specs-driven-kit init trong repo.');
+  if (!config) throw new Error('Not initialized. Run specs-driven-kit init in the repo.');
   return config;
 }
 
@@ -46,7 +46,7 @@ function hasHeading(text, heading) {
 }
 
 function placeholderErrors(text, label) {
-  return (text.match(new RegExp(PLACEHOLDER, 'g')) || []).map((hit) => `${label} còn placeholder ${hit}`);
+  return (text.match(new RegExp(PLACEHOLDER, 'g')) || []).map((hit) => `${label} still has placeholder ${hit}`);
 }
 
 export function listDeltaFiles(dir, id) {
@@ -71,10 +71,10 @@ export function listChangeIds(dir) {
 function requirementErrors(req, label) {
   const errors = [];
   const text = `${req.title}\n${req.body}`;
-  if (!/\bshall\b/i.test(text)) errors.push(`${label}: ${req.id} thiếu "shall"`);
+  if (!/\bshall\b/i.test(text)) errors.push(`${label}: ${req.id} missing "shall"`);
   const acs = req.body.match(/\bAC-[A-Za-z0-9-]+\b/g) || [];
-  if (acs.length === 0) errors.push(`${label}: ${req.id} thiếu AC-`);
-  if (acs.length > 7) errors.push(`${label}: ${req.id} có ${acs.length} AC, tách requirement [estimate]`);
+  if (acs.length === 0) errors.push(`${label}: ${req.id} missing AC-`);
+  if (acs.length > 7) errors.push(`${label}: ${req.id} has ${acs.length} ACs; split the requirement [estimate]`);
   errors.push(...placeholderErrors(text, `${label}: ${req.id}`));
   return errors;
 }
@@ -89,7 +89,7 @@ export function createChange(dir, id, capabilities = []) {
   assertId(id);
   for (const capability of capabilities) assertId(capability, 'capability');
   const folder = changeDir(dir, id);
-  if (fs.existsSync(folder)) throw new Error(`Change đã tồn tại: ${id}`);
+  if (fs.existsSync(folder)) throw new Error(`Change already exists: ${id}`);
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, 'proposal.md'), template('proposal.md', { ID: id }));
   fs.writeFileSync(path.join(folder, 'design.md'), template('design.md', { ID: id }));
@@ -111,13 +111,13 @@ export function validateChange(dir, id, options = {}) {
   loadConfig(dir);
   assertId(id);
   const folder = changeDir(dir, id);
-  if (!fs.existsSync(folder)) throw new Error(`Không thấy change: ${id}`);
+  if (!fs.existsSync(folder)) throw new Error(`Change not found: ${id}`);
   const errors = [];
   const warnings = [];
   const read = (name) => {
     const file = path.join(folder, name);
     if (!fs.existsSync(file)) {
-      errors.push(`thiếu ${name}`);
+      errors.push(`missing ${name}`);
       return '';
     }
     return fs.readFileSync(file, 'utf8');
@@ -127,26 +127,26 @@ export function validateChange(dir, id, options = {}) {
   const tier = tierOf(proposal);
   if (proposal) {
     for (const heading of PROPOSAL_HEADINGS) {
-      if (!hasHeading(proposal, heading)) errors.push(`proposal.md thiếu ${heading}`);
+      if (!hasHeading(proposal, heading)) errors.push(`proposal.md missing ${heading}`);
     }
-    if (!tier) errors.push('proposal.md thiếu Tier: tier-0, quick, hoặc full');
+    if (!tier) errors.push('proposal.md missing Tier: tier-0, quick, or full');
     errors.push(...placeholderErrors(proposal, 'proposal.md'));
   }
   if (design) {
     for (const heading of DESIGN_HEADINGS) {
-      if (!hasHeading(design, heading)) errors.push(`design.md thiếu ${heading}`);
+      if (!hasHeading(design, heading)) errors.push(`design.md missing ${heading}`);
     }
     errors.push(...placeholderErrors(design, 'design.md'));
   }
   if (proposal && design) {
     const lines = nonEmptyLines(proposal) + nonEmptyLines(design);
     if (lines > SCREEN_LINES) {
-      errors.push(`proposal+design dài ${lines} dòng, giới hạn ${SCREEN_LINES} [estimate]`);
+      errors.push(`proposal+design is ${lines} non-empty lines; limit is ${SCREEN_LINES} [estimate]`);
     }
   }
   if (tier !== 'tier-0') {
     const tasks = read('tasks.md');
-    if (tasks && !/^- \[[ xX]\] /m.test(tasks)) errors.push('tasks.md thiếu checklist `- [ ]`');
+    if (tasks && !/^- \[[ xX]\] /m.test(tasks)) errors.push('tasks.md missing a `- [ ]` checklist');
     if (tasks) errors.push(...placeholderErrors(tasks, 'tasks.md'));
   }
 
@@ -154,7 +154,7 @@ export function validateChange(dir, id, options = {}) {
     const parsed = parseDelta(fs.readFileSync(deltaFile.file, 'utf8'));
     for (const error of parsed.errors) errors.push(`${deltaFile.capability}: ${error}`);
     if (parsed.added.length + parsed.modified.length + parsed.removed.length === 0) {
-      errors.push(`${deltaFile.capability}: delta không có requirement`);
+      errors.push(`${deltaFile.capability}: delta has no requirements`);
     }
     for (const req of [...parsed.added, ...parsed.modified]) {
       errors.push(...requirementErrors(req, deltaFile.capability));
@@ -162,7 +162,7 @@ export function validateChange(dir, id, options = {}) {
   }
 
   if (options.forApply && !approvedBy(proposal)) {
-    errors.push('thêm dòng `Approved-by: <tên>` vào proposal.md trước khi apply');
+    errors.push('add `Approved-by: <name>` to proposal.md before apply');
   }
   return { id, ok: errors.length === 0, errors, warnings, tier };
 }
@@ -178,7 +178,7 @@ export function validateWorkspace(dir) {
       if (!fs.existsSync(spec) || !fs.statSync(spec).isFile()) continue;
       const text = fs.readFileSync(spec, 'utf8');
       if (/^## (ADDED|MODIFIED|REMOVED)\b/m.test(text)) {
-        specErrors.push(`${capability}: spec hiện hành không chứa delta`);
+        specErrors.push(`${capability}: current spec must not contain a delta`);
       }
       for (const req of parseBlocks(text).reqs) specErrors.push(...requirementErrors(req, capability));
     }
@@ -217,7 +217,7 @@ export function archiveChange(dir, id, today = new Date()) {
     merges.push({ target, markdown: merged.markdown });
   }
   const dest = path.join(dir, WORKSPACE, 'changes', 'archive', `${today.toISOString().slice(0, 10)}-${id}`);
-  if (fs.existsSync(dest)) throw new Error(`Archive đã tồn tại: ${path.basename(dest)}`);
+  if (fs.existsSync(dest)) throw new Error(`Archive already exists: ${path.basename(dest)}`);
   for (const merge of merges) {
     fs.mkdirSync(path.dirname(merge.target), { recursive: true });
     fs.writeFileSync(merge.target, merge.markdown);

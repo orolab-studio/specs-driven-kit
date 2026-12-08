@@ -1,33 +1,33 @@
 # specs-driven-kit
 
-Boilerplate không gắn stack cho web, API, database, và mobile. Một `init` cài đủ L1–L8. Một agent mỗi repo: Claude Code, Codex, Kiro, hoặc Cursor.
+Stack-agnostic boilerplate for web, API, database, and mobile. One `init` installs L1–L8. One agent per repo: Claude Code, Codex, Kiro, or Cursor.
 
-Không publish npm. Node 18+, không dependency. Repo private, máy chạy lệnh cần quyền đọc GitHub:
+Not published to npm. Node 18+, no dependencies. The repo is private, so the machine running the command needs read access on GitHub:
 
 ```bash
 npx --yes github:thiendev2109/specs-driven-kit init --yes --tool claude
 ```
 
-`--yes` không hỏi. Thiếu `--force` thì không ghi đè file có sẵn. `--dry-run` chỉ in đường dẫn. `--areas` mặc định `web,backend,db,mobile`.
+`--yes` skips prompts. Without `--force`, existing files are kept. `--dry-run` only prints paths. `--areas` defaults to `web,backend,db,mobile`.
 
-Sau init: điền `<BUILD_CMD>`, `<TEST_CMD>`, `<LINT_CMD>` và `scripts/commands.env`, gán `<OWNER>` và `<OWNER_GITHUB>`.
+After init, fill `<BUILD_CMD>`, `<TEST_CMD>`, and `<LINT_CMD>`, plus `scripts/commands.env`. Set `<OWNER>` and `<OWNER_GITHUB>`.
 
-## Cài gì
+## What gets installed
 
-Instruction, rule, skill, `specs-driven/` (plan, EARS, feature map), devcontainer, MCP, worktree scripts, `scripts/guard.sh`, Lefthook, CI, ruleset mẫu, workflow `agent-ready`. Chi tiết: [templates/PLAYBOOK.md](templates/PLAYBOOK.md). Ownership: [GOVERNANCE.md](GOVERNANCE.md).
+Instruction file, rules, skills, `specs-driven/` (plan, EARS, feature map), devcontainer, MCP, worktree scripts, `scripts/guard.sh`, Lefthook, CI, a ruleset sample, and the `agent-ready` workflow. Details: [templates/PLAYBOOK.md](templates/PLAYBOOK.md). Ownership: [GOVERNANCE.md](GOVERNANCE.md).
 
-## Việc hằng ngày
+## Daily workflow
 
-issue → `change` → điền plan (≤ 70 dòng [estimate]) → `Approved-by` → test đỏ → implement → review → CI → merge.
+issue → `change` → fill the plan (≤ 70 non-empty lines [estimate]) → `Approved-by` → failing tests → implement → review → CI → merge.
 
-| Lệnh | Việc |
+| Command | What it does |
 | --- | --- |
-| `init` | Cài toàn bộ |
+| `init` | Install everything |
 | `change <id> --capability <name>` | Proposal, design, tasks, delta |
-| `validate` / `apply` / `archive` | Kiểm plan, cho code, gộp spec |
-| `check` | Liệt kê artifact còn thiếu |
-| `bash scripts/worktree-new.sh <branch>` | Một task, một worktree |
+| `validate` / `apply` / `archive` | Check the plan, allow code, merge the spec |
+| `check` | List missing artifacts |
+| `bash scripts/worktree-new.sh <branch>` | One task, one worktree |
 
-## So với OpenSpec
+## Compared with OpenSpec
 
-Vòng proposal / design / tasks / delta / archive lấy cảm hứng từ [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT). Kit không copy source của họ. Thêm L1–L8 của playbook nội bộ và requirement EARS (`REQ-`, `shall`, `AC-`). Xem [NOTICE.md](NOTICE.md).
+The proposal / design / tasks / delta / archive loop is inspired by [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT). This kit does not copy their source. It adds the internal L1–L8 playbook and EARS requirements (`REQ-`, `shall`, `AC-`). See [NOTICE.md](NOTICE.md).

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Chặn lệnh phá, đọc secret, sửa test/migration, và file ngoài plan.
-# Cách gọi: guard.sh edit <path> | bash <cmd> | commit | claude | kiro
-# Claude Code và Kiro: PreToolUse chỉ bị chặn khi exit 2 (stderr là lý do). Exit khác không chặn.
+# Block destructive commands, secret reads, test/migration edits, and files outside the plan.
+# Usage: guard.sh edit <path> | bash <cmd> | commit | claude | kiro
+# Claude Code and Kiro block PreToolUse only on exit 2 (stderr is the reason). Other codes do not block.
 # https://code.claude.com/docs/en/hooks — https://kiro.dev/docs/hooks
 set -u
 
@@ -89,7 +89,7 @@ regex_commit_scan() {
 check_commit() {
   if command -v gitleaks >/dev/null 2>&1; then
     if gitleaks git --help >/dev/null 2>&1; then
-      # v8.19+: `protect --staged` đã deprecated. `--staged` quét đúng index.
+      # v8.19+: `protect --staged` is deprecated. `--staged` scans the index.
       gitleaks git --staged --no-banner || exit $?
       return 0
     fi
@@ -97,16 +97,16 @@ check_commit() {
       gitleaks protect --staged --no-banner || exit $?
       return 0
     fi
-    printf 'gitleaks có nhưng không có git --staged hay protect --staged.\n' >&2
+    printf 'gitleaks is installed but has neither git --staged nor protect --staged.\n' >&2
     exit 1
   fi
   if [[ "${SDK_SKIP_GITLEAKS:-}" == 1 ]]; then
-    printf 'SDK_SKIP_GITLEAKS=1: không có gitleaks, chạy heuristic.\n' >&2
+    printf 'SDK_SKIP_GITLEAKS=1: gitleaks is missing, running the regex fallback.\n' >&2
     regex_commit_scan
     return 0
   fi
-  printf 'Thiếu gitleaks. Cài https://github.com/gitleaks/gitleaks rồi commit lại.\n' >&2
-  printf 'Chỉ bỏ qua khi chủ đích: SDK_SKIP_GITLEAKS=1.\n' >&2
+  printf 'gitleaks is missing. Install https://github.com/gitleaks/gitleaks and commit again.\n' >&2
+  printf 'Skip only on purpose: SDK_SKIP_GITLEAKS=1.\n' >&2
   exit 1
 }
 
@@ -130,7 +130,7 @@ parse_hook() {
       process.stdout.write([enc(data.tool_name || ""), enc(input.command || ""), enc(file)].join("\n"));
     });
   ')" || {
-    printf 'không đọc được JSON hook\n' >&2
+    printf 'could not parse hook JSON\n' >&2
     exit "$block_code"
   }
   tool="$(printf '%s' "$parsed" | sed -n '1p' | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>process.stdout.write(decodeURIComponent(s.trim())))')"

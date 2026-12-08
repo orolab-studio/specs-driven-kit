@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# CI: lint/type/test nếu đã điền lệnh. Secret scan là gitleaks-action trong workflow.
-# Chặn suppression mới,
-# chặn sửa test đã có trên base, chặn đổi lint config khi thiếu label lint-config-approved.
-# Heuristic test: path chứa test/spec và đã tồn tại trên BASE_REF thì fail. File test mới thì được.
+# CI: lint/type/test when those commands are filled in. Secret scan is gitleaks-action.
+# Reject new suppressions, edits to tests that exist on the base ref, and lint-config
+# changes that lack the lint-config-approved label.
+# Heuristic: a path containing test/spec that already exists on BASE_REF fails. New test files pass.
 set -u
 set -o pipefail
 
@@ -36,14 +36,14 @@ run_cmd test "${TEST_CMD:-$(read_env TEST_CMD)}" "<TEST_CMD>"
 
 base="${BASE_REF:-}"
 if [[ -z "$base" ]] || ! git rev-parse --verify "$base" >/dev/null 2>&1; then
-  printf 'không có BASE_REF, bỏ qua diff gates\n'
+  printf 'no BASE_REF, skipping diff gates\n'
   exit 0
 fi
 
 diff="$(git diff -U0 "${base}...HEAD" || true)"
 added="$(printf '%s\n' "$diff" | grep -E '^\+' | grep -vE '^\+\+\+' || true)"
 if printf '%s\n' "$added" | grep -E -q 'eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck|noqa|nolint'; then
-  printf 'suppression mới\n' >&2
+  printf 'new suppression\n' >&2
   exit 1
 fi
 
@@ -53,7 +53,7 @@ while IFS= read -r file; do
   case "$file" in
     *test* | *spec*)
       if git cat-file -e "${base}:${file}" 2>/dev/null; then
-        printf 'sửa test đã có: %s\n' "$file" >&2
+        printf 'edited existing test: %s\n' "$file" >&2
         exit 1
       fi
       ;;
@@ -63,7 +63,7 @@ done <<< "$names"
 if printf '%s\n' "$names" | grep -E -q '(^|/)(eslint\.config\.|tsconfig.*\.json|\.eslintrc|ruff\.toml|lefthook\.yml)'; then
   labels="${PR_LABELS:-}"
   if [[ "$labels" != *lint-config-approved* ]]; then
-    printf 'đổi lint config chưa có label lint-config-approved\n' >&2
+    printf 'lint config changed without label lint-config-approved\n' >&2
     exit 1
   fi
 fi

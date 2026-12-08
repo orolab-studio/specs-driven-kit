@@ -1,18 +1,18 @@
 ---
 name: add-mobile-screen
-description: Thêm một screen mobile (iOS, Android, hoặc cross-platform) và test không cần simulator. Dùng khi người dùng xin màn hình app. Không dùng cho endpoint server hay migration.
+description: Add one mobile screen (iOS, Android, or cross-platform) and a test that does not need a simulator. Use when the user asks for an app screen. Do not use for a server endpoint or a migration.
 ---
 <!-- specs-driven-kit:managed -->
 
 # add-mobile-screen
 
-1. Đặt screen trong `<MOBILE_ROOT>`. Logic dùng lại không nằm trong widget hoặc view.
-2. Không ghi API key, token, hoặc URL production vào client.
-3. Thêm unit test cho state hoặc presenter. Không bắt simulator cho test đó.
-4. iOS Simulator và signing chạy trên macOS host. Android emulator ưu tiên host. Container Linux của sandbox không phải nơi chạy simulator.
+1. Put the screen in `<MOBILE_ROOT>`. Shared logic does not live inside the widget or view.
+2. Do not put API keys, tokens, or production URLs in the client.
+3. Add a unit test for state or the presenter. That test must not need a simulator.
+4. iOS Simulator and signing run on a macOS host. Prefer the host for the Android emulator. The Linux sandbox is not where the simulator runs.
 
-Ví dụ, chỉ khi repo đã theo stack đó:
+Examples, only if the repo already uses that stack:
 
-- Flutter: widget trong `lib/screens/`, `flutter test`.
-- React Native: screen trong `apps/mobile/src/screens/`, `npm test`.
-- iOS SwiftUI hoặc Android Compose: screen trong module app, unit test host, không giả lập trong container.
+- Flutter: widget in `lib/screens/`, `flutter test`.
+- React Native: screen in `apps/mobile/src/screens/`, `npm test`.
+- iOS SwiftUI or Android Compose: screen in the app module, unit tests on the host, not in the container.

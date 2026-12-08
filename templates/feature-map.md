@@ -1,9 +1,9 @@
 # Feature map
 
-Ngày: <DATE>
+Date: <DATE>
 
 | Feature | Change | Owner | Risk | Flag |
 | --- | --- | --- | --- | --- |
 | <FEATURE> | `specs-driven/changes/<id>` | <OWNER> | low | <FLAG> |
 
-Cập nhật mỗi ngày. Risk cao thì review người, không để agent merge.
+Update daily. High risk gets a human review. The agent does not merge.

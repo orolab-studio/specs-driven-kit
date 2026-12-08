@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 1 task = 1 worktree = 1 branch. Tối đa 3 worktree ngoài cây chính [estimate].
-# Copy .env (gitignored) nếu có. Cài dep từ cache npm/pnpm nếu repo có package.json.
-# Ghi PORT, DB_SCHEMA, REDIS_PREFIX, STORAGE_DIR vào .worktree.env.
+# 1 task = 1 worktree = 1 branch. At most 3 worktrees besides the main tree [estimate].
+# Copy .env when it exists (it is gitignored). Install deps from the npm/pnpm cache when package.json exists.
+# Write PORT, DB_SCHEMA, REDIS_PREFIX, and STORAGE_DIR to .worktree.env.
 set -euo pipefail
 
 name="${1:-}"
@@ -14,7 +14,7 @@ root="$(git rev-parse --show-toplevel)"
 cd "$root"
 extra="$(($(git worktree list | wc -l) - 1))"
 if [[ "$extra" -ge 3 ]]; then
-  printf 'Đã có %s worktree. Giới hạn 3 session mỗi dev [estimate].\n' "$extra" >&2
+  printf 'Already %s worktrees. Limit is 3 sessions per developer [estimate].\n' "$extra" >&2
   exit 1
 fi
 
@@ -45,4 +45,4 @@ if [[ -f "$dest/package.json" ]]; then
 fi
 
 printf 'worktree %s port %s schema %s\n' "$dest" "$port" "$schema"
-printf 'Sandbox mount repo root, không mount %s\n' "$dest"
+printf 'Sandbox mounts the repo root, not %s\n' "$dest"

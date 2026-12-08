@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Xoá worktree sau khi branch đã merge. branch -d từ chối nếu chưa merge.
+# Remove the worktree after the branch is merged. branch -d refuses an unmerged branch.
 set -euo pipefail
 
 name="${1:-}"

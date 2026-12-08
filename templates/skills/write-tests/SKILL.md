@@ -1,18 +1,18 @@
 ---
 name: write-tests
-description: Viết hoặc sửa test cho behavior vừa đổi. Dùng khi cần test, spec fail, hoặc repro một bug. Không dùng để thêm endpoint, migration, hay screen mới nếu chưa có test chỉ ra behavior đó.
+description: Add or update a test for a behavior that just changed. Use when a test, a failing spec, or a bug repro is needed. Do not use it to add an endpoint, migration, or screen that no test has asked for yet.
 ---
 <!-- specs-driven-kit:managed -->
 
 # write-tests
 
-1. Đọc `<TEST_CMD>` trong file hướng dẫn. Không bịa runner.
-2. Một test, một behavior. Tên nói điều người dùng thấy.
-3. Chạy đúng test đó và xem nó fail vì behavior còn thiếu, rồi mới sửa code cho xanh.
-4. Không đổi production ngoài phần test buộc phải có.
+1. Read `<TEST_CMD>` in the instruction file. Do not invent a runner.
+2. One test, one behavior. The name states what the user sees.
+3. Run that test, watch it fail because the behavior is missing, then make it pass.
+4. Do not change production code beyond what the test requires.
 
-Ví dụ lệnh, chỉ dùng nếu repo đã theo stack đó:
+Examples, only if the repo already uses that stack:
 
 - JS/TS: `npm test -- health.test.js`
 - Go: `go test ./apps/api/ -run TestHealth`
-- Mobile: `flutter test test/health_test.dart` hoặc `npm test` cho React Native unit test
+- Mobile: `flutter test test/health_test.dart` or `npm test` for React Native unit tests

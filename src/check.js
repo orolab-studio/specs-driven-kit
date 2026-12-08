@@ -24,7 +24,7 @@ export function evaluate(dir) {
   const config = readConfig(dir);
   const items = [];
   if (!config) {
-    items.push(item('config', false, `${WORKSPACE}/config.yaml`, 'chưa init'));
+    items.push(item('config', false, `${WORKSPACE}/config.yaml`, 'not initialized'));
     return { ok: false, tool: null, items };
   }
   const tool = config.tool;
@@ -34,11 +34,11 @@ export function evaluate(dir) {
   items.push(item('instruction', instructionText.includes(MARKER), instruction));
 
   const areas = config.areas?.length ? config.areas : [];
-  if (areas.length === 0) items.push(item('rules', false, '', 'config không có areas'));
+  if (areas.length === 0) items.push(item('rules', false, '', 'config has no areas'));
   for (const area of areas) {
     const rel = ruleRel(tool, area, { ...DEFAULT_MODULES, ...(config.modules || {}) });
     const text = read(dir, rel);
-    items.push(item(`rule:${area}`, text.includes(MARKER) && text.includes('Lỗi cần chặn'), rel));
+    items.push(item(`rule:${area}`, text.includes(MARKER) && text.includes('Error this prevents'), rel));
   }
 
   for (const name of ['spec-change', 'write-tests', 'test-writer', 'implementer', 'reviewer']) {
@@ -47,7 +47,7 @@ export function evaluate(dir) {
   }
   items.push(item('playbook', playbook.includes('Approved-by') && playbook.includes('Tier'), `${WORKSPACE}/PLAYBOOK.md`));
   const governance = read(dir, 'GOVERNANCE.md');
-  items.push(item('governance', governance.includes('Đúng một agent') && governance.includes('DATA') && governance.includes('personal'), 'GOVERNANCE.md'));
+  items.push(item('governance', governance.includes('Exactly one agent') && governance.includes('DATA') && governance.includes('personal'), 'GOVERNANCE.md'));
   items.push(item('workspace', exists(dir, path.join(WORKSPACE, 'changes')), `${WORKSPACE}/changes`));
 
   const managedInstructions = [
@@ -65,7 +65,7 @@ export function evaluate(dir) {
   if (mcp) items.push(item('mcp', exists(dir, mcp) && read(dir, mcp).includes('mcpServers'), mcp));
   else items.push(item('mcp', playbook.includes('codex mcp'), `${WORKSPACE}/PLAYBOOK.md`));
   const secretBlob = [devcontainer, mcp ? read(dir, mcp) : '', read(dir, path.join('.github', 'workflows', 'agent-ready.yml'))].join('\n');
-  items.push(item('secrets', !SECRET.test(secretBlob), '', SECRET.test(secretBlob) ? 'thấy pattern secret' : ''));
+  items.push(item('secrets', !SECRET.test(secretBlob), '', SECRET.test(secretBlob) ? 'secret pattern found' : ''));
 
   const pr =
     exists(dir, path.join('.github', 'PULL_REQUEST_TEMPLATE.md')) ||
@@ -88,7 +88,7 @@ export function evaluate(dir) {
   } else if (tool === 'kiro') {
     items.push(item('hooks', read(dir, '.kiro/hooks/guard.json').includes('scripts/guard.sh'), '.kiro/hooks/guard.json'));
   } else {
-    items.push(item('hooks', playbook.includes('không ship file hook'), `${WORKSPACE}/PLAYBOOK.md`));
+    items.push(item('hooks', playbook.includes('does not ship a hook file'), `${WORKSPACE}/PLAYBOOK.md`));
   }
 
   items.push(item('notify', exists(dir, 'scripts/notify.sh'), 'scripts/notify.sh'));

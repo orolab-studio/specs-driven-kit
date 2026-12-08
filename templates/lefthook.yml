@@ -1,4 +1,4 @@
-# Pre-commit < 30s [estimate]. Test đầy đủ ở CI, không ở đây.
+# Pre-commit stays under 30s [estimate]. Full tests run in CI, not here.
 pre-commit:
   commands:
     gates:

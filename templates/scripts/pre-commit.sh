@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Pre-commit nhanh: secret trên diff staged, rồi format/lint/typecheck nếu lệnh đã điền.
-# Giữ dưới 30s [estimate]. Test đầy đủ nằm ở CI.
+# Fast pre-commit: secrets on the staged diff, then format/lint/typecheck when those commands are set.
+# Keep it under 30s [estimate]. Full tests run in CI.
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"

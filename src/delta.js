@@ -35,7 +35,7 @@ export function parseDelta(markdown) {
   const buckets = { ADDED: [], MODIFIED: [], REMOVED: [] };
   const preamble = parts[0] || '';
   if (/^### REQ-/m.test(preamble)) {
-    errors.push('requirement nằm ngoài mục ADDED, MODIFIED hoặc REMOVED');
+    errors.push('requirement is outside ADDED, MODIFIED, or REMOVED');
   }
   for (const part of parts.slice(1)) {
     const breakAt = part.indexOf('\n');
@@ -48,7 +48,7 @@ export function parseDelta(markdown) {
   for (const kind of Object.keys(buckets)) {
     const seen = new Set();
     for (const req of buckets[kind]) {
-      if (seen.has(req.id)) errors.push(`${kind} lặp ${req.id}`);
+      if (seen.has(req.id)) errors.push(`${kind} repeats ${req.id}`);
       seen.add(req.id);
     }
   }
@@ -74,7 +74,7 @@ export function mergeSpec(capability, baseMarkdown, delta) {
 
   for (const req of delta.removed) {
     if (!index.has(req.id)) {
-      errors.push(`REMOVED ${req.id} không có trong spec ${capability}`);
+      errors.push(`REMOVED ${req.id} is not in spec ${capability}`);
       continue;
     }
     reqs.splice(index.get(req.id), 1);
@@ -82,14 +82,14 @@ export function mergeSpec(capability, baseMarkdown, delta) {
   }
   for (const req of delta.modified) {
     if (!index.has(req.id)) {
-      errors.push(`MODIFIED ${req.id} không có trong spec ${capability}`);
+      errors.push(`MODIFIED ${req.id} is not in spec ${capability}`);
       continue;
     }
     reqs[index.get(req.id)] = { id: req.id, title: req.title, body: req.body };
   }
   for (const req of delta.added) {
     if (index.has(req.id)) {
-      errors.push(`ADDED ${req.id} đã tồn tại trong spec ${capability}`);
+      errors.push(`ADDED ${req.id} already exists in spec ${capability}`);
       continue;
     }
     reqs.push({ id: req.id, title: req.title, body: req.body });

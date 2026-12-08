@@ -19,8 +19,8 @@ function helpText() {
   archive <id>
   check
 
-Init cài đủ L1–L8. Không ghi đè file có sẵn nếu thiếu --force.
-Đúng một agent mỗi repo.
+init installs L1–L8. Existing files are kept unless you pass --force.
+Exactly one agent per repo.
 `;
 }
 
@@ -80,9 +80,9 @@ export async function main(argv, io = {}) {
 
     if (command === 'init') {
       let tool = flags.tool || null;
-      if (tool && !TOOLS.includes(tool)) throw new UsageError('--tool phải là claude, codex, kiro hoặc cursor');
+      if (tool && !TOOLS.includes(tool)) throw new UsageError('--tool must be claude, codex, kiro, or cursor');
       if (!tool && isTTY && !flags.yes) tool = await ask('Tool (claude, codex, kiro, cursor): ');
-      if (!tool) throw new UsageError('Thiếu --tool claude|codex|kiro|cursor');
+      if (!tool) throw new UsageError('Missing --tool claude|codex|kiro|cursor');
       assertTool(tool);
       const { plan, hint } = planInit(dir, {
         tool,
@@ -97,15 +97,15 @@ export async function main(argv, io = {}) {
         yes: Boolean(flags.yes),
         confirm:
           isTTY && !flags.yes
-            ? async () => /^y(es)?$/i.test(await ask('Ghi đè file đã có? [y/N] '))
+            ? async () => /^y(es)?$/i.test(await ask('Overwrite existing files? [y/N] '))
             : undefined,
       });
       const steps = flags['dry-run']
         ? ''
         : [
-            'Bước tiếp:',
-            '1. Sửa file hướng dẫn: thay <BUILD_CMD>, <TEST_CMD>, <LINT_CMD>. Xoá Examples không dùng.',
-            '2. Gán <OWNER> trong GOVERNANCE.md và specs-driven/config.yaml.',
+            'Next:',
+            '1. Fill <BUILD_CMD>, <TEST_CMD>, and <LINT_CMD> in the instruction file. Delete unused Examples.',
+            '2. Set <OWNER> in GOVERNANCE.md and specs-driven/config.yaml.',
             `3. ${hint}`,
             '4. specs-driven-kit change <id> --capability <name>',
             '5. Worktree: bash scripts/worktree-new.sh <branch>',
@@ -123,7 +123,7 @@ export async function main(argv, io = {}) {
     }
 
     if (command === 'change') {
-      if (!id) throw new UsageError('Thiếu id. Ví dụ: specs-driven-kit change add-health --capability health');
+      if (!id) throw new UsageError('Missing id. Example: specs-driven-kit change add-health --capability health');
       const created = createChange(dir, id, flags.capability || []);
       emit(stdout, flags, created, `created ${created.id}`);
       return 0;
@@ -149,14 +149,14 @@ export async function main(argv, io = {}) {
     }
 
     if (command === 'apply') {
-      if (!id) throw new UsageError('Thiếu id');
+      if (!id) throw new UsageError('Missing id');
       const result = applyChange(dir, id);
       emit(stdout, flags, result, [`apply ${id}`, ...result.warnings.map((warning) => `~ ${warning}`), `tasks: ${result.tasks}`].join('\n'));
       return 0;
     }
 
     if (command === 'archive') {
-      if (!id) throw new UsageError('Thiếu id');
+      if (!id) throw new UsageError('Missing id');
       const result = archiveChange(dir, id);
       emit(
         stdout,
@@ -167,7 +167,7 @@ export async function main(argv, io = {}) {
       return 0;
     }
 
-    throw new UsageError(`Lệnh không hỗ trợ: ${command}\n${helpText()}`);
+    throw new UsageError(`Unknown command: ${command}\n${helpText()}`);
   } catch (error) {
     if (argv.includes('--json') && error.report) {
       stdout.write(`${JSON.stringify({ ok: false, errors: error.report.errors }, null, 2)}\n`);

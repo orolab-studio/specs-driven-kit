@@ -23,7 +23,7 @@ export function parseArgs(argv) {
     }
     const key = token.slice(2);
     if (!BOOLEAN_FLAGS.has(key) && !VALUE_FLAGS.has(key)) {
-      throw new UsageError(`Cờ không hỗ trợ: --${key}`);
+      throw new UsageError(`Unknown flag: --${key}`);
     }
     if (BOOLEAN_FLAGS.has(key)) {
       flags[key] = true;
@@ -31,7 +31,7 @@ export function parseArgs(argv) {
     }
     const next = argv[i + 1];
     if (next === undefined || next.startsWith('--')) {
-      throw new UsageError(`Thiếu giá trị cho --${key}`);
+      throw new UsageError(`Missing value for --${key}`);
     }
     i += 1;
     if (MULTI_FLAGS.has(key)) {

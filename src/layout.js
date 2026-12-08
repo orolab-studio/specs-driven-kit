@@ -3,7 +3,7 @@ import { AREAS, MARKER } from './constants.js';
 
 export function assertTool(tool) {
   if (!['claude', 'codex', 'kiro', 'cursor'].includes(tool)) {
-    throw new Error(`Tool không hỗ trợ: ${tool}. Chọn claude, codex, kiro hoặc cursor.`);
+    throw new Error(`Unsupported tool: ${tool}. Choose claude, codex, kiro, or cursor.`);
   }
   return tool;
 }
@@ -42,8 +42,8 @@ export function mcpRel(tool) {
 
 export function invocationHint(tool) {
   assertTool(tool);
-  if (tool === 'codex') return 'Codex: $spec-change (skill trong .agents/skills)';
-  if (tool === 'kiro') return 'Kiro: skill spec-change trong .kiro/skills';
+  if (tool === 'codex') return 'Codex: $spec-change (skill in .agents/skills)';
+  if (tool === 'kiro') return 'Kiro: skill spec-change in .kiro/skills';
   if (tool === 'cursor') return 'Cursor: /spec-change';
   return 'Claude Code: /spec-change';
 }

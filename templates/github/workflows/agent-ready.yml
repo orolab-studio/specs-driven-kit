@@ -22,9 +22,9 @@ jobs:
         run: |
           count=$(gh pr list --repo "$GITHUB_REPOSITORY" --label agent-ready --state open --json number --jq length)
           if [ "$count" -gt 5 ]; then
-            echo "quá 5 PR agent-ready đang mở [estimate]"
+            echo "more than 5 open agent-ready PRs [estimate]"
             exit 1
           fi
 {{AGENT_RUN}}
       - name: do not merge
-        run: echo "Agent không merge. MAX_TURNS=20 MAX_RETRIES=2 BUDGET_USD=5 [estimate]. Log nằm ở job này."
+        run: echo "The agent does not merge. MAX_TURNS=20 MAX_RETRIES=2 BUDGET_USD=5 [estimate]. Logs stay on this job."

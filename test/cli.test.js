@@ -20,18 +20,18 @@ function writePlan(dir, id = 'add-health') {
   const folder = path.join(dir, 'specs-driven', 'changes', id);
   fs.writeFileSync(
     path.join(folder, 'proposal.md'),
-    `# Proposal: ${id}\n\n## Goal\n\nThêm health check.\n\n## Out of scope\n\n- Không đổi schema.\n\n## Must not change\n\n- Không đổi auth.\n\nTier: full\n\nApproved-by: shinz\n`,
+    `# Proposal: ${id}\n\n## Goal\n\nAdd a health check.\n\n## Out of scope\n\n- Do not change the schema.\n\n## Must not change\n\n- Do not change auth.\n\nTier: full\n\nApproved-by: shinz\n`,
   );
   fs.writeFileSync(
     path.join(folder, 'design.md'),
-    `# Design: ${id}\n\n## Files\n\n- \`apps/api/health.js\`: thêm handler.\n\n## Interfaces\n\n- GET /health trả ok.\n\n## Verify\n\n- npm test\n\n## Risks\n\n- Route mới, không đụng auth.\n`,
+    `# Design: ${id}\n\n## Files\n\n- \`apps/api/health.js\`: add the handler.\n\n## Interfaces\n\n- GET /health returns ok.\n\n## Verify\n\n- npm test\n\n## Risks\n\n- New route, does not touch auth.\n`,
   );
-  fs.writeFileSync(path.join(folder, 'tasks.md'), `# Tasks: ${id}\n\n- [ ] Thêm handler và test.\n`);
+  fs.writeFileSync(path.join(folder, 'tasks.md'), `# Tasks: ${id}\n\n- [ ] Add the handler and a test.\n`);
   const spec = path.join(folder, 'specs', 'health', 'spec.md');
   fs.mkdirSync(path.dirname(spec), { recursive: true });
   fs.writeFileSync(
     spec,
-    `# Delta: health\n\n## ADDED Requirements\n\n### REQ-001 Health check\n\nWhen a client calls GET /health, the service shall return ok.\n\n**Acceptance:**\n\n- AC-001: HTTP 200 và body có ok.\n`,
+    `# Delta: health\n\n## ADDED Requirements\n\n### REQ-001 Health check\n\nWhen a client calls GET /health, the service shall return ok.\n\n**Acceptance:**\n\n- AC-001: HTTP 200 and the body has ok.\n`,
   );
 }
 
@@ -91,7 +91,7 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.match(real.stdout, /<BUILD_CMD>/);
   assert.match(real.stdout, /<OWNER>/);
   assert.equal(fs.existsSync(path.join(dir, 'AGENTS.md')), false);
-  assert.match(fs.readFileSync(path.join(dir, '.claude/rules/web-frontend.md'), 'utf8'), /Lỗi cần chặn/);
+  assert.match(fs.readFileSync(path.join(dir, '.claude/rules/web-frontend.md'), 'utf8'), /Error this prevents/);
   assert.equal(fs.existsSync(path.join(dir, '.claude/rules/mobile.md')), false);
   assert.equal(fs.existsSync(path.join(dir, '.claude/skills/add-mobile-screen/SKILL.md')), false);
   assert.equal(fs.existsSync(path.join(dir, '.claude/skills/spec-change/SKILL.md')), true);
@@ -180,7 +180,7 @@ test('change lifecycle, approval gate, and archive', () => {
   writePlan(dir);
   fs.writeFileSync(
     path.join(dir, 'specs-driven/changes/add-health/proposal.md'),
-    '# Proposal: add-health\n\n## Goal\n\nThêm health check.\n\n## Out of scope\n\n- Không đổi schema.\n\n## Must not change\n\n- Không đổi auth.\n\nTier: full\n\nApproved-by:\n',
+    '# Proposal: add-health\n\n## Goal\n\nAdd a health check.\n\n## Out of scope\n\n- Do not change the schema.\n\n## Must not change\n\n- Do not change auth.\n\nTier: full\n\nApproved-by:\n',
   );
   const blocked = run(['apply', 'add-health', '--dir', dir]);
   assert.equal(blocked.status, 1);
@@ -202,7 +202,7 @@ test('apply always requires Approved-by', () => {
   writePlan(dir);
   fs.writeFileSync(
     path.join(dir, 'specs-driven/changes/add-health/proposal.md'),
-    '# Proposal: add-health\n\n## Goal\n\nThêm health check.\n\n## Out of scope\n\n- Không đổi schema.\n\n## Must not change\n\n- Không đổi auth.\n\nTier: full\n\nApproved-by:\n',
+    '# Proposal: add-health\n\n## Goal\n\nAdd a health check.\n\n## Out of scope\n\n- Do not change the schema.\n\n## Must not change\n\n- Do not change auth.\n\nTier: full\n\nApproved-by:\n',
   );
   const applied = run(['apply', 'add-health', '--dir', dir]);
   assert.equal(applied.status, 1);

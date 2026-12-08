@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Gửi một dòng tới Slack incoming webhook nếu SLACK_WEBHOOK_URL có giá trị.
+# Post one line to a Slack incoming webhook when SLACK_WEBHOOK_URL is set.
 set -euo pipefail
 
 msg="${1:-specs-driven-kit}"
 if [[ -z "${SLACK_WEBHOOK_URL:-}" ]]; then
-  printf 'SLACK_WEBHOOK_URL trống, bỏ qua\n'
+  printf 'SLACK_WEBHOOK_URL is empty, skipping\n'
   exit 0
 fi
 payload="$(printf '{"text":"%s"}' "$msg")"

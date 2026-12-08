@@ -1,8 +1,8 @@
 # Mobile
 
-**Lỗi cần chặn:** nhét business logic và secret vào UI, hoặc giả định simulator chạy trong container Linux.
+**Error this prevents:** business logic or secrets land in the UI, or the agent assumes a simulator runs inside the Linux container.
 
-- Screen mới nằm trong `<MODULE_PATH>`. Logic dùng lại để ở module riêng, không copy vào từng screen.
-- Không hard-code API key, token, hoặc URL production trong client.
-- Unit test chạy được không cần simulator. iOS Simulator và signing chạy trên host macOS. Android emulator ưu tiên host (cần KVM nếu chạy trong Linux).
-- Contract mạng khớp spec API. Không bịa field chỉ có trên client.
+- New screens live in `<MODULE_PATH>`. Shared logic stays in its own module, not copied into each screen.
+- Do not hard-code API keys, tokens, or production URLs in the client.
+- Unit tests run without a simulator. iOS Simulator and signing run on a macOS host. Prefer the host for the Android emulator (KVM if you run it on Linux).
+- Network fields match the API spec. Do not invent client-only fields.

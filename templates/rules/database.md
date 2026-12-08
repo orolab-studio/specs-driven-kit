@@ -1,8 +1,8 @@
 # Database / migrations
 
-**Lỗi cần chặn:** sửa file migration đã apply trên môi trường dùng chung.
+**Error this prevents:** editing a migration that has already been applied on a shared environment.
 
-- Schema đổi bằng một file migration mới. Không sửa migration cũ.
-- Migration phải chạy được một chiều bằng `<MIGRATE_CMD>` và có cách kiểm tra (`<TEST_CMD>` hoặc một query đọc).
-- Không drop cột hoặc bảng còn người dùng nếu design chưa ghi bước chuyển dữ liệu.
-- Credential DB trong sandbox là read-only hoặc DB local. Không trỏ production.
+- Change schema with a new migration file. Do not edit an old one.
+- The migration must apply once via `<MIGRATE_CMD>` and be checkable (`<TEST_CMD>` or a read query).
+- Do not drop a column or table that is still in use unless the design includes the data move.
+- Sandbox DB credentials are read-only or local. Do not point at production.

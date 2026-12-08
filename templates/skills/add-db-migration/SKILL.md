@@ -1,18 +1,18 @@
 ---
 name: add-db-migration
-description: Tạo một migration MỚI khi đổi bảng, cột, hoặc index. Dùng khi người dùng nói migration hoặc schema. Không sửa file migration đã apply. Không dùng cho API handler hay UI.
+description: Add a NEW migration when a table, column, or index changes. Use when the user says migration or schema. Do not edit a migration that has already been applied. Do not use for an API handler or UI.
 ---
 <!-- specs-driven-kit:managed -->
 
 # add-db-migration
 
-1. Tìm thư mục migration hiện có. Thêm một file mới. Không edit file cũ.
-2. Viết thay đổi schema và, nếu cần, bước chuyển dữ liệu trong cùng file mới.
-3. Chạy `<MIGRATE_CMD>` trên DB local. Không trỏ connection production.
-4. Nêu trong design bảng hoặc cột nào đổi.
+1. Find the existing migration directory. Add a new file. Do not edit an old file.
+2. Put the schema change and, if needed, the data move in that new file.
+3. Run `<MIGRATE_CMD>` against a local DB. Do not point at production.
+4. Name the changed table or column in the design.
 
-Ví dụ, chỉ khi repo đã dùng công cụ đó:
+Examples, only if the repo already uses that tool:
 
-- SQL thuần: `db/migrations/<UTCSTAMP>_<name>.sql`
+- Plain SQL: `db/migrations/<UTCSTAMP>_<name>.sql`
 - Prisma: `prisma migrate dev --name <name>`
 - Go goose: `goose create <name> sql`

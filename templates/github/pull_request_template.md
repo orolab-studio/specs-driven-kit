@@ -4,13 +4,13 @@
 
 - Id: `<id>`
 - Plan: `specs-driven/changes/<id>/`
-- `Approved-by` trong proposal.md
+- `Approved-by` in proposal.md
 
 ## Checklist
 
-- [ ] Plan đã approve trước khi code (level 3), hoặc diff một câu và không cần plan
-- [ ] Diff chỉ đụng file đã ghi trong design
-- [ ] `specs-driven-kit validate <id>` OK
-- [ ] `<TEST_CMD>` xanh
+- [ ] Plan was approved before code, or the diff is one sentence and needs no plan
+- [ ] The diff only touches files listed in the design
+- [ ] `specs-driven-kit validate <id>` is OK
+- [ ] `<TEST_CMD>` is green
 
-Người review phải đoán được diff từ plan trước khi đọc code. Nếu không đoán được, đóng PR và sửa plan.
+The reviewer must be able to predict the diff from the plan. If not, close the PR and fix the plan.

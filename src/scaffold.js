@@ -20,7 +20,7 @@ export function parseAreas(value) {
     .map((item) => item.trim())
     .filter(Boolean);
   for (const area of areas) {
-    if (!AREAS[area]) throw new Error(`Area không hỗ trợ: ${area}. Chọn web, backend, db, mobile.`);
+    if (!AREAS[area]) throw new Error(`Unsupported area: ${area}. Choose web, backend, db, or mobile.`);
   }
   return areas;
 }
@@ -30,9 +30,9 @@ export function parseModulePaths(value, base = { ...DEFAULT_MODULES }) {
   if (!value) return modules;
   for (const pair of String(value).split(',')) {
     const [key, rawPath] = pair.split('=').map((item) => item.trim());
-    if (!key || !rawPath || !AREAS[key]) throw new Error(`--module-paths không hợp lệ: ${pair}`);
+    if (!key || !rawPath || !AREAS[key]) throw new Error(`Invalid --module-paths: ${pair}`);
     if (!/^[A-Za-z0-9._/-]+$/.test(rawPath) || rawPath.startsWith('/')) {
-      throw new Error(`Đường dẫn module không an toàn: ${rawPath}`);
+      throw new Error(`Unsafe module path: ${rawPath}`);
     }
     modules[key] = rawPath;
   }
@@ -61,7 +61,7 @@ function mergeClaudeSettings(existingText, incomingText) {
   try {
     existing = JSON.parse(existingText);
   } catch {
-    return { skip: true, note: 'settings.json không phải JSON, giữ nguyên' };
+    return { skip: true, note: 'settings.json is not JSON; left unchanged' };
   }
   if (!existing.hooks || typeof existing.hooks !== 'object' || Array.isArray(existing.hooks)) existing.hooks = {};
   for (const [event, groups] of Object.entries(incoming.hooks || {})) {
@@ -84,10 +84,10 @@ function mergeKiroHooks(existingText, incomingText) {
   try {
     existing = JSON.parse(existingText);
   } catch {
-    return { skip: true, note: 'guard.json không phải JSON, giữ nguyên' };
+    return { skip: true, note: 'guard.json is not JSON; left unchanged' };
   }
   if (!Array.isArray(existing.hooks)) {
-    return { skip: true, note: 'guard.json không phải schema v1, giữ nguyên' };
+    return { skip: true, note: 'guard.json is not schema v1; left unchanged' };
   }
   const names = new Set(existing.hooks.map((hook) => hook.name));
   for (const hook of incoming.hooks || []) {
@@ -101,7 +101,7 @@ export function planInit(dir, options) {
   const existing = readConfig(dir);
   if (existing?.tool && existing.tool !== options.tool && !options.force) {
     throw new Error(
-      `Repo đang gắn ${existing.tool}. Xoá file tool cũ, rồi init --force --tool ${options.tool}.`,
+      `Repo is bound to ${existing.tool}. Delete the old tool files, then init --force --tool ${options.tool}.`,
     );
   }
   const areas = [...new Set([...(existing?.areas || []), ...options.areas])];
@@ -174,7 +174,7 @@ export function planInit(dir, options) {
 function agentStep(tool) {
   const text = readTemplate('agent-runs.yml');
   const match = text.match(new RegExp(`# tool:${tool}\\n([\\s\\S]*?)(?=# tool:|$)`));
-  if (!match) throw new Error(`Thiếu agent run cho ${tool}`);
+  if (!match) throw new Error(`Missing agent run for ${tool}`);
   return match[1].replace(/\s+$/, '');
 }
 
@@ -222,24 +222,24 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
 
 export function installGitHooks(dir, { dryRun = false } = {}) {
   const inside = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: dir, encoding: 'utf8' });
-  if (inside.status !== 0) return 'Không phải git repo: bỏ qua cài git hook.';
+  if (inside.status !== 0) return 'Not a git repo: skipped git hook install.';
   const binary = spawnSync('lefthook', ['version'], { cwd: dir, encoding: 'utf8' });
   const npx = binary.status === 0
     ? null
     : spawnSync('npx', ['--no-install', 'lefthook', 'version'], { cwd: dir, encoding: 'utf8' });
   const runner = binary.status === 0 ? ['lefthook'] : npx?.status === 0 ? ['npx', '--no-install', 'lefthook'] : null;
   if (runner) {
-    if (dryRun) return 'Sẽ chạy lefthook install.';
+    if (dryRun) return 'Would run lefthook install.';
     const installed = spawnSync(runner[0], [...runner.slice(1), 'install'], { cwd: dir, encoding: 'utf8' });
-    if (installed.status === 0) return 'Đã cài git hook bằng lefthook install.';
+    if (installed.status === 0) return 'Installed git hooks with lefthook install.';
   }
-  if (dryRun) return 'Sẽ đặt core.hooksPath=.githooks (lefthook không có sẵn).';
+  if (dryRun) return 'Would set core.hooksPath=.githooks (lefthook is not available).';
   const current = spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: dir, encoding: 'utf8' });
   const existing = (current.stdout || '').trim();
   if (existing && existing !== '.githooks') {
-    return `core.hooksPath đang là ${existing}. Không đổi. Mẫu vẫn ở .githooks/pre-commit.`;
+    return `core.hooksPath is already ${existing}. Left unchanged. Sample remains at .githooks/pre-commit.`;
   }
   const set = spawnSync('git', ['config', 'core.hooksPath', '.githooks'], { cwd: dir, encoding: 'utf8' });
-  if (set.status !== 0) return 'Không đặt được core.hooksPath.';
-  return 'Đã cài git hook: core.hooksPath=.githooks (lefthook không có sẵn).';
+  if (set.status !== 0) return 'Could not set core.hooksPath.';
+  return 'Installed git hooks: core.hooksPath=.githooks (lefthook is not available).';
 }

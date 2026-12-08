@@ -1,17 +1,17 @@
 ---
 name: add-api-endpoint
-description: Thêm một endpoint HTTP trong API (route, validate input, mã lỗi, test contract). Dùng khi người dùng xin API hoặc route mới. Không dùng cho migration DB, UI web, hay screen mobile.
+description: Add one HTTP endpoint (route, input validation, error status, contract test). Use when the user asks for an API or a new route. Do not use for a DB migration, web UI, or mobile screen.
 ---
 <!-- specs-driven-kit:managed -->
 
 # add-api-endpoint
 
-1. Contract nằm trong delta `REQ-` trước khi sửa code nếu change đụng nhiều file.
-2. Thêm route trong `<API_ROOT>`. Validate input. Trả lỗi rõ khi input sai hoặc khi thiếu quyền.
-3. Không log body có secret.
-4. Thêm test gọi route (status và field chính).
+1. Put the contract in a `REQ-` delta before code when the change touches several files.
+2. Add the route under `<API_ROOT>`. Validate input. Return a clear error for bad input or missing permission.
+3. Do not log a body that contains a secret.
+4. Add a test that calls the route (status and main fields).
 
-Ví dụ, chỉ khi repo đã dùng stack đó:
+Examples, only if the repo already uses that stack:
 
-- Node: handler trong `apps/api`, test bằng `node --test` hoặc `npm test`.
-- Go: `http.Handler` trong `apps/api`, `go test ./apps/api/`.
+- Node: handler in `apps/api`, test with `node --test` or `npm test`.
+- Go: `http.Handler` in `apps/api`, `go test ./apps/api/`.

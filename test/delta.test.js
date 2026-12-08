@@ -69,7 +69,7 @@ When x, the service shall y.
 **Acceptance:**
 - AC-001: z.
 `));
-  assert.ok(duplicate.errors.some((error) => error.includes('đã tồn tại')));
+  assert.ok(duplicate.errors.some((error) => error.includes('already exists')));
 });
 
 test('a requirement outside delta sections is an error', () => {
@@ -78,5 +78,5 @@ When x, the service shall y.
 
 ## ADDED Requirements
 `);
-  assert.ok(parsed.errors.some((error) => error.includes('ngoài')));
+  assert.ok(parsed.errors.some((error) => error.includes('outside')));
 });
