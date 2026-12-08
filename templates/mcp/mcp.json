@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "context7": {
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp@latest"]
+    },
+    "database-readonly": {
+      "command": "<DB_MCP_COMMAND>",
+      "args": [],
+      "env": {
+        "DATABASE_URL": "<READONLY_DATABASE_URL>"
+      }
+    }
+  }
+}

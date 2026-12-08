@@ -1,0 +1,52 @@
+const BOOLEAN_FLAGS = new Set(['yes', 'force', 'dry-run', 'help', 'version', 'json']);
+
+const VALUE_FLAGS = new Set(['tool', 'areas', 'level', 'dir', 'capability', 'module-paths', 'owner']);
+
+const MULTI_FLAGS = new Set(['capability']);
+
+export function parseArgs(argv) {
+  const flags = {};
+  const positionals = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === '--') {
+      positionals.push(...argv.slice(i + 1));
+      break;
+    }
+    if (token === '-h' || token === '--help') {
+      flags.help = true;
+      continue;
+    }
+    if (!token.startsWith('--')) {
+      positionals.push(token);
+      continue;
+    }
+    const key = token.slice(2);
+    if (!BOOLEAN_FLAGS.has(key) && !VALUE_FLAGS.has(key)) {
+      throw new UsageError(`Cờ không hỗ trợ: --${key}`);
+    }
+    if (BOOLEAN_FLAGS.has(key)) {
+      flags[key] = true;
+      continue;
+    }
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith('--')) {
+      throw new UsageError(`Thiếu giá trị cho --${key}`);
+    }
+    i += 1;
+    if (MULTI_FLAGS.has(key)) {
+      if (!Array.isArray(flags[key])) flags[key] = [];
+      flags[key].push(next);
+    } else {
+      flags[key] = next;
+    }
+  }
+  return { flags, positionals };
+}
+
+export class UsageError extends Error {
+  constructor(message) {
+    super(message);
+    this.code = 2;
+  }
+}

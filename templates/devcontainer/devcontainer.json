@@ -1,0 +1,17 @@
+{
+  "name": "<REPO_NAME>",
+  "image": "<CI_IMAGE>",
+  "postCreateCommand": "<INSTALL_CMD>",
+  "forwardPorts": [],
+  "remoteEnv": {
+    "SSH_AUTH_SOCK": "/ssh-agent"
+  },
+  "mounts": [
+    "source=${localEnv:SSH_AUTH_SOCK},target=/ssh-agent,type=bind"
+  ],
+  "customizations": {
+    "vscode": {
+      "extensions": []
+    }
+  }
+}
