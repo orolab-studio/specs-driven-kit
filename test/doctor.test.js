@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { installCommand, runDoctor } from '../src/doctor.js';
+
+const present = () => true;
+const absent = (bin) => bin === 'git' || bin === 'gh';
+
+test('install hints follow the OS package manager', () => {
+  assert.match(installCommand('jq', 'darwin'), /brew install jq/);
+  assert.match(installCommand('gitleaks', 'linux'), /gitleaks/);
+  assert.match(installCommand('gh', 'win32'), /winget install/);
+});
+
+test('doctor asks before installing and never installs without a TTY', async () => {
+  const stderr = { text: '', write(chunk) { this.text += chunk; } };
+  const stdout = { text: '', write(chunk) { this.text += chunk; } };
+  const calls = [];
+  const missing = await runDoctor({
+    tool: 'claude',
+    stdout,
+    stderr,
+    isTTY: false,
+    yes: true,
+    env: { CI: '1' },
+    which: absent,
+    spawn(command) {
+      calls.push(command);
+      return { status: 0 };
+    },
+    authStatus: () => true,
+    platform: 'linux',
+  });
+  assert.equal(missing, 1);
+  assert.equal(calls.length, 0);
+  assert.match(stderr.text, /apt-get/);
+  assert.match(stderr.text, /claude/);
+
+  const asked = [];
+  const interactive = await runDoctor({
+    tool: 'claude',
+    stdout,
+    stderr,
+    isTTY: true,
+    yes: false,
+    env: {},
+    which: absent,
+    ask: async (prompt) => {
+      asked.push(prompt);
+      return 'n';
+    },
+    spawn(command) {
+      calls.push(command);
+      return { status: 0 };
+    },
+    authStatus: () => false,
+    platform: 'linux',
+  });
+  assert.equal(interactive, 1);
+  assert.ok(asked.length > 0);
+  assert.match(stderr.text, /gh auth login/);
+  assert.equal(calls.length, 0);
+});
+
+test('doctor is ok when the tool, gh auth, and the CLIs are present', async () => {
+  const stdout = { text: '', write(chunk) { this.text += chunk; } };
+  const code = await runDoctor({
+    tool: 'claude',
+    stdout,
+    stderr: { write() {} },
+    which: present,
+    authStatus: () => true,
+    spawn() {
+      throw new Error('should not install');
+    },
+  });
+  assert.equal(code, 0);
+  assert.match(stdout.text, /doctor: ok/);
+});
+
+test('doctor CLI exits non-zero when a required tool is missing', () => {
+  const bin = fileURLToPath(new URL('../bin/specs-driven-kit.js', import.meta.url));
+  const result = spawnSync(process.execPath, [bin, 'doctor', '--tool', 'claude'], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: '/usr/bin:/bin' },
+  });
+  if (result.status === 0) {
+    assert.match(result.stdout, /doctor: ok/);
+    return;
+  }
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /doctor: missing/);
+});

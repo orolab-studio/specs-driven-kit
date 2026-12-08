@@ -72,7 +72,14 @@ const TRIGGER = /\b(when|if|while|where|unless|after|before)\b/i;
 const VAGUE = /\b(fast|nice|user-friendly|intuitive)\b/i;
 const BOT_NAME = /^(agent|dependabot)$/i;
 
-function requirementErrors(req, label) {
+function normLogin(name) {
+  return String(name || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase();
+}
+
+function requirementErrors(req, label, changeId) {
   const errors = [];
   const text = `${req.title}\n${req.body}`;
   if (!/\bshall\b/i.test(text)) errors.push(`${label}: ${req.id} missing "shall"`);
@@ -81,6 +88,14 @@ function requirementErrors(req, label) {
   const acs = req.body.match(/\bAC-[A-Za-z0-9-]+\b/g) || [];
   if (acs.length === 0) errors.push(`${label}: ${req.id} missing AC-`);
   if (acs.length > 7) errors.push(`${label}: ${req.id} has ${acs.length} ACs; split the requirement [estimate]`);
+  if (changeId) {
+    const prefix = `ac-${changeId.toLowerCase()}-`;
+    for (const ac of acs) {
+      if (!ac.toLowerCase().startsWith(prefix)) {
+        errors.push(`${label}: ${ac} must be namespaced as AC-${changeId}-...`);
+      }
+    }
+  }
   errors.push(...placeholderErrors(text, `${label}: ${req.id}`));
   return errors;
 }
@@ -99,7 +114,9 @@ function listedOwners(dir) {
   const config = readConfig(dir);
   const add = (name) => {
     if (!name || PLACEHOLDER.test(name) || isBotName(name)) return;
-    names.add(name);
+    const login = normLogin(name);
+    if (!login || isBotName(login)) return;
+    names.add(login);
   };
   if (config) {
     add(config.owner);
@@ -115,12 +132,13 @@ function listedOwners(dir) {
 }
 
 function approvalError(dir, proposal) {
-  const name = approvedBy(proposal);
+  const raw = approvedBy(proposal);
+  const name = normLogin(raw);
   if (!name) return 'add `Approved-by: <github-login>` to proposal.md before apply';
-  if (isBotName(name)) return `Approved-by ${name} is not a human owner`;
+  if (isBotName(raw) || isBotName(name)) return `Approved-by ${raw} is not a human owner`;
   const owners = listedOwners(dir);
   if (!owners.has(name)) {
-    return `Approved-by ${name} is not an owner in specs-driven/config.yaml or CODEOWNERS`;
+    return `Approved-by ${raw} is not an owner in specs-driven/config.yaml or CODEOWNERS`;
   }
   return '';
 }
@@ -176,7 +194,7 @@ export function createChange(dir, id, capabilities = []) {
   for (const capability of capabilities) {
     const spec = path.join(folder, 'specs', capability, 'spec.md');
     fs.mkdirSync(path.dirname(spec), { recursive: true });
-    fs.writeFileSync(spec, template('delta.md', { CAPABILITY: capability }));
+    fs.writeFileSync(spec, template('delta.md', { CAPABILITY: capability, ID: id }));
   }
   return { id, capabilities };
 }
@@ -236,7 +254,7 @@ export function validateChange(dir, id, options = {}) {
       errors.push(`${deltaFile.capability}: delta has no requirements`);
     }
     for (const req of [...parsed.added, ...parsed.modified]) {
-      errors.push(...requirementErrors(req, deltaFile.capability));
+      errors.push(...requirementErrors(req, deltaFile.capability, id));
     }
   }
 
@@ -282,6 +300,10 @@ export function applyChange(dir, id) {
 }
 
 export function archiveChange(dir, id, today = new Date()) {
+  const tasksPath = path.join(changeDir(dir, id), 'tasks.md');
+  if (fs.existsSync(tasksPath) && /^- \[ \] /m.test(fs.readFileSync(tasksPath, 'utf8'))) {
+    throw new Error('tasks.md has unchecked tasks');
+  }
   const report = validateChange(dir, id, { forApply: true });
   if (!report.ok) {
     const error = new Error(report.errors.join('\n'));

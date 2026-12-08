@@ -1,0 +1,138 @@
+import { spawnSync } from 'node:child_process';
+
+const TOOL_BIN = { claude: 'claude', codex: 'codex', kiro: 'kiro', cursor: 'cursor' };
+
+const INSTALL = {
+  brew: {
+    git: 'brew install git',
+    gh: 'brew install gh',
+    jq: 'brew install jq',
+    gitleaks: 'brew install gitleaks',
+    lefthook: 'brew install lefthook',
+    claude: 'brew install --cask claude-code',
+    codex: 'brew install codex',
+    kiro: 'Install Kiro from https://kiro.dev and put `kiro` on PATH',
+    cursor: 'Install Cursor from https://cursor.com and put `cursor` on PATH',
+  },
+  apt: {
+    git: 'sudo apt-get update && sudo apt-get install -y git',
+    gh: 'sudo apt-get update && sudo apt-get install -y gh',
+    jq: 'sudo apt-get update && sudo apt-get install -y jq',
+    gitleaks: 'brew install gitleaks',
+    lefthook: 'brew install lefthook',
+    claude: 'curl -fsSL https://claude.ai/install.sh | bash',
+    codex: 'npm install -g @openai/codex',
+    kiro: 'Install Kiro from https://kiro.dev and put `kiro` on PATH',
+    cursor: 'Install Cursor from https://cursor.com and put `cursor` on PATH',
+  },
+  winget: {
+    git: 'winget install --id Git.Git -e',
+    gh: 'winget install --id GitHub.cli -e',
+    jq: 'winget install --id jqlang.jq -e',
+    gitleaks: 'winget install --id Gitleaks.Gitleaks -e',
+    lefthook: 'winget install --id evilmartians.lefthook -e',
+    claude: 'winget install --id Anthropic.ClaudeCode -e',
+    codex: 'npm install -g @openai/codex',
+    kiro: 'Install Kiro from https://kiro.dev and put `kiro` on PATH',
+    cursor: 'Install Cursor from https://cursor.com and put `cursor` on PATH',
+  },
+};
+
+export function packageManager(platform = process.platform) {
+  if (platform === 'darwin') return 'brew';
+  if (platform === 'win32') return 'winget';
+  return 'apt';
+}
+
+export function installCommand(tool, platform = process.platform) {
+  const manager = packageManager(platform);
+  return INSTALL[manager][tool] || INSTALL.apt[tool] || `install ${tool}`;
+}
+
+function defaultWhich(bin, env) {
+  const found = spawnSync('which', [bin], { env, encoding: 'utf8' });
+  return found.status === 0 && Boolean((found.stdout || '').trim());
+}
+
+function defaultSpawn(command, env) {
+  return spawnSync('bash', ['-lc', command], { env, encoding: 'utf8' });
+}
+
+export async function runDoctor({
+  tool,
+  stdout,
+  stderr,
+  isTTY = false,
+  yes = false,
+  env = process.env,
+  ask,
+  which = defaultWhich,
+  spawn = defaultSpawn,
+  authStatus,
+  platform = process.platform,
+} = {}) {
+  const loggedIn = authStatus || ((runtime) => spawnSync('gh', ['auth', 'status'], { env: runtime, encoding: 'utf8' }).status === 0);
+  const out = stdout || process.stdout;
+  const err = stderr || process.stderr;
+  const bin = TOOL_BIN[tool];
+  const checks = [
+    ['git', 'git'],
+    ['gh', 'gh'],
+    ['jq', 'jq'],
+    ['gitleaks', 'gitleaks'],
+    ['lefthook', 'lefthook'],
+  ];
+  if (bin) checks.push([tool, bin]);
+  const missing = [];
+  for (const [name, command] of checks) {
+    if (!which(command, env)) missing.push(name);
+  }
+  const ghMissing = missing.includes('gh');
+  let authFailed = false;
+  if (!ghMissing && which('gh', env)) {
+    if (!loggedIn(env)) {
+      authFailed = true;
+      missing.push('gh-auth');
+    }
+  }
+  if (missing.length === 0) {
+    out.write('doctor: ok\n');
+    return 0;
+  }
+  const ci = Boolean(env.CI || env.GITHUB_ACTIONS);
+  const mayInstall = Boolean(isTTY) && !ci;
+  for (const name of missing) {
+    if (name === 'gh-auth') {
+      err.write('doctor: gh is installed but not logged in. Run: gh auth login\n');
+      continue;
+    }
+    const command = installCommand(name, platform);
+    err.write(`doctor: missing ${name}. Install: ${command}\n`);
+    let install = false;
+    if (mayInstall && yes) install = true;
+    else if (mayInstall && ask) {
+      const answer = await ask(`Install ${name} with \`${command}\`? [y/N] `);
+      install = /^y(es)?$/i.test(String(answer || '').trim());
+    }
+    if (!install) continue;
+    const result = spawn(command, env);
+    if (result.status !== 0) {
+      err.write(`doctor: install failed for ${name}\n`);
+    }
+  }
+  const still = [];
+  for (const [name, command] of checks) {
+    if (!which(command, env)) still.push(name);
+  }
+  if (!still.includes('gh') && which('gh', env)) {
+    if (!loggedIn(env)) still.push('gh-auth');
+  } else if (authFailed && !still.includes('gh')) {
+    still.push('gh-auth');
+  }
+  if (still.length) {
+    err.write(`doctor: missing ${still.join(', ')}\n`);
+    return 1;
+  }
+  out.write('doctor: ok\n');
+  return 0;
+}

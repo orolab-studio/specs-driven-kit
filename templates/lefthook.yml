@@ -1,5 +1,9 @@
-# Pre-commit stays under 30s [estimate]. Full tests run in CI, not here.
+# Pre-commit stays under 30s [estimate]. Tests run on pre-push.
 pre-commit:
   commands:
     gates:
       run: bash scripts/pre-commit.sh
+pre-push:
+  commands:
+    test:
+      run: bash scripts/ci-gates.sh test

@@ -110,13 +110,15 @@ test('editing an existing test still fails when deletion is allowed', () => {
   fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'it("changed")\n');
   git(dir, ['add', 'tests/health.test.js']);
   git(dir, ['commit', '-m', 'edit test']);
-  const result = run(dir, {
+  const allowed = run(dir, {
     BEFORE_SHA: before,
     PR_LABELS: 'tests-approved',
     LABEL_ACTORS: 'tests-approved=shinz',
   });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /edited existing test/);
+  assert.equal(allowed.status, 0, allowed.stderr);
+  const blocked = run(dir, { BEFORE_SHA: before, PR_LABELS: 'tests-approved', LABEL_ACTORS: 'tests-approved=claude[bot]' });
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /edited existing test/);
 });
 
 test('a growing phpstan baseline fails', () => {
@@ -139,7 +141,7 @@ test('mutation score is enforced and is not part of pre-commit', () => {
   const low = run(dir, { MUTATION_CMD: 'printf "MUTATION_SCORE=69\\n"' });
   assert.equal(low.status, 1);
   assert.match(low.stderr, /below 70/);
-  const high = run(dir, { MUTATION_CMD: "echo 'score 80%'" });
+  const high = run(dir, { MUTATION_CMD: "printf '%s\\n' 'Mutation score: 82%' '100% processed'" });
   assert.equal(high.status, 0, high.stderr);
   const skipped = run(dir, { MUTATION_CMD: '<MUTATION_CMD>' });
   assert.equal(skipped.status, 0, skipped.stderr);
@@ -162,7 +164,8 @@ test('trace requires each AC in a test file and plan approval is human', () => {
   assert.match(missing.stderr, /Approved-by|trace: AC-001/);
 
   fs.mkdirSync(path.join(dir, 'tests'));
-  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'covers AC-001\n');
+  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'covers AC-add-health-001\n');
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/spec.md'), 'AC-add-health-001\n');
   git(dir, ['add', 'tests/health.test.js']);
   git(dir, ['commit', '-m', 'trace']);
   const agent = run(dir, { BEFORE_SHA: before, PLAN_HUMAN_APPROVAL: '1', PLAN_APPROVER: 'agent' });

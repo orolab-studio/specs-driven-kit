@@ -4,6 +4,8 @@ import { readConfig } from './config.js';
 import { DEFAULT_MODULES, MARKER, WORKSPACE } from './constants.js';
 import { instructionRel, mcpRel, ruleRel, skillRoot } from './layout.js';
 
+const OPTIONAL_PLACEHOLDER_KEYS = new Set(['MUTATION_CMD', 'MUTATION_SCORE_REGEX']);
+
 const SECRET = /AKIA[0-9A-Z]{16}|BEGIN (?:RSA |OPENSSH )?PRIVATE KEY|postgres:\/\/[^:]+:[^@]+@/i;
 
 function exists(dir, rel) {
@@ -89,7 +91,18 @@ export function evaluate(dir) {
 
   items.push(item('guard', read(dir, 'scripts/guard.sh').includes('outside plan'), 'scripts/guard.sh'));
   items.push(item('pre-commit', exists(dir, 'lefthook.yml') && exists(dir, 'scripts/pre-commit.sh'), 'lefthook.yml'));
-  items.push(item('ci', read(dir, '.github/workflows/ci.yml').includes('ci-gates.sh') && read(dir, '.github/workflows/ci.yml').includes('gitleaks/gitleaks-action'), '.github/workflows/ci.yml'));
+  const ci = read(dir, '.github/workflows/ci.yml');
+  items.push(
+    item(
+      'ci',
+      ci.includes('ci-gates.sh') &&
+        ci.includes('gitleaks/gitleaks-action') &&
+        ci.includes('semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d') &&
+        ci.includes('actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec') &&
+        ci.includes('permissions:'),
+      '.github/workflows/ci.yml',
+    ),
+  );
   items.push(item('gitleaks', read(dir, '.gitleaks.toml').includes('useDefault') && read(dir, 'scripts/guard.sh').includes('gitleaks git'), '.gitleaks.toml'));
   items.push(item('ci-gates', read(dir, 'scripts/ci-gates.sh').includes('eslint-disable'), 'scripts/ci-gates.sh'));
   items.push(item('git-hooks', read(dir, '.githooks/pre-commit').includes('pre-commit.sh'), '.githooks/pre-commit'));
@@ -118,7 +131,7 @@ export function evaluate(dir) {
     !agent.includes('gh pr merge') &&
     !agent.includes('ANTHROPIC_API_KEY') &&
     !agent.includes('<OWNER_GITHUB>') &&
-    (tool !== 'claude' || (agent.includes('--max-budget-usd 5') && agent.includes('CLAUDE_CODE_OAUTH_TOKEN')));
+    (tool !== 'claude' || (agent.includes('--max-budget-usd 5') && agent.includes('CLAUDE_CODE_OAUTH_TOKEN') && agent.includes('gh issue view')));
   items.push(item('agent-ready', agentReadyOk, '.github/workflows/agent-ready.yml'));
   const review = read(dir, '.github/workflows/agent-review.yml');
   items.push(
@@ -129,7 +142,8 @@ export function evaluate(dir) {
         review.includes('contents: read') &&
         review.includes('reviewer/SKILL.md') &&
         review.includes('draft') &&
-        !review.includes('claude-code-action@v1'),
+        !review.includes('claude-code-action@v1') &&
+        !review.includes('**/reviewer'),
       '.github/workflows/agent-review.yml',
     ),
   );
@@ -162,9 +176,17 @@ export function evaluate(dir) {
     path.join('.devcontainer', 'devcontainer.json'),
     'scripts/commands.env',
   ];
+  if (mcp) placeholderFiles.push(mcp);
   const unfilled = [];
   for (const rel of placeholderFiles) {
-    const hits = read(dir, rel).match(/<[A-Z][A-Z0-9_]*>/g) || [];
+    const text = read(dir, rel)
+      .split(/\n/)
+      .filter((line) => {
+        const key = line.match(/^([A-Z0-9_]+)=/);
+        return !(key && OPTIONAL_PLACEHOLDER_KEYS.has(key[1]));
+      })
+      .join('\n');
+    const hits = text.match(/<[A-Z][A-Z0-9_]*>/g) || [];
     if (hits.length) unfilled.push(`${rel}: ${[...new Set(hits)].join(' ')}`);
   }
   items.push(item('placeholders', unfilled.length === 0, unfilled[0] || 'filled', unfilled.join('; ')));

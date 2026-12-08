@@ -13,9 +13,11 @@ run_line() {
   local value
   value="$(sed -n "s/^${key}=//p" "$root/scripts/commands.env" | head -n 1)"
   if [[ -z "$value" || "$value" == *"<"* ]]; then
-    printf 'skip %s\n' "$key"
+    printf 'notice: skip %s (empty)\n' "$key"
     return 0
   fi
+  STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMR || true)"
+  export STAGED_FILES
   bash -lc "$value"
 }
 

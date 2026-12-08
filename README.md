@@ -4,6 +4,21 @@ Stack-agnostic boilerplate for web, API, database, and mobile. One `init` instal
 
 Not published to npm. Node 18+, no dependencies. The repo is private, so the machine running the command needs read access on GitHub:
 
+## Requirements
+
+Claude Code (or Codex, Kiro, or Cursor), git, and the GitHub CLI logged in (`gh auth login`). Also jq, gitleaks, and Lefthook (`brew install jq gitleaks lefthook` on macOS). `specs-driven-kit doctor` checks them and asks before installing. `--yes` installs on a terminal. CI and non-TTY runs never install. `doctor` exits non-zero while a required tool is missing.
+
+## Four layers
+
+| Layer | Tool | Blocks |
+| --- | --- | --- |
+| 1 Agent hooks | `.claude/settings.json` and the other tools' hook files | reading env files, `rm -rf`, force push, skipping git hooks |
+| 2 Git hooks | Lefthook | format, lint, type, and secrets before commit; tests before push |
+| 3 CI | GitHub Actions | the same checks plus build, Semgrep, and Dependency Review |
+| 4 Merge policy | GitHub ruleset | merge before CI is green or without a human approval |
+
+CODEOWNERS forces an owner review on instruction, hook, workflow, and `specs-driven` config changes. CI rejects new linter suppression comments. OSV-Scanner is the documented alternative to Dependency Review. `require_last_push_approval` is false so a solo owner is not locked out.
+
 ```bash
 npx --yes github:thiendev2109/specs-driven-kit init --yes --tool claude
 ```
@@ -36,6 +51,7 @@ issue → `change` → fill the plan (≤ 70 non-empty lines [estimate]) → `Ap
 | `change <id> --capability <name>` | Proposal, design, tasks, delta |
 | `validate` / `apply` / `archive` | Check the plan, allow code, merge the spec |
 | `check` | List missing artifacts |
+| `doctor` | Check required CLIs and ask before installing |
 | `bash scripts/worktree-new.sh <branch>` | One task, one worktree |
 
 ## Compared with OpenSpec

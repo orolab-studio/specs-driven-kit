@@ -4,10 +4,12 @@ import readline from 'node:readline/promises';
 import { stdin, stdout as processStdout } from 'node:process';
 import { UsageError, parseArgs } from './args.js';
 import { evaluate } from './check.js';
+import { readConfig } from './config.js';
 import { TOOLS, packageRoot } from './constants.js';
+import { runDoctor } from './doctor.js';
 import { assertTool } from './layout.js';
 import { applyPlan, installGitHooks, parseAreas, parseModulePaths, planInit } from './scaffold.js';
-import { applyChange, archiveChange, createChange, validateChange, validateWorkspace } from './workspace.js';
+import { applyChange, archiveChange, createChange, listChangeIds, validateChange, validateWorkspace } from './workspace.js';
 
 function helpText() {
   return `specs-driven-kit
@@ -15,9 +17,10 @@ function helpText() {
   init [dir] --tool <claude|codex|kiro|cursor> [--areas web,backend,db,mobile] [--yes] [--force] [--dry-run]
   change <id> [--capability <name>]
   validate [id] [--trace]
-  apply <id>
-  archive <id>
+  apply [id]
+  archive [id]
   check
+  doctor
 
 init installs L1–L8. Existing files are kept unless you pass --force.
 Exactly one agent per repo.
@@ -49,6 +52,13 @@ async function ask(question) {
   } finally {
     rl.close();
   }
+}
+
+function onlyChange(dir) {
+  const ids = listChangeIds(dir);
+  if (ids.length === 1) return ids[0];
+  if (!ids.length) throw new UsageError('No open change.');
+  throw new UsageError(`Pass an id. Open changes: ${ids.join(', ')}`);
 }
 
 function formatCheck(result) {
@@ -113,7 +123,32 @@ export async function main(argv, io = {}) {
       const hookNote = installGitHooks(dir, { dryRun: Boolean(flags['dry-run']) });
       const listed = results.map((item) => `${item.action} ${item.path}${item.note ? ` (${item.note})` : ''}`).join('\n');
       emit(stdout, flags, { ok: true, tool, hint, hooks: hookNote, results }, `${listed}\n${hookNote}${steps ? `\n${steps}` : ''}`);
-      return 0;
+      if (flags['dry-run']) return 0;
+      return runDoctor({
+        tool,
+        stdout,
+        stderr,
+        isTTY,
+        yes: Boolean(flags.yes),
+        env: process.env,
+        ask: isTTY && !flags.yes ? ask : undefined,
+      });
+    }
+
+    if (command === 'doctor') {
+      const configured = readConfig(dir);
+      const tool = flags.tool || configured?.tool;
+      if (!tool) throw new UsageError('Missing --tool, or run init first.');
+      if (!TOOLS.includes(tool)) throw new UsageError('--tool must be claude, codex, kiro, or cursor');
+      return runDoctor({
+        tool,
+        stdout,
+        stderr,
+        isTTY,
+        yes: Boolean(flags.yes),
+        env: process.env,
+        ask: isTTY && !flags.yes ? ask : undefined,
+      });
     }
 
     if (command === 'check') {
@@ -150,15 +185,15 @@ export async function main(argv, io = {}) {
     }
 
     if (command === 'apply') {
-      if (!id) throw new UsageError('Missing id');
-      const result = applyChange(dir, id);
-      emit(stdout, flags, result, [`apply ${id}`, ...result.warnings.map((warning) => `~ ${warning}`), `tasks: ${result.tasks}`].join('\n'));
+      const target = id || onlyChange(dir);
+      const result = applyChange(dir, target);
+      emit(stdout, flags, result, [`apply ${target}`, ...result.warnings.map((warning) => `~ ${warning}`), `tasks: ${result.tasks}`].join('\n'));
       return 0;
     }
 
     if (command === 'archive') {
-      if (!id) throw new UsageError('Missing id');
-      const result = archiveChange(dir, id);
+      const target = id || onlyChange(dir);
+      const result = archiveChange(dir, target);
       emit(
         stdout,
         flags,

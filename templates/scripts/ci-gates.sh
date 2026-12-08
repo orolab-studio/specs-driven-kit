@@ -14,7 +14,7 @@ run_cmd() {
   local value="$2"
   local placeholder="$3"
   if [[ -z "$value" || "$value" == "$placeholder" ]]; then
-    printf 'skip %s\n' "$label"
+    printf 'notice: skip %s (empty)\n' "$label"
     return 0
   fi
   bash -lc "$value"
@@ -118,9 +118,33 @@ plan_ok() {
   return 1
 }
 
-run_cmd lint "${LINT_CMD:-$(read_env LINT_CMD)}" "<LINT_CMD>"
-run_cmd typecheck "${TYPECHECK_CMD:-$(read_env TYPECHECK_CMD)}" "<TYPECHECK_CMD>"
-run_cmd test "${TEST_CMD:-$(read_env TEST_CMD)}" "<TEST_CMD>"
+run_format() { run_cmd format "${FORMAT_CMD:-$(read_env FORMAT_CMD)}" "<FORMAT_CMD>"; }
+run_lint() { run_cmd lint "${LINT_CMD:-$(read_env LINT_CMD)}" "<LINT_CMD>"; }
+run_typecheck() { run_cmd typecheck "${TYPECHECK_CMD:-$(read_env TYPECHECK_CMD)}" "<TYPECHECK_CMD>"; }
+run_test() { run_cmd test "${TEST_CMD:-$(read_env TEST_CMD)}" "<TEST_CMD>"; }
+run_build() { run_cmd build "${BUILD_CMD:-$(read_env BUILD_CMD)}" "<BUILD_CMD>"; }
+
+part="${1:-all}"
+case "$part" in
+  format) run_format; exit 0 ;;
+  lint) run_lint; exit 0 ;;
+  typecheck) run_typecheck; exit 0 ;;
+  test) run_test; exit 0 ;;
+  build) run_build; exit 0 ;;
+  diff | mutation | trace | all) ;;
+  *)
+    printf 'usage: ci-gates.sh [format|lint|typecheck|test|build|diff|mutation|trace]\n' >&2
+    exit 2
+    ;;
+esac
+
+if [[ "$part" == all ]]; then
+  run_format
+  run_lint
+  run_typecheck
+  run_test
+  run_build
+fi
 
 range=""
 base="${BASE_REF:-}"
@@ -140,9 +164,25 @@ else
   fi
 fi
 
-if [[ -z "$range" ]]; then
+if [[ "$part" == mutation ]]; then
+  range=""
+fi
+
+if [[ "$part" == trace ]]; then
+  range=""
+fi
+
+run_diff=0
+if [[ "$part" == all || "$part" == diff ]]; then
+  run_diff=1
+fi
+
+if [[ "$run_diff" -eq 0 ]]; then
+  printf 'notice: skip diff gates\n'
+elif [[ -z "$range" ]]; then
   printf 'no parent commit; diff gates have nothing to compare\n'
 else
+  load_review_state
   base_commit="${range%%...*}"
   diff="$(git diff -U0 "$range" || true)"
   added="$(printf '%s\n' "$diff" | grep -E '^\+' | grep -vE '^\+\+\+' || true)"
@@ -163,11 +203,11 @@ else
       fi
     fi
     if is_test_path "$file"; then
+      actor="$(actor_for tests-approved || true)"
+      if has_label tests-approved && human_login "$actor"; then
+        continue
+      fi
       if git diff --diff-filter=D --name-only "$range" -- "$file" | grep -q .; then
-        actor="$(actor_for tests-approved || true)"
-        if has_label tests-approved && human_login "$actor"; then
-          continue
-        fi
         printf 'deleted test %s without a human tests-approved label\n' "$file" >&2
         exit 1
       fi
@@ -187,7 +227,6 @@ else
 
   if printf '%s\n' "$names" | grep -E -q '(^|/)proposal\.md$'; then
     if printf '%s\n' "$added" | grep -E -q 'Approved-by:[[:space:]]*[^[:space:]]'; then
-      load_review_state
       if ! plan_ok; then
         printf 'Approved-by needs a human PR approval or the plan-approved label from a non-bot\n' >&2
         exit 1
@@ -196,21 +235,30 @@ else
   fi
 fi
 
+if [[ "$part" != all && "$part" != mutation && "$part" != trace ]]; then
+  exit 0
+fi
+
 mutation_cmd="${MUTATION_CMD:-$(read_env MUTATION_CMD)}"
 mutation_min="${MUTATION_MIN:-$(read_env MUTATION_MIN)}"
 if [[ -z "$mutation_min" || "$mutation_min" == "<MUTATION_MIN>" ]]; then
   mutation_min=70
 fi
 if [[ -z "$mutation_cmd" || "$mutation_cmd" == "<MUTATION_CMD>" ]]; then
-  printf 'skip mutation\n'
+  printf 'notice: skip mutation (empty)\n'
 else
   mutation_out="$(bash -lc "$mutation_cmd" 2>&1)" || {
     printf '%s\n' "$mutation_out" >&2
     exit 1
   }
-  score="$(printf '%s\n' "$mutation_out" | sed -n 's/.*MUTATION_SCORE=\([0-9][0-9.]*\).*/\1/p' | tail -n 1)"
+  score_regex="${MUTATION_SCORE_REGEX:-$(read_env MUTATION_SCORE_REGEX)}"
+  if [[ -n "$score_regex" && "$score_regex" != "<MUTATION_SCORE_REGEX>" ]]; then
+    score="$(printf '%s\n' "$mutation_out" | grep -oE "$score_regex" | tail -n 1 || true)"
+  else
+    score="$(printf '%s\n' "$mutation_out" | sed -n 's/.*MUTATION_SCORE=\([0-9][0-9.]*\).*/\1/p' | tail -n 1)"
+  fi
   if [[ -z "$score" ]]; then
-    score="$(printf '%s\n' "$mutation_out" | grep -oE '[0-9]+(\.[0-9]+)?%' | tail -n 1 | tr -d '%')"
+    score="$(printf '%s\n' "$mutation_out" | grep -vi 'processed' | grep -Ei 'mutation score|msi:|killed' | grep -oE '[0-9]+(\.[0-9]+)?%' | tail -n 1 | tr -d '%' || true)"
   fi
   if [[ -z "$score" ]]; then
     printf 'mutation score not found\n' >&2
@@ -225,9 +273,26 @@ fi
 trace_acs() {
   local changes="$root/specs-driven/changes"
   [[ -d "$changes" ]] || return 0
-  local acs missing=0 ac blob="" file
+  local acs missing=0 ac blob="" file change_dir change_id prefix
+  for change_dir in "$changes"/*; do
+    [[ -d "$change_dir" ]] || continue
+    change_id="$(basename "$change_dir")"
+    [[ "$change_id" == archive ]] && continue
+    acs="$(grep -R -h -o -E 'AC-[A-Za-z0-9-]+' "$change_dir" 2>/dev/null || true)"
+    while IFS= read -r ac; do
+      [[ -z "$ac" ]] && continue
+      prefix="AC-${change_id}-"
+      if [[ "${ac,,}" != "${prefix,,}"* ]]; then
+        printf 'trace: %s must be namespaced as %s...\n' "$ac" "$prefix" >&2
+        missing=1
+      fi
+    done <<< "$acs"
+  done
   acs="$(grep -R -h -o -E 'AC-[A-Za-z0-9-]+' "$changes" --exclude-dir=archive 2>/dev/null || true)"
-  [[ -z "$acs" ]] && return 0
+  if [[ -z "$acs" ]]; then
+    [[ "$missing" -eq 0 ]]
+    return
+  fi
   while IFS= read -r file; do
     [[ -z "$file" ]] && continue
     blob="${blob}$(cat "$file")"$'\n'
@@ -248,4 +313,6 @@ trace_acs() {
   [[ "$missing" -eq 0 ]]
 }
 
-trace_acs || exit 1
+if [[ "$part" == all || "$part" == trace ]]; then
+  trace_acs || exit 1
+fi

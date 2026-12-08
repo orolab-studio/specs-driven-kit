@@ -2,15 +2,41 @@
 # Block destructive commands, secret reads, test/migration edits, and files outside the plan.
 # Usage: guard.sh edit <path> | bash <cmd> | commit | ci | claude | kiro | codex | cursor
 # Claude Code, Kiro, and Codex block PreToolUse on exit 2 (stderr is the reason).
-# Cursor treats exit 2 as deny. https://code.claude.com/docs/en/hooks
-# https://kiro.dev/docs/hooks — https://learn.chatgpt.com/docs/hooks — https://cursor.com/docs/hooks
+# Cursor treats exit 2 as deny.
 set -u
 
 block_code=1
 mode=""
+files=""
+edit_text=""
+tool=""
+cmd=""
 block() {
   printf 'blocked: %s\n' "$1" >&2
   exit "$block_code"
+}
+
+trim() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value"
+}
+
+relativize() {
+  local path
+  path="$(trim "$1")"
+  if [[ "$path" != /* ]]; then
+    printf '%s' "$path"
+    return 0
+  fi
+  local root
+  root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  if [[ -n "$root" && "$path" == "$root"/* ]]; then
+    printf '%s' "${path#"$root"/}"
+    return 0
+  fi
+  printf '%s' "$path"
 }
 
 is_test_path() {
@@ -23,23 +49,33 @@ is_test_path() {
 
 is_migration_path() {
   case "$1" in
-    *migrat*) return 0 ;;
+    migrations/* | */migrations/* | migrate/* | */migrate/*) return 0 ;;
     *) return 1 ;;
   esac
 }
 
 is_secret_path() {
   case "$1" in
+    .env.example | */.env.example | *.env.example) return 1 ;;
     .env | .env.* | */.env | */.env.* | secrets/* | */secrets/*) return 0 ;;
     *) return 1 ;;
   esac
 }
 
-trim() {
-  local value="$1"
-  value="${value#"${value%%[![:space:]]*}"}"
-  value="${value%"${value##*[![:space:]]}"}"
-  printf '%s' "$value"
+is_agent_mode() {
+  case "$mode" in
+    claude | kiro | codex | cursor) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_protected_config() {
+  case "$1" in
+    scripts/* | .claude/settings.json | .claude/settings.local.json | .kiro/hooks/* | .codex/hooks.json | .cursor/hooks.json | lefthook.yml | .githooks/* | specs-driven/config.yaml | .github/CODEOWNERS | CODEOWNERS | .github/workflows/*)
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
 }
 
 has_label() {
@@ -74,8 +110,6 @@ label_actor() {
   return 1
 }
 
-# SDK_ALLOW_TESTS is ignored in the agent shell. CI honors it only with a
-# human-added tests-approved label. The pre-commit hook unsets the variable.
 allow_existing_tests() {
   [[ "${SDK_ALLOW_TESTS:-}" == 1 ]] || return 1
   [[ "$mode" == ci ]] || return 1
@@ -87,15 +121,14 @@ allow_existing_tests() {
 
 allow_migrations() {
   [[ "${SDK_ALLOW_MIGRATIONS:-}" == 1 ]] || return 1
-  case "$mode" in
-    claude | kiro | codex | cursor) return 1 ;;
-    *) return 0 ;;
-  esac
+  if is_agent_mode; then
+    return 1
+  fi
+  return 0
 }
 
 path_listed() {
   local path="$1" file="$2" esc
-  # The sed program is literal. Single quotes are required so the shell does not expand it.
   # shellcheck disable=SC2016
   esc="$(printf '%s' "$path" | sed -e 's/[.[\*^$()+?{|\\]/\\&/g')"
   grep -E -q "(^|[^A-Za-z0-9_./-])${esc}([^A-Za-z0-9_./-]|$)" "$file"
@@ -145,7 +178,15 @@ resolve_design() {
 }
 
 check_edit() {
-  local path="$1"
+  local path
+  path="$(relativize "$1")"
+  [[ -n "$path" ]] || return 0
+  if is_agent_mode && is_protected_config "$path"; then
+    block "protected config $path"
+  fi
+  if is_agent_mode && [[ "$edit_text" == *"Approved-by:"* ]]; then
+    block "Approved-by change"
+  fi
   if is_secret_path "$path"; then
     block "secret read $path"
   fi
@@ -167,32 +208,129 @@ check_edit() {
 }
 
 check_read() {
-  local path="$1"
+  local path
+  path="$(relativize "$1")"
   if is_secret_path "$path"; then
     block "secret read $path"
   fi
 }
 
+db_host() {
+  local url="$1" rest host
+  [[ "$url" == *"://"* ]] || return 0
+  rest="${url#*://}"
+  if [[ "$rest" == *@* ]]; then
+    rest="${rest##*@}"
+  fi
+  host="${rest%%/*}"
+  host="${host%%\?*}"
+  host="${host%%:*}"
+  host="${host#[}"
+  host="${host%]}"
+  printf '%s' "$host"
+}
+
+is_migrate_cmd() {
+  local command="$1"
+  if [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+commit ]]; then
+    return 1
+  fi
+  if [[ "$command" =~ (^|[[:space:];|&])(migrate|alembic|flyway|sqitch|goose|diesel)([[:space:]]|$) ]]; then
+    return 0
+  fi
+  if [[ "$command" =~ prisma[[:space:]]+migrate ]]; then
+    return 0
+  fi
+  if [[ "$command" =~ (^|[[:space:];|&])(npm|pnpm|yarn|bun|npx)[[:space:]]+([^[:space:]]+[[:space:]]+)*[^[:space:]]*migrate([^[:space:]]|$) ]]; then
+    return 0
+  fi
+  return 1
+}
+
+each_file() {
+  local kind="$1" path
+  while IFS= read -r path; do
+    [[ -z "$path" ]] && continue
+    if [[ "$kind" == edit ]]; then
+      check_edit "$path"
+    else
+      check_read "$path"
+    fi
+  done <<< "$files"
+}
+
 check_bash() {
-  local cmd="$1"
-  if [[ "$cmd" =~ rm[[:space:]]+-rf[[:space:]]+/ ]] || [[ "$cmd" =~ mkfs ]] || [[ "$cmd" =~ dd[[:space:]]+if= ]]; then
+  local command="$1" token target
+  if [[ "$command" =~ rm[[:space:]]+-[A-Za-z]*f[A-Za-z]*[[:space:]]+(/($|[[:space:]])|~|\$HOME) ]] || [[ "$command" =~ mkfs ]] || [[ "$command" =~ dd[[:space:]]+if= ]]; then
     block "destructive command"
   fi
-  if [[ "$cmd" =~ \|(bash|sh)[[:space:]]*$ ]] || [[ "$cmd" =~ curl[^|]*\|[[:space:]]*(ba)?sh ]]; then
+  if [[ "$command" =~ \|(bash|sh)[[:space:]]*$ ]] || [[ "$command" =~ curl[^|]*\|[[:space:]]*(ba)?sh ]]; then
     block "pipe to shell"
   fi
-  if [[ "$cmd" =~ (^|[;&|[:space:]])(printenv)([[:space:]]|$) ]] || [[ "$cmd" =~ (^|[;&|])[[:space:]]*env[[:space:]]*$ ]] || [[ "$cmd" =~ (^|[;&|])[[:space:]]*env[[:space:]]*\| ]]; then
+  if [[ "$command" =~ --no-verify ]] || [[ "$command" =~ (^|[[:space:]])(LEFTHOOK|HUSKY)=0([[:space:]]|$) ]] || [[ "$command" =~ core\.hooksPath ]]; then
+    block "hook bypass"
+  fi
+  if [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+push[[:space:]] ]] && [[ "$command" =~ (^|[[:space:]])(--force|--force-with-lease|-f)([[:space:]]|$) ]]; then
+    local branch
+    branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+    if [[ "$command" =~ (^|[[:space:]])(main|master)([[:space:]]|$) || "$branch" == main || "$branch" == master ]]; then
+      block "force push"
+    fi
+  fi
+  if [[ "$command" =~ (^|[;&|[:space:]])(printenv)([[:space:]]|$) ]] || [[ "$command" =~ (^|[;&|])[[:space:]]*env[[:space:]]*$ ]] || [[ "$command" =~ (^|[;&|])[[:space:]]*env[[:space:]]*\| ]]; then
     block "secret read"
   fi
-  if [[ "$cmd" =~ (^|[[:space:];|&])(cat|less|head|tail|more|bat|sed|awk|grep|source|\.)[[:space:]]+[^[:space:]]*\.env([^A-Za-z0-9_]|$) ]]; then
+  if [[ "$command" =~ (^|[[:space:];|&])(echo|printf)[[:space:]].*\$\{?[A-Za-z0-9_]*(SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|DATABASE_URL) ]]; then
     block "secret read"
   fi
-  if [[ "$cmd" =~ migrat ]]; then
-    local url="${DATABASE_URL:-}"
-    if [[ -z "$url" || ! "$url" =~ (localhost|127\.0\.0\.1) ]]; then
+  if [[ "$command" =~ (^|[[:space:]<\"\'\`=])([^[:space:]\"\'\`<>]*\.env(\.[A-Za-z0-9_-]+)?) ]]; then
+    token="${BASH_REMATCH[2]}"
+    if is_secret_path "$token" || is_secret_path "$(basename "$token")"; then
+      block "secret read"
+    fi
+  fi
+  if is_agent_mode && [[ "$command" == *"Approved-by:"* ]]; then
+    block "Approved-by change"
+  fi
+  if [[ "$command" =~ (^|[[:space:]])sed[[:space:]] ]] && [[ "$command" =~ [[:space:]]-[A-Za-z]*i ]]; then
+    for token in $command; do
+      token="${token//\'/}"
+      token="${token//\"/}"
+      token="$(relativize "$token")"
+      if is_test_path "$token" && [[ -e "$token" ]]; then
+        block "test edit $token"
+      fi
+    done
+  fi
+  if [[ "$command" =~ (^|[^0-9A-Za-z])(\>{1,2})[[:space:]]*([^[:space:];|&]+) ]]; then
+    target="${BASH_REMATCH[3]}"
+    target="${target//\'/}"
+    target="${target//\"/}"
+    if [[ "$target" != /dev/null && "$target" != /dev/stderr && "$target" != /dev/stdout ]]; then
+      check_edit "$target"
+    fi
+  fi
+  if is_migrate_cmd "$command"; then
+    local url host
+    url="${DATABASE_URL:-}"
+    host="$(db_host "$url")"
+    if [[ "$host" != localhost && "$host" != 127.0.0.1 ]]; then
       block "non-local migration"
     fi
   fi
+}
+
+check_patch() {
+  local line path
+  if is_agent_mode && [[ "$cmd" == *"Approved-by:"* ]]; then
+    block "Approved-by change"
+  fi
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^\*\*\*\ (Update|Add|Delete)\ File:\ (.*)$ ]]; then
+      path="$(trim "${BASH_REMATCH[2]}")"
+      check_edit "$path"
+    fi
+  done <<< "$cmd"
 }
 
 regex_commit_scan() {
@@ -232,7 +370,8 @@ parse_hook() {
   if command -v jq >/dev/null 2>&1; then
     tool="$(printf '%s' "$input" | jq -r '.tool_name // empty')"
     cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // .command // empty')"
-    file="$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.path // .tool_input.filePath // .file_path // empty')"
+    files="$(printf '%s' "$input" | jq -r '[.tool_input.file_path, .tool_input.path, .tool_input.filePath, .file_path, (.tool_input.operations[]?.path)] | map(select(type == "string" and . != "")) | unique | .[]')"
+    edit_text="$(printf '%s' "$input" | jq -r '[.tool_input.content, .tool_input.new_string, .tool_input.old_string] | map(select(type == "string")) | join("\n")')"
     return 0
   fi
   local parsed
@@ -241,36 +380,42 @@ parse_hook() {
     process.stdin.on("data", (chunk) => { raw += chunk; });
     process.stdin.on("end", () => {
       const data = JSON.parse(raw);
-      const input = data.tool_input || {};
-      const file = input.file_path || input.path || input.filePath || data.file_path || "";
+      const body = data.tool_input || {};
+      const files = [];
+      for (const value of [body.file_path, body.path, body.filePath, data.file_path]) {
+        if (value) files.push(String(value));
+      }
+      for (const op of body.operations || []) {
+        if (op && op.path) files.push(String(op.path));
+      }
+      const edit = [body.content, body.new_string, body.old_string].filter((value) => typeof value === "string").join("\n");
       const enc = (value) => encodeURIComponent(String(value ?? ""));
-      process.stdout.write([enc(data.tool_name || ""), enc(input.command || data.command || ""), enc(file)].join("\n"));
+      process.stdout.write([enc(data.tool_name || ""), enc(body.command || data.command || ""), enc(files.join("\n")), enc(edit)].join("\n"));
     });
   ')" || {
     printf 'could not parse hook JSON\n' >&2
     exit "$block_code"
   }
-  tool="$(printf '%s' "$parsed" | sed -n '1p' | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>process.stdout.write(decodeURIComponent(s.trim())))')"
-  cmd="$(printf '%s' "$parsed" | sed -n '2p' | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>process.stdout.write(decodeURIComponent(s.trim())))')"
-  file="$(printf '%s' "$parsed" | sed -n '3p' | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>process.stdout.write(decodeURIComponent(s.trim())))')"
+  decode_line() {
+    printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>process.stdout.write(decodeURIComponent(s.replace(/\n$/,""))))'
+  }
+  tool="$(decode_line "$(printf '%s' "$parsed" | sed -n '1p')")"
+  cmd="$(decode_line "$(printf '%s' "$parsed" | sed -n '2p')")"
+  files="$(decode_line "$(printf '%s' "$parsed" | sed -n '3p')")"
+  edit_text="$(decode_line "$(printf '%s' "$parsed" | sed -n '4p')")"
 }
 
 dispatch_tool() {
   case "$tool" in
-    Bash | bash | shell | execute_bash) check_bash "$cmd" ;;
-    Read | read) check_read "$file" ;;
-    Edit | Write | MultiEdit | fs_write | write) check_edit "$file" ;;
-    apply_patch)
-      check_bash "$cmd"
-      if [[ -n "$file" ]]; then
-        check_edit "$file"
-      fi
-      ;;
+    Bash | bash | shell | execute_bash | Shell) check_bash "$cmd" ;;
+    Read | read | fs_read) each_file read ;;
+    Edit | Write | MultiEdit | fs_write | write) each_file edit ;;
+    apply_patch) check_patch ;;
     "")
       if [[ -n "$cmd" ]]; then
         check_bash "$cmd"
-      elif [[ -n "$file" ]]; then
-        check_read "$file"
+      elif [[ -n "$files" ]]; then
+        each_file read
       fi
       ;;
   esac
@@ -285,9 +430,6 @@ case "$mode" in
   claude | kiro | codex | cursor)
     block_code=2
     input="$(cat || true)"
-    tool=""
-    cmd=""
-    file=""
     parse_hook "$input"
     dispatch_tool
     ;;

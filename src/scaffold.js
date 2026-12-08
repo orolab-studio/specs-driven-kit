@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig, writeConfig } from './config.js';
-import { AREA_SKILLS, AREAS, CORE_SKILLS, DEFAULT_MODULES, packageRoot } from './constants.js';
+import { AREA_SKILLS, AREAS, CORE_SKILLS, DEFAULT_MODULES, MARKER, packageRoot } from './constants.js';
 import { instructionRel, invocationHint, mcpRel, ruleRel, skillRoot, wrapInstruction, wrapRule } from './layout.js';
 
 function readTemplate(rel) {
@@ -88,11 +88,27 @@ function mergeClaudeSettings(existingText, incomingText) {
 function appendGitignore(existingText, incomingText) {
   if (!existingText) return { content: newline(incomingText) };
   const lines = existingText.split(/\r?\n/).map((line) => line.trim());
-  if (lines.includes('.worktrees/') || lines.includes('.worktrees')) {
+  const wanted = ['.worktrees/', '.worktree.env'];
+  const missing = wanted.filter((line) => {
+    if (lines.includes(line)) return false;
+    if (line === '.worktrees/' && lines.includes('.worktrees')) return false;
+    return true;
+  });
+  if (missing.length === 0) {
     return { content: existingText.endsWith('\n') ? existingText : `${existingText}\n`, unchanged: true };
   }
   const base = existingText.endsWith('\n') ? existingText : `${existingText}\n`;
-  return { content: `${base}.worktrees/\n` };
+  return { content: `${base}${missing.join('\n')}\n` };
+}
+
+function appendManaged(existingText, incomingText) {
+  if (!existingText) return { content: newline(incomingText) };
+  if (existingText.includes(MARKER)) {
+    return { content: existingText.endsWith('\n') ? existingText : `${existingText}\n`, unchanged: true };
+  }
+  const base = existingText.endsWith('\n') ? existingText : `${existingText}\n`;
+  const incoming = incomingText.endsWith('\n') ? incomingText : `${incomingText}\n`;
+  return { content: `${base}\n${incoming}` };
 }
 
 function mergeKiroHooks(existingText, incomingText) {
@@ -127,7 +143,9 @@ export function planInit(dir, options) {
   const owner = options.owner || existing?.owner || '<OWNER>';
   const config = { tool: options.tool, owner, areas, modules };
   const plan = [];
-  pushFile(plan, dir, instructionRel(options.tool), wrapInstruction(options.tool, readTemplate('instruction.md')));
+  pushFile(plan, dir, instructionRel(options.tool), wrapInstruction(options.tool, readTemplate('instruction.md')), {
+    merge: 'instruction',
+  });
   for (const area of areas) {
     pushFile(
       plan,
@@ -157,7 +175,8 @@ export function planInit(dir, options) {
   const mcp = mcpRel(options.tool);
   if (mcp) pushFile(plan, dir, mcp, readTemplate('mcp/mcp.json'));
   const prDefault = path.join('.github', 'PULL_REQUEST_TEMPLATE.md');
-  const prRel = fs.existsSync(path.join(dir, prDefault))
+  const prExisting = fs.existsSync(path.join(dir, prDefault)) ? fs.readFileSync(path.join(dir, prDefault), 'utf8') : '';
+  const prRel = prExisting && !prExisting.includes(MARKER)
     ? path.join('.github', 'PULL_REQUEST_TEMPLATE', 'specs-driven.md')
     : prDefault;
   pushFile(plan, dir, prRel, readTemplate('github/pull_request_template.md'));
@@ -167,11 +186,16 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('.githooks', 'pre-commit'), readTemplate(path.join('githooks', 'pre-commit')), {
     executable: true,
   });
+  pushFile(plan, dir, path.join('.githooks', 'pre-push'), readTemplate(path.join('githooks', 'pre-push')), {
+    executable: true,
+  });
   pushFile(plan, dir, '.gitleaks.toml', readTemplate('gitleaks.toml'));
   pushFile(plan, dir, 'lefthook.yml', readTemplate('lefthook.yml'));
   pushFile(plan, dir, path.join('scripts', 'commands.env'), readTemplate('commands.env'));
   pushFile(plan, dir, path.join('.github', 'workflows', 'ci.yml'), readTemplate(path.join('github', 'workflows', 'ci.yml')));
-  pushFile(plan, dir, path.join('.github', 'workflows', 'agent-review.yml'), readTemplate(path.join('github', 'workflows', 'agent-review.yml')));
+  const reviewSkill = path.join(skillRoot(options.tool), 'reviewer', 'SKILL.md').split(path.sep).join('/');
+  const review = readTemplate(path.join('github', 'workflows', 'agent-review.yml')).replaceAll('{{REVIEW_SKILL}}', reviewSkill);
+  pushFile(plan, dir, path.join('.github', 'workflows', 'agent-review.yml'), review);
   const agentRun = agentStep(options.tool);
   const workflow = readTemplate(path.join('github', 'workflows', 'agent-ready.yml')).replace('{{AGENT_RUN}}', agentRun);
   pushFile(plan, dir, path.join('.github', 'workflows', 'agent-ready.yml'), workflow);
@@ -218,13 +242,24 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
   for (const item of plan) {
     const exists = fs.existsSync(item.dest);
     const writeOver = overwrite || item.always;
-    if (item.merge === 'gitignore') {
+    if (item.merge === 'instruction' && writeOver && exists) {
+      if (dryRun) {
+        results.push({ path: item.rel, action: 'would-overwrite' });
+        continue;
+      }
+      fs.mkdirSync(path.dirname(item.dest), { recursive: true });
+      fs.writeFileSync(item.dest, item.content);
+      results.push({ path: item.rel, action: 'overwrite' });
+      continue;
+    }
+    if (item.merge === 'gitignore' || item.merge === 'instruction') {
+      const mergeFn = item.merge === 'gitignore' ? appendGitignore : appendManaged;
       if (dryRun) {
         results.push({ path: item.rel, action: exists ? 'would-append' : 'would-create' });
         continue;
       }
       const current = exists ? fs.readFileSync(item.dest, 'utf8') : '';
-      const merged = appendGitignore(current, item.content);
+      const merged = mergeFn(current, item.content);
       if (merged.unchanged) {
         results.push({ path: item.rel, action: 'skip' });
         continue;

@@ -8,4 +8,4 @@ When <TRIGGER>, the system shall <RESPONSE>.
 
 **Acceptance:**
 
-- AC-001: <OBSERVABLE_RESULT>
+- AC-{{ID}}-001: <OBSERVABLE_RESULT>

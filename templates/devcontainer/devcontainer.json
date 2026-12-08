@@ -4,6 +4,10 @@
   "workspaceFolder": "/workspaces/<REPO_NAME>",
   "postCreateCommand": "<INSTALL_CMD>",
   "postStartCommand": "bash .devcontainer/init-firewall.sh",
+  "runArgs": ["--cap-add=NET_ADMIN"],
+  "containerEnv": {
+    "SDK_FIREWALL": "0"
+  },
   "forwardPorts": [],
   "customizations": {
     "vscode": {

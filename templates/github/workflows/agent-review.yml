@@ -34,7 +34,7 @@ jobs:
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
-            Read **/reviewer/SKILL.md and follow it. Compare the diff to specs-driven/changes/. Do not edit files or push.
+            Read {{REVIEW_SKILL}} and follow it. Compare the diff to specs-driven/changes/. Do not edit files or push.
           claude_args: |
             --max-turns 20
             --max-budget-usd 5
@@ -62,7 +62,7 @@ jobs:
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
-            Read **/reviewer/SKILL.md and follow it. Answer the @claude comment. Do not edit files or push.
+            Read {{REVIEW_SKILL}} and follow it. Answer the @claude comment. Do not edit files or push.
           claude_args: |
             --max-turns 20
             --max-budget-usd 5

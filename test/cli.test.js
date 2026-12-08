@@ -8,8 +8,18 @@ import { fileURLToPath } from 'node:url';
 
 const bin = fileURLToPath(new URL('../bin/specs-driven-kit.js', import.meta.url));
 
-function run(args) {
-  return spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8' });
+const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-bin-'));
+for (const name of ['claude', 'codex', 'kiro', 'cursor', 'gh', 'jq', 'gitleaks', 'lefthook']) {
+  const file = path.join(stubDir, name);
+  fs.writeFileSync(file, '#!/bin/sh\nexit 0\n');
+  fs.chmodSync(file, 0o755);
+}
+
+function run(args, extraEnv = {}) {
+  return spawnSync(process.execPath, [bin, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${stubDir}:${process.env.PATH}`, ...extraEnv },
+  });
 }
 
 function tmp() {
@@ -26,6 +36,9 @@ function fillPlaceholders(dir) {
     '.github/CODEOWNERS',
     '.devcontainer/devcontainer.json',
     'scripts/commands.env',
+    '.mcp.json',
+    '.kiro/settings/mcp.json',
+    '.cursor/mcp.json',
   ]) {
     const file = path.join(dir, rel);
     if (!fs.existsSync(file)) continue;
@@ -49,12 +62,12 @@ function writePlan(dir, id = 'add-health') {
     path.join(folder, 'design.md'),
     `# Design: ${id}\n\n## Files\n\n- \`apps/api/health.js\`: add the handler.\n\n## Interfaces\n\n- GET /health returns ok.\n\n## Verify\n\n- npm test\n\n## Risks\n\n- New route, does not touch auth.\n`,
   );
-  fs.writeFileSync(path.join(folder, 'tasks.md'), `# Tasks: ${id}\n\n- [ ] Add the handler and a test.\n`);
+  fs.writeFileSync(path.join(folder, 'tasks.md'), `# Tasks: ${id}\n\n- [x] Add the handler and a test.\n`);
   const spec = path.join(folder, 'specs', 'health', 'spec.md');
   fs.mkdirSync(path.dirname(spec), { recursive: true });
   fs.writeFileSync(
     spec,
-    `# Delta: health\n\n## ADDED Requirements\n\n### REQ-001 Health check\n\nWhen a client calls GET /health, the service shall return ok.\n\n**Acceptance:**\n\n- AC-001: HTTP 200 and the body has ok.\n`,
+    `# Delta: health\n\n## ADDED Requirements\n\n### REQ-001 Health check\n\nWhen a client calls GET /health, the service shall return ok.\n\n**Acceptance:**\n\n- AC-add-health-001: HTTP 200 and the body has ok.\n`,
   );
 }
 
@@ -70,14 +83,16 @@ test('claude init merges settings and installs core.hooksPath', () => {
   );
   const claude = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--dir', dir]);
   assert.equal(claude.status, 0, claude.stderr);
-  assert.match(claude.stdout, /core\.hooksPath=\.githooks/);
+  assert.match(claude.stdout, /core\.hooksPath=\.githooks|Installed git hooks with lefthook/);
   const settings = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
   assert.equal(settings.env.FOO, 'bar');
   const hookText = JSON.stringify(settings.hooks);
   assert.match(hookText, /scripts\/guard\.sh claude/);
   assert.match(hookText, /scripts\/notify\.sh/);
-  const hooksPath = spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: dir, encoding: 'utf8' });
-  assert.equal(hooksPath.stdout.trim(), '.githooks');
+  if (claude.stdout.includes('core.hooksPath=.githooks')) {
+    const hooksPath = spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(hooksPath.stdout.trim(), '.githooks');
+  }
   assert.match(fs.readFileSync(path.join(dir, '.githooks/pre-commit'), 'utf8'), /pre-commit\.sh/);
 
   const kiroDir = tmp();
@@ -128,7 +143,8 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.doesNotMatch(review, /claude-code-action@v1/);
   assert.match(review, /CLAUDE_CODE_OAUTH_TOKEN/);
   assert.match(review, /contents: read/);
-  assert.match(review, /reviewer\/SKILL.md/);
+  assert.match(review, /\.claude\/skills\/reviewer\/SKILL.md/);
+  assert.doesNotMatch(review, /\*\*\/reviewer/);
   assert.doesNotMatch(review, /ANTHROPIC_API_KEY/);
   const ready = fs.readFileSync(path.join(dir, '.github/workflows/agent-ready.yml'), 'utf8');
   assert.match(ready, /CLAUDE_CODE_OAUTH_TOKEN/);
@@ -314,6 +330,7 @@ test('validate --trace and untestable requirements fail', () => {
   assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
   const ignore = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
   assert.match(ignore, /\.worktrees\//);
+  assert.match(ignore, /\.worktree\.env/);
   assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
   assert.equal((fs.readFileSync(path.join(dir, '.gitignore'), 'utf8').match(/\.worktrees\//g) || []).length, 1);
 
@@ -321,17 +338,78 @@ test('validate --trace and untestable requirements fail', () => {
   writePlan(dir);
   const traced = run(['validate', 'add-health', '--trace', '--dir', dir]);
   assert.equal(traced.status, 1);
-  assert.match(traced.stdout, /trace: AC-001/);
+  assert.match(traced.stdout, /trace: AC-add-health-001/);
   fs.mkdirSync(path.join(dir, 'tests'));
-  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'AC-001\n');
+  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'AC-add-health-001\n');
   assert.equal(run(['validate', 'add-health', '--trace', '--dir', dir]).status, 0);
 
   fs.writeFileSync(
     path.join(dir, 'specs-driven/changes/add-health/specs/health/spec.md'),
-    '# Delta: health\n\n## ADDED Requirements\n\n### REQ-001 Health check\n\nThe service shall be fast and user-friendly.\n\n**Acceptance:**\n\n- AC-001: HTTP 200.\n',
+    '# Delta: health\n\n## ADDED Requirements\n\n### REQ-001 Health check\n\nThe service shall be fast and user-friendly.\n\n**Acceptance:**\n\n- AC-add-health-001: HTTP 200.\n',
   );
   const vague = run(['validate', 'add-health', '--dir', dir]);
   assert.equal(vague.status, 1);
   assert.match(vague.stdout, /no trigger/);
   assert.match(vague.stdout, /untestable/);
+});
+
+test('init appends a managed block and does not duplicate a marked PR template', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'CLAUDE.md'), '# Existing notes\n');
+  fs.mkdirSync(path.join(dir, '.github'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.github/PULL_REQUEST_TEMPLATE.md'), '<!-- specs-driven-kit:managed -->\nkeep\n');
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  const instruction = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8');
+  assert.match(instruction, /Existing notes/);
+  assert.equal(instruction.match(/specs-driven-kit:managed/g).length, 1);
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  assert.equal(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8').match(/specs-driven-kit:managed/g).length, 1);
+  assert.equal(fs.existsSync(path.join(dir, '.github/PULL_REQUEST_TEMPLATE/specs-driven.md')), false);
+
+  const plain = tmp();
+  fs.mkdirSync(path.join(plain, '.github'), { recursive: true });
+  fs.writeFileSync(path.join(plain, '.github/PULL_REQUEST_TEMPLATE.md'), '# Local template\n');
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', plain]).status, 0);
+  assert.equal(fs.existsSync(path.join(plain, '.github/PULL_REQUEST_TEMPLATE/specs-driven.md')), true);
+});
+
+test('apply infers one change and matches owners ignoring case and @', () => {
+  const dir = tmp();
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  assert.equal(run(['change', 'add-health', '--capability', 'health', '--dir', dir]).status, 0);
+  writePlan(dir);
+  setOwner(dir, 'Shinz');
+  fs.writeFileSync(
+    path.join(dir, 'specs-driven/changes/add-health/proposal.md'),
+    '# Proposal: add-health\n\n## Goal\n\nAdd a health check.\n\n## Out of scope\n\n- Do not change the schema.\n\n## Must not change\n\n- Do not change auth.\n\nTier: full\n\nApproved-by: @shinz\n',
+  );
+  assert.equal(run(['apply', '--dir', dir]).status, 0);
+});
+
+test('archive refuses unchecked tasks', () => {
+  const dir = tmp();
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  assert.equal(run(['change', 'add-health', '--capability', 'health', '--dir', dir]).status, 0);
+  writePlan(dir);
+  setOwner(dir, 'shinz');
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/tasks.md'), '# Tasks\n\n- [ ] still open\n');
+  const blocked = run(['archive', 'add-health', '--dir', dir]);
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /unchecked/);
+});
+
+test('optional mutation placeholder does not fail check, mcp placeholders do', () => {
+  const dir = tmp();
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  fillPlaceholders(dir);
+  const envFile = path.join(dir, 'scripts/commands.env');
+  fs.writeFileSync(envFile, fs.readFileSync(envFile, 'utf8').replace(/^MUTATION_CMD=.*$/m, 'MUTATION_CMD=<MUTATION_CMD>'));
+  assert.equal(run(['check', '--dir', dir]).status, 0);
+  fs.writeFileSync(envFile, fs.readFileSync(envFile, 'utf8').replace(/^BUILD_CMD=.*$/m, 'BUILD_CMD=<BUILD_CMD>'));
+  assert.equal(run(['check', '--dir', dir]).status, 1);
+  fs.writeFileSync(envFile, fs.readFileSync(envFile, 'utf8').replace(/^BUILD_CMD=.*$/m, 'BUILD_CMD=filled'));
+  fs.writeFileSync(path.join(dir, '.mcp.json'), '{\n  "mcpServers": {\n    "database-readonly": { "command": "<DB_MCP_COMMAND>" }\n  }\n}\n');
+  const missed = run(['check', '--dir', dir]);
+  assert.equal(missed.status, 1);
+  assert.match(missed.stdout, /DB_MCP_COMMAND/);
 });

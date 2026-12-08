@@ -178,7 +178,10 @@ test('worktree-new assigns isolation env and prune removes a merged branch', () 
   assert.equal(fs.readFileSync(path.join(dir, '.worktrees/feature-a/.env.example'), 'utf8'), 'EXAMPLE=1\n');
 
   fs.mkdirSync(path.join(dir, '.worktrees/someone-else'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '.worktrees/someone-else/.worktree.env'), 'GIT_USER=other@example.com\n');
+  fs.writeFileSync(
+    path.join(dir, '.worktrees/someone-else/.worktree.env'),
+    'GIT_USER=other@example.com\nnote GIT_USER=dev@example.com trailing\n',
+  );
   for (const name of ['feature-b', 'feature-c']) {
     const next = bash(newer, [name], { cwd: dir });
     assert.equal(next.status, 0, next.stderr);
@@ -191,4 +194,115 @@ test('worktree-new assigns isolation env and prune removes a merged branch', () 
   const removed = bash(prune, ['feature-a'], { cwd: dir });
   assert.equal(removed.status, 0, removed.stderr);
   assert.equal(fs.existsSync(path.join(dir, '.worktrees/feature-a')), false);
+});
+
+test('guard relativizes absolute paths and blocks shell bypasses', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-'));
+  const dir = path.join(parent, 'test', 'migrations', 'repo');
+  fs.mkdirSync(path.join(dir, 'apps/api'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'specs-driven/changes/add-health'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'tests/a.test.js'), 'old\n');
+  fs.writeFileSync(
+    path.join(dir, 'specs-driven/changes/add-health/design.md'),
+    '## Files\n\n- `apps/api/health.js`\n',
+  );
+  const git = (args) =>
+    spawnSync('git', ['-c', 'user.email=dev@example.com', '-c', 'user.name=Dev', ...args], { cwd: dir, encoding: 'utf8' });
+  assert.equal(git(['init']).status, 0);
+  fs.writeFileSync(path.join(dir, 'README.md'), 'hi\n');
+  assert.equal(git(['add', 'README.md']).status, 0);
+  assert.equal(git(['commit', '-m', 'init']).status, 0);
+  const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim();
+  if (branch !== 'main' && branch !== 'master') {
+    assert.equal(git(['checkout', '-b', 'main']).status, 0);
+  }
+
+  const absolute = path.join(dir, 'apps/api/health.js');
+  const edited = bash(guard, ['claude'], {
+    cwd: dir,
+    input: JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: absolute } }),
+  });
+  assert.equal(edited.status, 0, edited.stderr);
+
+  const commitMsg = bash(guard, ['bash', 'git commit -m "add migration"'], { cwd: dir });
+  assert.equal(commitMsg.status, 0, commitMsg.stderr);
+  const remote = bash(guard, ['bash', 'npm run migrate'], {
+    cwd: dir,
+    env: { ...process.env, DATABASE_URL: 'postgres://user:localhost@prod.example/db' },
+  });
+  assert.equal(remote.status, 1);
+  assert.match(remote.stderr, /non-local/);
+  const local = bash(guard, ['bash', 'npm run migrate'], {
+    cwd: dir,
+    env: { ...process.env, DATABASE_URL: 'postgres://user:secret@localhost:5432/db' },
+  });
+  assert.equal(local.status, 0, local.stderr);
+
+  for (const command of ['cat < .env', 'python -c "open(\'.env\')"', 'cp .env /tmp/x', 'echo $SECRET', 'rm -rf ~', 'rm -fr /']) {
+    const blocked = bash(guard, ['bash', command], { cwd: dir });
+    assert.equal(blocked.status, 1, command);
+  }
+  assert.equal(bash(guard, ['bash', 'cat .env.example'], { cwd: dir }).status, 0);
+  const sed = bash(guard, ['bash', "sed -i 's/a/b/' tests/a.test.js"], { cwd: dir });
+  assert.equal(sed.status, 1);
+  assert.match(sed.stderr, /test edit/);
+  const redirect = bash(guard, ['bash', 'echo x > apps/api/other.js'], { cwd: dir });
+  assert.equal(redirect.status, 1);
+  assert.match(redirect.stderr, /outside plan/);
+  assert.equal(bash(guard, ['bash', 'git commit --no-verify -m ok'], { cwd: dir }).status, 1);
+  assert.equal(bash(guard, ['bash', 'LEFTHOOK=0 git commit -m ok'], { cwd: dir }).status, 1);
+  assert.equal(bash(guard, ['bash', 'git config core.hooksPath /tmp/hooks'], { cwd: dir }).status, 1);
+  const forced = bash(guard, ['bash', 'git push --force origin main'], { cwd: dir });
+  assert.equal(forced.status, 1);
+  assert.match(forced.stderr, /force push/);
+
+  const patch = bash(guard, ['codex'], {
+    cwd: dir,
+    input: JSON.stringify({
+      tool_name: 'apply_patch',
+      tool_input: { command: '*** Update File: apps/api/health.js\n+rm -rf /\n' },
+    }),
+  });
+  assert.equal(patch.status, 0, patch.stderr);
+  const patchOut = bash(guard, ['codex'], {
+    cwd: dir,
+    input: JSON.stringify({
+      tool_name: 'apply_patch',
+      tool_input: { command: '*** Add File: apps/api/other.js\n+x\n' },
+    }),
+  });
+  assert.equal(patchOut.status, 2);
+  assert.match(patchOut.stderr, /outside plan/);
+
+  const example = bash(guard, ['kiro'], {
+    cwd: dir,
+    input: JSON.stringify({ tool_name: 'fs_read', tool_input: { operations: [{ path: '.env.example' }] } }),
+  });
+  assert.equal(example.status, 0, example.stderr);
+  const secret = bash(guard, ['kiro'], {
+    cwd: dir,
+    input: JSON.stringify({ tool_name: 'fs_read', tool_input: { operations: [{ path: '.env' }] } }),
+  });
+  assert.equal(secret.status, 2);
+  const shell = bash(guard, ['cursor'], {
+    cwd: dir,
+    input: JSON.stringify({ tool_name: 'Shell', tool_input: { command: 'printenv' } }),
+  });
+  assert.equal(shell.status, 2);
+  const protectedEdit = bash(guard, ['claude'], {
+    cwd: dir,
+    input: JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: 'scripts/guard.sh' } }),
+  });
+  assert.equal(protectedEdit.status, 2);
+  assert.match(protectedEdit.stderr, /protected config/);
+  const approval = bash(guard, ['claude'], {
+    cwd: dir,
+    input: JSON.stringify({
+      tool_name: 'Edit',
+      tool_input: { file_path: 'specs-driven/changes/add-health/proposal.md', new_string: 'Approved-by: agent' },
+    }),
+  });
+  assert.equal(approval.status, 2);
+  assert.match(approval.stderr, /Approved-by/);
 });

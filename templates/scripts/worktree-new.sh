@@ -20,7 +20,7 @@ fi
 mine=0
 for envfile in "$root"/.worktrees/*/.worktree.env; do
   [[ -f "$envfile" ]] || continue
-  if grep -F -q -- "GIT_USER=${email}" "$envfile"; then
+  if grep -Fx -q -- "GIT_USER=${email}" "$envfile"; then
     mine="$((mine + 1))"
   fi
 done

@@ -10,7 +10,7 @@ Proposal + design ≤ 70 non-empty lines [estimate]: Goal, Out of scope, Must no
 
 `Tier: tier-0` is plan only. `quick` or `full` includes tasks. Deltas use `ADDED` / `MODIFIED` / `REMOVED`, `REQ-`, `shall`, and `AC-`. A requirement needs a trigger (`when`, `if`, `while`, `where`) and must not use vague words such as fast, nice, or user-friendly. Split a requirement that has more than 7 ACs [estimate].
 
-`validate` checks the plan. `validate --trace` also requires every `AC-` id in a test file. CI runs that trace. A human owner listed in `specs-driven/config.yaml` or `CODEOWNERS` writes `Approved-by: <login>`, then `apply`. `Approved-by: agent` fails. In CI the line also needs a human PR approval or the `plan-approved` label from a non-bot. If the direction changes, edit the plan and set `Approved-by` again. `archive` merges the delta. The PR links `changes/<id>/`.
+`validate` checks the plan. Acceptance ids are namespaced `AC-<change-id>-001` so two changes do not share `AC-001`. `validate --trace` requires every `AC-` id in a test file. CI runs that trace. A human owner listed in `specs-driven/config.yaml` or `CODEOWNERS` writes `Approved-by: <login>`, then `apply`. `Approved-by: agent` fails. In CI the line also needs a human PR approval or the `plan-approved` label from a non-bot. If the direction changes, edit the plan and set `Approved-by` again. `archive` merges the delta. The PR links `changes/<id>/`.
 
 Skill: `/spec-change`. Codex: `$spec-change`.
 
@@ -18,7 +18,7 @@ Skill: `/spec-change`. Codex: `$spec-change`.
 
 `.devcontainer/devcontainer.json` uses `"image": "<CI_IMAGE>"`. `workspaceFolder` is the repo root. Do not mount `.worktrees/<branch>` or the SSH agent. No secrets.
 
-`bash .devcontainer/init-firewall.sh` is a no-op until `SDK_FIREWALL=1`. Then it is default-deny egress (iptables) with hosts from `.devcontainer/firewall-allow.txt`.
+`bash .devcontainer/init-firewall.sh` is a no-op until `SDK_FIREWALL=1` (`containerEnv` defaults to `0`). Turning it on needs `runArgs: ["--cap-add=NET_ADMIN"]` so iptables can run. Hosts come from `.devcontainer/firewall-allow.txt`.
 
 Inside the container: agent, build, test, dev server, local DB. On the host: IDE and browser. iOS Simulator and signing: macOS. Android emulator: host.
 
@@ -42,11 +42,13 @@ Codex: `.codex/hooks.json` (trusted project hooks). PreToolUse runs `scripts/gua
 
 Cursor: `.cursor/hooks.json` runs the guard on `beforeShellExecution`, `beforeReadFile`, and `preToolUse` with `failClosed: true`. Exit 2 denies.
 
-In a git repo, `init` runs `lefthook install` when `lefthook` or `npx --no-install lefthook` is already available. Otherwise it sets `core.hooksPath=.githooks`. Pre-commit runs `gitleaks git --staged` (older builds: `gitleaks protect --staged`). A missing gitleaks binary fails the commit, unless `SDK_SKIP_GITLEAKS=1`. CI uses `gitleaks/gitleaks-action` pinned to a commit SHA, on full history (`fetch-depth: 0`). `.gitleaks.toml` enables the default rules.
+Four layers: agent hooks, Lefthook, CI, and the GitHub ruleset. Hooks block env reads, `rm -rf`, force-push to `main`/`master`, and hook bypasses (`--no-verify`, `LEFTHOOK=0`, `HUSKY=0`, `core.hooksPath`). The agent cannot edit `scripts/`, hook settings, `specs-driven/config.yaml`, CODEOWNERS, or workflows, and cannot change `Approved-by`.
+
+In a git repo, `init` runs `lefthook install` when `lefthook` or `npx --no-install lefthook` is already available. Otherwise it sets `core.hooksPath=.githooks`. Pre-commit runs format, lint, and typecheck (check mode, staged files in `$STAGED_FILES`) plus `gitleaks git --staged`. Pre-push runs tests. Empty commands print `notice: skip` and do not fail. A missing gitleaks binary fails the commit, unless `SDK_SKIP_GITLEAKS=1`. CI uses pinned `gitleaks/gitleaks-action`, Semgrep `p/default`, and `dependency-review-action` on pull requests (OSV-Scanner is the alternative). `.gitleaks.toml` enables the default rules.
 
 `scripts/ci-gates.sh` diffs against the PR base, or on push against `github.event.before` / the merge-base. It rejects new `eslint-disable`, `@ts-ignore`, `@SuppressWarnings`, `phpcs:ignore`, `rubocop:disable`, and `# noqa`, growth of a phpstan or larastan baseline, edits to tests that already exist on the base, and test deletions without `tests-approved`. Labels match exactly. eslint/tsconfig/ruff/lefthook changes need the exact label `lint-config-approved`. Format, lint, and typecheck in pre-commit should stay under 30s [estimate].
 
-`specs-driven/ruleset.json` is a body for `POST /repos/{owner}/{repo}/rulesets`. Apply it with:
+`specs-driven/ruleset.json` requires the `ci` check, one approving review, and code owner review. `require_last_push_approval` is false so a solo owner is not locked out. To let admins bypass, add a `bypass_actors` entry with `actor_type` `RepositoryRole` after you look up the role id. Apply it with:
 
 `gh api --method POST -H "Accept: application/vnd.github+json" repos/<OWNER>/<REPO>/rulesets --input specs-driven/ruleset.json`
 
