@@ -100,6 +100,13 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.equal(fs.existsSync(path.join(dir, 'scripts/worktree-new.sh')), true);
   assert.equal(fs.existsSync(path.join(dir, '.github/workflows/ci.yml')), true);
   assert.equal(fs.existsSync(path.join(dir, '.github/workflows/agent-ready.yml')), true);
+  const review = fs.readFileSync(path.join(dir, '.github/workflows/agent-review.yml'), 'utf8');
+  assert.match(review, /anthropics\/claude-code-action@v1/);
+  assert.match(review, /CLAUDE_CODE_OAUTH_TOKEN/);
+  assert.match(review, /contents: read/);
+  assert.match(review, /reviewer\/SKILL.md/);
+  assert.doesNotMatch(review, /ANTHROPIC_API_KEY/);
+  assert.match(fs.readFileSync(path.join(dir, '.github/workflows/agent-ready.yml'), 'utf8'), /CLAUDE_CODE_OAUTH_TOKEN/);
   assert.match(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'), /scripts\/guard.sh/);
   const rejected = run(['init', '--yes', '--tool', 'claude', '--level', '1', '--dir', tmp()]);
   assert.equal(rejected.status, 2);

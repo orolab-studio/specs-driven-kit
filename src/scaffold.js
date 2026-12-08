@@ -149,6 +149,7 @@ export function planInit(dir, options) {
   pushFile(plan, dir, 'lefthook.yml', readTemplate('lefthook.yml'));
   pushFile(plan, dir, path.join('scripts', 'commands.env'), readTemplate('commands.env'));
   pushFile(plan, dir, path.join('.github', 'workflows', 'ci.yml'), readTemplate(path.join('github', 'workflows', 'ci.yml')));
+  pushFile(plan, dir, path.join('.github', 'workflows', 'agent-review.yml'), readTemplate(path.join('github', 'workflows', 'agent-review.yml')));
   const agentRun = agentStep(options.tool);
   const workflow = readTemplate(path.join('github', 'workflows', 'agent-ready.yml')).replace('{{AGENT_RUN}}', agentRun);
   pushFile(plan, dir, path.join('.github', 'workflows', 'agent-ready.yml'), workflow);

@@ -54,8 +54,10 @@ Open the PR as a draft from the first commit. Review in batches, not line by lin
 
 ## Agent
 
-When `<OWNER_GITHUB>` adds the `agent-ready` label, `.github/workflows/agent-ready.yml` runs. At most 5 open PRs may carry that label [estimate]. `MAX_TURNS=20`, `MAX_RETRIES=2`, `BUDGET_USD=5` [estimate]. Logs stay on the job. The agent does not merge.
+When `<OWNER_GITHUB>` adds the `agent-ready` label, `.github/workflows/agent-ready.yml` runs. At most 5 open PRs may carry that label [estimate]. Claude turns are capped with `--max-turns 20` [estimate]. Logs stay on the job. The agent does not merge.
 
-Headless commands: Claude uses `anthropics/claude-code-action` (pin a real tag; `@v1` may not exist, and the `prompt_file` input must be checked against the action README). Codex: `codex exec` — confirm with `codex exec --help`. Kiro: replace `<KIRO_CMD>` after `kiro --help`. Cursor: this kit does not pin a headless CLI; replace `<CURSOR_AGENT_CMD>` once you have confirmed one.
+`.github/workflows/agent-review.yml` reviews every non-draft PR before a human does. It follows `reviewer/SKILL.md` and does not edit or push. Auth for both workflows is the repo secret `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`.
+
+Headless implement command: Claude uses `anthropics/claude-code-action@v1` (confirm inputs in that repo's README). Codex: `codex exec` — confirm with `codex exec --help`. Kiro: replace `<KIRO_CMD>` after `kiro --help`. Cursor: this kit does not pin a headless CLI; replace `<CURSOR_AGENT_CMD>` once you have confirmed one.
 
 Update `specs-driven/feature-map.md` daily. Put risky changes behind a feature flag. Review depth follows risk, not diff size.

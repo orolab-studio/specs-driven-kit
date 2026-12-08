@@ -95,7 +95,25 @@ export function evaluate(dir) {
   items.push(item('draft-pr', playbook.includes('draft'), `${WORKSPACE}/PLAYBOOK.md`));
 
   const agent = read(dir, '.github/workflows/agent-ready.yml');
-  items.push(item('agent-ready', agent.includes('agent-ready') && agent.includes('id-token: write') && !agent.includes('gh pr merge'), '.github/workflows/agent-ready.yml'));
+  const agentReadyOk =
+    agent.includes('agent-ready') &&
+    agent.includes('id-token: write') &&
+    !agent.includes('gh pr merge') &&
+    !agent.includes('ANTHROPIC_API_KEY') &&
+    (tool !== 'claude' || agent.includes('CLAUDE_CODE_OAUTH_TOKEN'));
+  items.push(item('agent-ready', agentReadyOk, '.github/workflows/agent-ready.yml'));
+  const review = read(dir, '.github/workflows/agent-review.yml');
+  items.push(
+    item(
+      'agent-review',
+      review.includes('anthropics/claude-code-action@v1') &&
+        review.includes('CLAUDE_CODE_OAUTH_TOKEN') &&
+        review.includes('contents: read') &&
+        review.includes('reviewer/SKILL.md') &&
+        review.includes('draft'),
+      '.github/workflows/agent-review.yml',
+    ),
+  );
   items.push(item('feature-map', exists(dir, `${WORKSPACE}/feature-map.md`), `${WORKSPACE}/feature-map.md`));
   items.push(item('agent-prompt', read(dir, `${WORKSPACE}/agent-prompt.md`).includes('DATA'), `${WORKSPACE}/agent-prompt.md`));
 

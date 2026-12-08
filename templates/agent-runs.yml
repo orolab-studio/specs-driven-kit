@@ -2,10 +2,13 @@
       - name: claude-code
         uses: anthropics/claude-code-action@v1
         with:
-          prompt_file: specs-driven/agent-prompt.md
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          MAX_TURNS: "20"
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+            Read specs-driven/agent-prompt.md and follow it. Do not merge.
+          claude_args: |
+            --max-turns 20
 # tool:codex
       - name: codex
         run: codex exec < specs-driven/agent-prompt.md
