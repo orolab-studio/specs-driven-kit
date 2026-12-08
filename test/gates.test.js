@@ -201,3 +201,90 @@ test('trace requires each AC in a test file and plan approval is human', () => {
   const human = run(dir, { BEFORE_SHA: before, PLAN_HUMAN_APPROVAL: '1', PLAN_APPROVER: 'shinz' });
   assert.equal(human.status, 0, human.stderr);
 });
+
+test('tests created in the PR are frozen at the approval commit', () => {
+  const dir = repo();
+  const base = head(dir);
+  fs.mkdirSync(path.join(dir, 'tests'));
+  fs.writeFileSync(path.join(dir, 'tests/new.test.js'), 'it("AC")\n');
+  git(dir, ['add', 'tests/new.test.js']);
+  git(dir, ['commit', '-m', 'new test']);
+  const approved = head(dir);
+  fs.writeFileSync(path.join(dir, 'tests/new.test.js'), 'it("edited")\n');
+  git(dir, ['add', 'tests/new.test.js']);
+  git(dir, ['commit', '-m', 'edit new test']);
+  const changed = run(dir, {
+    BEFORE_SHA: base,
+    PR_LABELS: 'tests-approved',
+    LABEL_ACTORS: 'tests-approved=shinz',
+    TESTS_APPROVED_SHA: approved,
+  });
+  assert.equal(changed.status, 1);
+  assert.match(changed.stderr, /edited test after tests-approved/);
+  const same = run(dir, {
+    BEFORE_SHA: base,
+    PR_LABELS: 'tests-approved',
+    LABEL_ACTORS: 'tests-approved=shinz',
+    TESTS_APPROVED_SHA: head(dir),
+  });
+  assert.equal(same.status, 0, same.stderr);
+});
+
+test('lint-config-approved must be added by an owner when the actor is known', () => {
+  const dir = repo();
+  const before = head(dir);
+  fs.writeFileSync(path.join(dir, 'eslint.config.js'), 'export default [];\n');
+  git(dir, ['add', 'eslint.config.js']);
+  git(dir, ['commit', '-m', 'lint']);
+  fs.mkdirSync(path.join(dir, 'specs-driven'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'specs-driven/config.yaml'), 'owner: "shinz"\n');
+  const bot = run(dir, {
+    BEFORE_SHA: before,
+    PR_LABELS: 'lint-config-approved',
+    LABEL_ACTORS: 'lint-config-approved=claude[bot]',
+  });
+  assert.equal(bot.status, 1);
+  assert.match(bot.stderr, /owner/);
+  const stranger = run(dir, {
+    BEFORE_SHA: before,
+    PR_LABELS: 'lint-config-approved',
+    LABEL_ACTORS: 'lint-config-approved=ada',
+  });
+  assert.equal(stranger.status, 1);
+  const owner = run(dir, {
+    BEFORE_SHA: before,
+    PR_LABELS: 'lint-config-approved',
+    LABEL_ACTORS: 'lint-config-approved=shinz',
+  });
+  assert.equal(owner.status, 0, owner.stderr);
+});
+
+test('untouched template deltas do not fail trace, and feature map drift does', () => {
+  const dir = repo();
+  fs.mkdirSync(path.join(dir, 'specs-driven/changes/add-health/specs/health'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'specs-driven/changes/add-health/specs/health/spec.md'),
+    'When <TRIGGER>, the system shall <RESPONSE>.\n\n- AC-add-health-001: <OBSERVABLE_RESULT>\n',
+  );
+  const skipped = spawnSync('bash', [gates, 'trace'], { cwd: dir, encoding: 'utf8', env: { ...process.env, MUTATION_CMD: '' } });
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.match(skipped.stdout, /untouched template/);
+
+  fs.mkdirSync(path.join(dir, 'specs-driven/specs/health'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'specs-driven/specs/health/spec.md'), '### REQ-001 Health\n');
+  fs.writeFileSync(path.join(dir, 'specs-driven/feature-map.md'), '| Feature (spec) | Criteria met | Risk | Evidence | Deviations |\n| (none) | none | low | none | none |\n');
+  const drift = spawnSync('bash', [gates, 'trace'], { cwd: dir, encoding: 'utf8', env: { ...process.env, MUTATION_CMD: '' } });
+  assert.equal(drift.status, 1);
+  assert.match(drift.stderr, /feature map drift: REQ-001/);
+});
+
+test('boundary is skipped with a stack suggestion and hotfix skips mutation', () => {
+  const dir = repo();
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"app"}\n');
+  const boundary = spawnSync('bash', [gates, 'boundary'], { cwd: dir, encoding: 'utf8', env: { ...process.env, BOUNDARY_CMD: '' } });
+  assert.equal(boundary.status, 0, boundary.stderr);
+  assert.match(boundary.stdout, /depcruise/);
+  const hotfix = run(dir, { CI_LANE: 'hotfix', MUTATION_CMD: 'false' });
+  assert.equal(hotfix.status, 0, hotfix.stderr);
+  assert.match(hotfix.stdout, /skip mutation \(hotfix\)/);
+});

@@ -8,7 +8,7 @@ description: Add one mobile screen (iOS, Android, or cross-platform) and a test 
 
 1. Put the screen in `<MOBILE_ROOT>`. Shared logic does not live inside the widget or view.
 2. Do not put API keys, tokens, or production URLs in the client.
-3. Add a unit test for state or the presenter. That test must not need a simulator.
+3. Follow `skills/test-writer/SKILL.md` for one unit test of state or the presenter. That test must not need a simulator.
 4. iOS Simulator and signing run on a macOS host. Prefer the host for the Android emulator. The Linux sandbox is not where the simulator runs.
 
 Examples, only if the repo already uses that stack:

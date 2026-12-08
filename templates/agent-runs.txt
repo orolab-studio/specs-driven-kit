@@ -37,13 +37,22 @@
             Read specs-driven/agent-prompt.md and follow it. Do not merge.
           claude_args: --max-turns 20 --max-budget-usd 5 --permission-mode default --allowedTools "Read,Edit,Write,MultiEdit,Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr view:*),Bash(npm:*),Bash(pnpm:*),Bash(yarn:*),Bash(npx:*),Bash(go:*),Bash(pytest:*),Bash(composer:*),Bash(mvn:*),Bash(cargo:*),Bash(git status:*),Bash(git diff:*),Bash(git add:*),Bash(git commit:*),Bash(git checkout:*),Bash(git push:*)"
 # tool:codex
+      # OIDC alternative: github-oidc true, identity-provider-id, service-account-id, and no openai-api-key.
+      - name: codex setup
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1.15
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          safety-strategy: drop-sudo
       - name: codex
+        env:
+          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          # MAX_RETRIES=2. No verified Codex budget flag; do not invent one.
+          # MAX_RETRIES=2. Codex CLI is `codex exec` after the pinned action installs it.
           prompt="$(mktemp)"
           {
-            echo "ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}"
+            echo "ISSUE: ${ISSUE}"
+            echo "Do not merge."
             cat specs-driven/agent-prompt.md
           } > "$prompt"
           attempt=1
@@ -59,17 +68,25 @@
           done
 # tool:kiro
       - name: kiro
+        env:
+          KIRO_API_KEY: ${{ secrets.KIRO_API_KEY }}
+          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          # MAX_RETRIES=2. No verified Kiro budget flag; do not invent one.
+          # MAX_RETRIES=2. Headless CLI is kiro-cli. There is no OIDC login; KIRO_API_KEY is the headless secret.
+          install="$(mktemp)"
+          curl -fsSL https://cli.kiro.dev/install -o "$install"
+          bash "$install"
+          export PATH="${HOME}/.local/bin:${PATH}"
           prompt="$(mktemp)"
           {
-            echo "ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}"
+            echo "ISSUE: ${ISSUE}"
+            echo "Do not merge."
             cat specs-driven/agent-prompt.md
           } > "$prompt"
           attempt=1
           while true; do
-            if <KIRO_CMD> "$prompt"; then
+            if kiro-cli chat --v3 --no-interactive --trust-tools=read_file,grep_search,fs_write "$(cat "$prompt")"; then
               exit 0
             fi
             if [ "$attempt" -ge 3 ]; then
@@ -80,17 +97,29 @@
           done
 # tool:cursor
       - name: cursor
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          # MAX_RETRIES=2. No verified Cursor budget flag; do not invent one.
+          # MAX_RETRIES=2. Cursor CLI binary is `agent` (older installs call it cursor-agent). No OIDC; secret is CURSOR_API_KEY.
+          install="$(mktemp)"
+          curl -fsSL https://cursor.com/install -o "$install"
+          bash "$install"
+          export PATH="${HOME}/.cursor/bin:${PATH}"
+          cli=agent
+          if ! command -v agent >/dev/null 2>&1; then
+            cli=cursor-agent
+          fi
           prompt="$(mktemp)"
           {
-            echo "ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}"
+            echo "ISSUE: ${ISSUE}"
+            echo "Do not merge."
             cat specs-driven/agent-prompt.md
           } > "$prompt"
           attempt=1
           while true; do
-            if <CURSOR_AGENT_CMD> "$prompt"; then
+            if "$cli" -p --force --output-format text "$(cat "$prompt")"; then
               exit 0
             fi
             if [ "$attempt" -ge 3 ]; then

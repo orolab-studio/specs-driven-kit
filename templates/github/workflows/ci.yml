@@ -6,6 +6,8 @@ on:
     types: [submitted]
   push:
     branches: [main]
+  schedule:
+    - cron: '0 9 1 * *'
 permissions:
   contents: read
   pull-requests: read
@@ -14,6 +16,8 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      CI_LANE: ${{ (startsWith(github.head_ref, 'hotfix/') || contains(join(github.event.pull_request.labels.*.name, ','), 'hotfix')) && 'hotfix' || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -30,18 +34,21 @@ jobs:
       - name: lint
         run: bash scripts/ci-gates.sh lint
       - name: typecheck
+        if: env.CI_LANE != 'hotfix'
         run: bash scripts/ci-gates.sh typecheck
       - name: test
         run: bash scripts/ci-gates.sh test
       - name: build
+        if: env.CI_LANE != 'hotfix'
         run: bash scripts/ci-gates.sh build
       # semgrep 1.188.0. `semgrep ci` with p/default. OSV-Scanner can replace dependency-review-action.
       - name: semgrep
+        if: env.CI_LANE != 'hotfix'
         run: |
           python3 -m pip install --disable-pip-version-check "semgrep==1.188.0"
           semgrep ci --config p/default
       - name: dependency review
-        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
+        if: (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && env.CI_LANE != 'hotfix'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
       - name: diff gates
         env:
@@ -52,6 +59,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci-gates.sh diff
       - name: mutation
+        if: env.CI_LANE != 'hotfix'
         run: bash scripts/ci-gates.sh mutation
+      - name: boundary
+        if: env.CI_LANE != 'hotfix'
+        run: bash scripts/ci-gates.sh boundary
       - name: trace
         run: bash scripts/ci-gates.sh trace
+      - name: prune report
+        if: github.event_name == 'schedule'
+        run: bash scripts/ci-gates.sh prune

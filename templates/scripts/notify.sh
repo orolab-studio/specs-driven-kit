@@ -3,6 +3,9 @@
 set -euo pipefail
 
 msg="${1:-specs-driven-kit}"
+msg="${msg//\\/}"
+msg="${msg//\"/}"
+msg="${msg//$'\n'/ }"
 if [[ -z "${SLACK_WEBHOOK_URL:-}" ]]; then
   printf 'SLACK_WEBHOOK_URL is empty, skipping\n'
   exit 0

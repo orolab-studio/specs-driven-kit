@@ -5,6 +5,7 @@
 # Cursor treats exit 2 as deny.
 set -u
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 block_code=1
 mode=""
 files=""
@@ -13,6 +14,9 @@ tool=""
 cmd=""
 block() {
   printf 'blocked: %s\n' "$1" >&2
+  if [[ -f "${script_dir}/notify.sh" ]]; then
+    bash "${script_dir}/notify.sh" "guard-block: ${1//$'\n'/ }" || true
+  fi
   exit "$block_code"
 }
 
@@ -144,6 +148,115 @@ path_listed() {
   grep -E -q "(^|[^A-Za-z0-9_./-])${esc}([^A-Za-z0-9_./-]|$)" "$file"
 }
 
+extract_patterns() {
+  local file="$1" line
+  [[ -f "$file" ]] || return 0
+  while IFS= read -r line; do
+    while [[ "$line" =~ \`([^\`]+)\` ]]; do
+      printf '%s\n' "${BASH_REMATCH[1]}"
+      line="${line#*\`}"
+      line="${line#*\`}"
+    done
+  done < "$file"
+}
+
+glob_match() {
+  local pat="$1" path="$2" regex
+  # shellcheck disable=SC2016
+  regex="$(printf '%s' "$pat" | sed -e 's/[.[^$()+{|\\]/\\&/g' -e 's/\*\*/@@G@@/g' -e 's/\*/[^\/]*/g' -e 's/@@G@@/.*/g' -e 's/?/[^\/]/g')"
+  # shellcheck disable=SC3010
+  [[ "$path" =~ ^${regex}$ ]]
+}
+
+pattern_match() {
+  local pat="$1" path="$2" last
+  pat="$(trim "$pat")"
+  [[ -n "$pat" ]] || return 1
+  if [[ "$pat" == *'*'* || "$pat" == *'?'* ]]; then
+    glob_match "$pat" "$path"
+    return
+  fi
+  if [[ "$pat" == */ ]]; then
+    [[ "$path" == "$pat"* ]]
+    return
+  fi
+  if [[ "$path" == "$pat" ]]; then
+    return 0
+  fi
+  last="${pat##*/}"
+  if [[ "$last" != *.* && "$path" == "$pat"/* ]]; then
+    return 0
+  fi
+  return 1
+}
+
+path_allowed() {
+  local path="$1" pat
+  if path_listed "$path" "$design"; then
+    return 0
+  fi
+  while IFS= read -r pat; do
+    if pattern_match "$pat" "$path"; then
+      return 0
+    fi
+  done < <(extract_patterns "$design")
+  return 1
+}
+
+list_owners() {
+  if [[ -f specs-driven/config.yaml ]]; then
+    awk '
+      /^owner:/ { gsub(/["'\'']/, "", $2); print tolower($2) }
+      /^owners:/ { o=1; next }
+      o && /^  - / { v=$0; sub(/^  - /, "", v); gsub(/["'\'']/, "", v); print tolower(v); next }
+      o && /^[^ ]/ { o=0 }
+    ' specs-driven/config.yaml
+  fi
+  if [[ -f .github/CODEOWNERS ]]; then
+    grep -oE '@[A-Za-z0-9][A-Za-z0-9-]*' .github/CODEOWNERS | tr -d '@' | tr '[:upper:]' '[:lower:]'
+  fi
+}
+
+is_owner_login() {
+  local name="$1" owner
+  name="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
+  name="${name#@}"
+  human_login "$name" || return 1
+  while IFS= read -r owner; do
+    owner="$(trim "$owner")"
+    [[ -n "$owner" && "$owner" != *'<'* ]] || continue
+    [[ "$owner" == "$name" ]] && return 0
+  done < <(list_owners)
+  return 1
+}
+
+change_approved() {
+  local proposal name actor
+  proposal="${design%/design.md}/proposal.md"
+  if [[ -f "$proposal" ]]; then
+    name="$(sed -n 's/^Approved-by:[[:space:]]*//p' "$proposal" | head -n 1)"
+    name="$(trim "$name")"
+    if is_owner_login "$name"; then
+      return 0
+    fi
+  fi
+  if has_label plan-approved; then
+    actor="$(label_actor plan-approved || true)"
+    if is_owner_login "$actor"; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+read_only_edit() {
+  [[ "${SDK_PHASE:-}" == ask ]] || return 0
+  case "$1" in
+    specs-driven/changes/_scratch | specs-driven/changes/_scratch/*) return 0 ;;
+  esac
+  block "read-only $1"
+}
+
 design=""
 resolve_design() {
   design=""
@@ -207,11 +320,26 @@ check_edit() {
     block "migration edit $path"
   fi
   case "$path" in
-    specs-driven/* | scripts/*) return 0 ;;
+    specs-driven/changes/*)
+      read_only_edit "$path"
+      return 0
+      ;;
+    scripts/*)
+      read_only_edit "$path"
+      return 0
+      ;;
   esac
+  if is_test_path "$path" && [[ ! -e "$path" ]]; then
+    read_only_edit "$path"
+    return 0
+  fi
+  read_only_edit "$path"
   resolve_design
+  if ! change_approved; then
+    block "not approved $path. Fix: an owner adds the plan-approved label"
+  fi
   if [[ -n "$design" && -f "$design" ]]; then
-    if ! path_listed "$path" "$design"; then
+    if ! path_allowed "$path"; then
       block "outside plan $path"
     fi
   fi

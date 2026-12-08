@@ -18,7 +18,7 @@ test('tool files are generated from one instruction body', () => {
   assert.equal(stripToBody(kiro), body);
   assert.match(kiro, /inclusion: always/);
   assert.equal(fs.existsSync(path.join(root, 'templates/instructions')), false);
-  assert.equal(fs.existsSync(path.join(root, 'templates/commands')), false);
+  assert.equal(fs.existsSync(path.join(root, 'templates/commands/new.md')), true);
   assert.equal(fs.existsSync(path.join(root, 'templates/docs')), false);
 });
 
@@ -27,6 +27,7 @@ test('package is specs-driven-kit and is not published', () => {
   assert.equal(pkg.name, 'specs-driven-kit');
   assert.equal(pkg.private, true);
   assert.equal(pkg.bin['specs-driven-kit'], './bin/specs-driven-kit.js');
+  assert.equal(pkg.bin.sdk, './bin/specs-driven-kit.js');
   assert.deepEqual(pkg.dependencies, undefined);
 });
 

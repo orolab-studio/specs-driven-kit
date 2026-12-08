@@ -2,8 +2,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseConfig, readConfig, writeConfig } from './config.js';
-import { AREA_SKILLS, AREAS, CORE_SKILLS, DEFAULT_MODULES, MARKER, packageRoot } from './constants.js';
+import { AREA_SKILLS, AREAS, COMMANDS, CORE_SKILLS, DEFAULT_MODULES, MARKER, packageRoot } from './constants.js';
+import { renderFeatureMap } from './feature-map.js';
 import { claudePointer, invocationHint, kiroPointer, mcpRel, ruleRel, skillRoot, wrapInstruction, wrapRule } from './layout.js';
+import { detectStack, renderCommandsEnv } from './stack.js';
 
 function readTemplate(rel) {
   return fs.readFileSync(path.join(packageRoot, 'templates', rel), 'utf8');
@@ -40,7 +42,14 @@ export function parseModulePaths(value) {
 }
 
 export function skillsFor(areas) {
-  return [...new Set([...CORE_SKILLS, ...areas.flatMap((area) => AREA_SKILLS[area])])];
+  return [...new Set([...CORE_SKILLS, ...(areas || []).flatMap((area) => AREA_SKILLS[area] || [])])];
+}
+
+export function commandRel(tool, name) {
+  if (tool === 'claude') return name === 'sdk' ? path.join('.claude', 'commands', 'sdk.md') : path.join('.claude', 'commands', 'sdk', `${name}.md`);
+  if (tool === 'cursor') return name === 'sdk' ? path.join('.cursor', 'commands', 'sdk.md') : path.join('.cursor', 'commands', 'sdk', `${name}.md`);
+  if (tool === 'codex') return name === 'sdk' ? path.join('.codex', 'prompts', 'sdk.md') : path.join('.codex', 'prompts', `sdk-${name}.md`);
+  return name === 'sdk' ? path.join('.kiro', 'prompts', 'sdk.md') : path.join('.kiro', 'prompts', `sdk-${name}.md`);
 }
 
 function pushFile(plan, dir, rel, content, extra = {}) {
@@ -181,13 +190,21 @@ export function planInit(dir, options) {
   const previous = existing?.tools?.length ? existing.tools : existing?.tool ? [existing.tool] : [];
   const tools = !previous.length || options.force ? requested : [...new Set([...previous, ...requested])];
   const primary = tools[0];
-  const areas = [...new Set([...(existing?.areas || []), ...options.areas])];
+  const detected = detectStack(dir);
+  const incomingAreas = options.areasExplicit
+    ? options.areas
+    : detected.areas.length
+      ? detected.areas
+      : Object.keys(AREAS);
+  const areas = [...new Set([...(existing?.areas || []), ...incomingAreas])];
   const modules = { ...DEFAULT_MODULES, ...(existing?.modules || {}), ...(options.modules || {}) };
   const owner = options.owner || existing?.owner || '<OWNER>';
   const config = { tool: primary, tools, owner, areas, modules };
   const plan = [];
-  const skills = skillsFor(areas);
-  pushFile(plan, dir, 'AGENTS.md', wrapInstruction('codex', readTemplate('instruction.md')), { merge: 'instruction' });
+  const recipeAreas = options.areasExplicit ? options.areas : detected.areas;
+  const skills = skillsFor(recipeAreas);
+  const instruction = readTemplate('instruction.md').replaceAll('{{SKILLS}}', skills.join(', '));
+  pushFile(plan, dir, 'AGENTS.md', wrapInstruction('codex', instruction), { merge: 'instruction' });
   if (tools.includes('claude')) {
     pushFile(plan, dir, 'CLAUDE.md', claudePointer(), { merge: 'instruction' });
   }
@@ -231,6 +248,17 @@ export function planInit(dir, options) {
   for (const tool of tools) {
     const mcp = mcpRel(tool);
     if (mcp) pushFile(plan, dir, mcp, readTemplate('mcp/mcp.json'));
+    for (const name of COMMANDS) {
+      pushFile(plan, dir, commandRel(tool, name), readTemplate(path.join('commands', `${name}.md`)));
+    }
+  }
+  if (tools.includes('kiro')) {
+    pushFile(
+      plan,
+      dir,
+      path.join('.kiro', 'steering', 'sdk.md'),
+      `---\ninclusion: manual\n---\n${MARKER}\nSlash commands are in .kiro/prompts. Type /sdk.\n`,
+    );
   }
   const prDefault = path.join('.github', 'PULL_REQUEST_TEMPLATE.md');
   const prExisting = fs.existsSync(path.join(dir, prDefault)) ? fs.readFileSync(path.join(dir, prDefault), 'utf8') : '';
@@ -241,6 +269,7 @@ export function planInit(dir, options) {
   for (const script of ['guard.sh', 'ci-gates.sh', 'pre-commit.sh', 'notify.sh', 'worktree-new.sh', 'worktree-prune.sh']) {
     pushFile(plan, dir, path.join('scripts', script), readTemplate(path.join('scripts', script)));
   }
+  pushFile(plan, dir, path.join('scripts', 'sdk'), readTemplate(path.join('scripts', 'sdk')), { executable: true });
   pushFile(plan, dir, path.join('.githooks', 'pre-commit'), readTemplate(path.join('githooks', 'pre-commit')), {
     executable: true,
   });
@@ -249,17 +278,18 @@ export function planInit(dir, options) {
   });
   pushFile(plan, dir, '.gitleaks.toml', readTemplate('gitleaks.toml'));
   pushFile(plan, dir, 'lefthook.yml', readTemplate('lefthook.yml'));
-  pushFile(plan, dir, path.join('scripts', 'commands.env'), readTemplate('commands.env'));
+  pushFile(plan, dir, path.join('scripts', 'commands.env'), renderCommandsEnv(dir));
   pushFile(plan, dir, ciWorkflowRel(dir), readTemplate(path.join('github', 'workflows', 'ci.yml')));
-  const review = readTemplate(path.join('github', 'workflows', 'agent-review.yml')).replaceAll(
-    '{{REVIEW_SKILL}}',
-    'skills/reviewer/SKILL.md',
-  );
+  const reviewName = primary === 'claude' ? 'agent-review.yml' : `agent-review-${primary}.yml`;
+  const review = readTemplate(path.join('github', 'workflows', reviewName)).replaceAll('{{REVIEW_SKILL}}', 'skills/reviewer/SKILL.md');
   pushFile(plan, dir, path.join('.github', 'workflows', 'agent-review.yml'), review);
   const agentRun = agentStep(primary);
-  const workflow = readTemplate(path.join('github', 'workflows', 'agent-ready.yml')).replace(/[ \t]*# \{\{AGENT_RUN\}\}/, agentRun.trimEnd());
+  const idToken = primary === 'claude' || primary === 'codex' ? '  id-token: write' : '  # This tool has no OIDC login.';
+  const workflow = readTemplate(path.join('github', 'workflows', 'agent-ready.yml'))
+    .replace('{{ID_TOKEN}}', idToken)
+    .replace(/[ \t]*# \{\{AGENT_RUN\}\}/, agentRun.trimEnd());
   pushFile(plan, dir, path.join('.github', 'workflows', 'agent-ready.yml'), workflow);
-  pushFile(plan, dir, path.join('specs-driven', 'feature-map.md'), readTemplate('feature-map.md'));
+  pushFile(plan, dir, path.join('specs-driven', 'feature-map.md'), renderFeatureMap(dir));
   pushFile(plan, dir, path.join('specs-driven', 'agent-prompt.md'), readTemplate('agent-prompt.md'));
   pushFile(plan, dir, path.join('specs-driven', 'ruleset.json'), readTemplate('ruleset.json'));
   pushFile(plan, dir, path.join('.github', 'CODEOWNERS'), readTemplate('github/CODEOWNERS'));
@@ -322,10 +352,13 @@ function linkSkills(item, results, { dryRun, force }) {
 }
 
 function agentStep(tool) {
-  const text = readTemplate('agent-runs.yml');
-  const match = text.match(new RegExp(`# tool:${tool}\\n([\\s\\S]*?)(?=# tool:|$)`));
-  if (!match) throw new Error(`Missing agent run for ${tool}`);
-  return match[1].replace(/\s+$/, '');
+  const text = readTemplate('agent-runs.txt');
+  const marker = `# tool:${tool}\n`;
+  const start = text.indexOf(marker);
+  if (start === -1) throw new Error(`Missing agent run for ${tool}`);
+  const rest = text.slice(start + marker.length);
+  const next = rest.indexOf('\n# tool:');
+  return (next === -1 ? rest : rest.slice(0, next)).replace(/\s+$/, '');
 }
 
 export async function applyPlan(plan, { force = false, dryRun = false, yes = false, confirm }) {

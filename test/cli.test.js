@@ -114,7 +114,7 @@ test('help and missing tool', () => {
   const help = run(['--help']);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /specs-driven-kit/);
-  assert.equal(run(['init', '--yes', '--dir', tmp()]).status, 2);
+  assert.equal(run(['init', '--yes', '--tool', 'nope', '--dir', tmp()]).status, 2);
 });
 
 test('dry-run writes nothing; init prints next steps and only selected areas', () => {
@@ -135,7 +135,8 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.equal(fs.existsSync(path.join(dir, '.claude/rules/mobile.md')), false);
   assert.equal(fs.existsSync(path.join(dir, '.claude/skills/add-mobile-screen/SKILL.md')), false);
   assert.equal(fs.existsSync(path.join(dir, '.claude/skills/spec-change/SKILL.md')), true);
-  assert.equal(fs.existsSync(path.join(dir, '.claude/commands')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.claude/commands/sdk/new.md')), true);
+  assert.match(fs.readFileSync(path.join(dir, '.claude/commands/sdk.md'), 'utf8'), /\/sdk/);
   assert.equal(fs.existsSync(path.join(dir, '.devcontainer/devcontainer.json')), true);
   assert.equal(fs.existsSync(path.join(dir, 'scripts/worktree-new.sh')), true);
   assert.equal(fs.existsSync(path.join(dir, '.github/workflows/ci.yml')), true);
@@ -186,7 +187,8 @@ test('adding a tool keeps the primary and shares one skills directory', () => {
   assert.equal(fs.readlinkSync(path.join(dir, '.claude/skills')), '../skills');
   assert.equal(fs.readlinkSync(path.join(dir, '.agents/skills')), '../skills');
   assert.equal(fs.existsSync(path.join(dir, '.codex/hooks.json')), true);
-  assert.equal(fs.existsSync(path.join(dir, 'skills/debug-fix/SKILL.md')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'skills/fix/SKILL.md')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'skills/debug-fix/SKILL.md')), false);
   fillPlaceholders(dir);
   const ok = run(['check', '--dir', dir]);
   assert.equal(ok.status, 0, ok.stdout);
@@ -235,7 +237,7 @@ test('codex, kiro, and cursor layouts', () => {
   assert.equal(run(['init', '--yes', '--tool', 'cursor', '--areas', 'db', '--dir', cursor]).status, 0);
   assert.equal(fs.existsSync(path.join(cursor, '.cursor/rules/database.mdc')), true);
   assert.equal(fs.existsSync(path.join(cursor, '.cursor/skills/add-db-migration/SKILL.md')), true);
-  assert.equal(fs.existsSync(path.join(cursor, '.cursor/commands')), false);
+  assert.equal(fs.existsSync(path.join(cursor, '.cursor/commands/sdk/check.md')), true);
   assert.equal(fs.existsSync(path.join(cursor, '.github/PULL_REQUEST_TEMPLATE.md')), true);
   assert.match(fs.readFileSync(path.join(cursor, '.devcontainer/devcontainer.json'), 'utf8'), /<CI_IMAGE>/);
   assert.equal(fs.readFileSync(path.join(cursor, '.devcontainer/devcontainer.json'), 'utf8').includes('SSH_AUTH_SOCK'), false);

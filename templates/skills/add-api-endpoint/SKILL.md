@@ -6,10 +6,10 @@ description: Add one HTTP endpoint (route, input validation, error status, contr
 
 # add-api-endpoint
 
-1. Put the contract in a `REQ-` delta before code when the change touches several files.
+1. For several files, follow `skills/spec-change/SKILL.md` first.
 2. Add the route under `<API_ROOT>`. Validate input. Return a clear error for bad input or missing permission.
 3. Do not log a body that contains a secret.
-4. Add a test that calls the route (status and main fields).
+4. Follow `skills/test-writer/SKILL.md` for the one route test.
 
 Examples, only if the repo already uses that stack:
 

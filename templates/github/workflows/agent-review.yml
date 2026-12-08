@@ -1,5 +1,7 @@
-# Read-only PR review. Permissions match the official automatic review sample.
-# id-token: write is in that sample (OIDC). Auth is claude setup-token, not an API key.
+# Read-only PR review. contents: read, pull-requests: write, id-token: write.
+# Auth is the repo secret CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`.
+# OIDC alternative: set anthropic_federation_rule_id, anthropic_organization_id,
+# and anthropic_service_account_id, and remove claude_code_oauth_token. Do not set both.
 name: agent-review
 on:
   pull_request:
@@ -26,6 +28,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 1
+      - name: review depth
+        id: depth
+        run: |
+          deep=0
+          if grep -R -h -E '^Risk:[[:space:]]*high' specs-driven/changes --exclude-dir=archive >/dev/null 2>&1; then
+            deep=1
+          fi
+          echo "deep=$deep" >> "$GITHUB_OUTPUT"
       - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -34,7 +44,8 @@ jobs:
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
-            Read {{REVIEW_SKILL}} and follow it. Compare the diff to specs-driven/changes/. Do not edit files or push.
+            DEEP: ${{ steps.depth.outputs.deep }}
+            Read {{REVIEW_SKILL}} and follow it. When DEEP is 1, also review failure modes, auth, migrations, and the feature flag. Compare the diff to specs-driven/changes/. Do not edit files or push.
           claude_args: |
             --max-turns 20
             --max-budget-usd 5

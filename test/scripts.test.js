@@ -50,6 +50,8 @@ test('guard blocks destructive commands, tests, migrations, and files outside th
     path.join(dir, 'specs-driven/changes/add-health/design.md'),
     '## Files\n\n- `apps/api/health.js`: handler\n- `lib/inspect.ts`: parser\n- `apps/web/health.test.js`: test\n',
   );
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/proposal.md'), 'Approved-by: shinz\n');
+  fs.writeFileSync(path.join(dir, 'specs-driven/config.yaml'), 'owner: "shinz"\n');
   const testEdit = bash(guard, ['edit', 'apps/web/health.test.js'], { cwd: dir });
   assert.equal(testEdit.status, 1);
   assert.match(testEdit.stderr, /test edit/);
@@ -174,7 +176,9 @@ test('worktree-new assigns isolation env and prune removes a merged branch', () 
   assert.match(env, /REDIS_PREFIX=wt_feature_a:/);
   assert.match(env, /STORAGE_DIR=/);
   assert.match(env, /GIT_USER=dev@example.com/);
-  assert.equal(fs.existsSync(path.join(dir, '.worktrees/feature-a/.env')), false);
+  assert.equal(fs.readFileSync(path.join(dir, '.worktrees/feature-a/.env'), 'utf8'), 'TOKEN=local\n');
+  assert.match(env, /BROWSER_PROFILE_DIR=/);
+  assert.equal(fs.existsSync(path.join(dir, '.worktrees/feature-a/.local/browser-profile')), true);
   assert.equal(fs.readFileSync(path.join(dir, '.worktrees/feature-a/.env.example'), 'utf8'), 'EXAMPLE=1\n');
 
   fs.mkdirSync(path.join(dir, '.worktrees/someone-else'), { recursive: true });
@@ -207,6 +211,8 @@ test('guard relativizes absolute paths and blocks shell bypasses', () => {
     path.join(dir, 'specs-driven/changes/add-health/design.md'),
     '## Files\n\n- `apps/api/health.js`\n',
   );
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/proposal.md'), 'Approved-by: shinz\n');
+  fs.writeFileSync(path.join(dir, 'specs-driven/config.yaml'), 'owner: "shinz"\n');
   const git = (args) =>
     spawnSync('git', ['-c', 'user.email=dev@example.com', '-c', 'user.name=Dev', ...args], { cwd: dir, encoding: 'utf8' });
   assert.equal(git(['init']).status, 0);
@@ -331,4 +337,58 @@ test('guard relativizes absolute paths and blocks shell bypasses', () => {
   });
   assert.equal(approval.status, 2);
   assert.match(approval.stderr, /Approved-by/);
+});
+
+test('guard blocks source edits until an owner approves, and design globs match', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-approve-'));
+  fs.mkdirSync(path.join(dir, 'specs-driven/changes/add-health'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'apps/api/nested'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'specs-driven/config.yaml'), 'owner: "shinz"\n');
+  fs.writeFileSync(
+    path.join(dir, 'specs-driven/changes/add-health/design.md'),
+    '## Files\n\n- `apps/api/**`\n- `lib/*.ts`\n- `apps/web/`\n',
+  );
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/proposal.md'), 'Approved-by:\n');
+  const blocked = bash(guard, ['edit', 'apps/api/nested/health.js'], { cwd: dir });
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /not approved/);
+  assert.match(blocked.stdout, /SLACK_WEBHOOK_URL is empty/);
+
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/proposal.md'), 'Approved-by: ada\n');
+  const stranger = bash(guard, ['edit', 'apps/api/nested/health.js'], { cwd: dir });
+  assert.equal(stranger.status, 1);
+  assert.match(stranger.stderr, /not approved/);
+
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/proposal.md'), 'Approved-by: shinz\n');
+  const nested = bash(guard, ['edit', 'apps/api/nested/health.js'], { cwd: dir });
+  assert.equal(nested.status, 0, nested.stderr);
+  fs.mkdirSync(path.join(dir, 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'lib/inspect.ts'), '');
+  const glob = bash(guard, ['edit', 'lib/inspect.ts'], { cwd: dir });
+  assert.equal(glob.status, 0, glob.stderr);
+  const wrong = bash(guard, ['edit', 'lib/inspect.js'], { cwd: dir });
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /outside plan/);
+  fs.mkdirSync(path.join(dir, 'apps/web/pages'), { recursive: true });
+  const dirMatch = bash(guard, ['edit', 'apps/web/pages/home.js'], { cwd: dir });
+  assert.equal(dirMatch.status, 0, dirMatch.stderr);
+
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/proposal.md'), 'Approved-by:\n');
+  const labeled = bash(guard, ['edit', 'apps/api/nested/health.js'], {
+    cwd: dir,
+    env: { ...process.env, PR_LABELS: 'plan-approved', LABEL_ACTORS: 'plan-approved=shinz' },
+  });
+  assert.equal(labeled.status, 0, labeled.stderr);
+  const ask = bash(guard, ['edit', 'apps/api/nested/health.js'], {
+    cwd: dir,
+    env: { ...process.env, SDK_PHASE: 'ask' },
+  });
+  assert.equal(ask.status, 1);
+  assert.match(ask.stderr, /read-only/);
+  fs.mkdirSync(path.join(dir, 'specs-driven/changes/_scratch'), { recursive: true });
+  const note = bash(guard, ['edit', 'specs-driven/changes/_scratch/notes.md'], {
+    cwd: dir,
+    env: { ...process.env, SDK_PHASE: 'ask' },
+  });
+  assert.equal(note.status, 0, note.stderr);
 });

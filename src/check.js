@@ -1,10 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig, selectedTools } from './config.js';
-import { CORE_SKILLS, DEFAULT_MODULES, MARKER, WORKSPACE } from './constants.js';
+import { CORE_SKILLS, DEFAULT_MODULES, LEGACY_SKILLS, MARKER, WORKSPACE } from './constants.js';
+import { featureMapDrift } from './feature-map.js';
 import { mcpRel, ruleRel, skillRoot } from './layout.js';
+import { commandRel } from './scaffold.js';
+import { boundarySuggestion, detectStack, mutationSuggestion } from './stack.js';
 
-const OPTIONAL_PLACEHOLDER_KEYS = new Set(['MUTATION_CMD', 'MUTATION_SCORE_REGEX']);
+const OPTIONAL_PLACEHOLDER_KEYS = new Set(['MUTATION_CMD', 'MUTATION_SCORE_REGEX', 'BOUNDARY_CMD']);
 
 const SECRET = /AKIA[0-9A-Z]{16}|BEGIN (?:RSA |OPENSSH )?PRIVATE KEY|postgres:\/\/[^:]+:[^@]+@/i;
 
@@ -155,12 +158,16 @@ export function evaluate(dir) {
       'devcontainer',
       devcontainer.includes('"image"') &&
         devcontainer.includes('workspaceFolder') &&
-        !devcontainer.includes('SSH_AUTH_SOCK') &&
         firewall.includes('SDK_FIREWALL') &&
-        firewall.includes('iptables'),
+        firewall.includes('iptables') &&
+        (!devcontainer.includes('SSH_AUTH_SOCK') || config.sshAgent === 'opt-in' || devcontainer.includes('ssh-agent: opt-in')),
       '.devcontainer/devcontainer.json',
     ),
   );
+  const firewallOn = /"SDK_FIREWALL"\s*:\s*"1"/.test(devcontainer);
+  items.push(item('firewall', true, '.devcontainer/devcontainer.json', firewallOn ? 'SDK_FIREWALL=1' : 'warn: firewall off (set SDK_FIREWALL=1)'));
+  const sshOn = devcontainer.includes('SSH_AUTH_SOCK');
+  items.push(item('ssh-agent', !sshOn || config.sshAgent === 'opt-in' || devcontainer.includes('ssh-agent: opt-in'), '.devcontainer/devcontainer.json', sshOn ? 'opt-in' : 'off'));
   const mcpFiles = tools.map((name) => mcpRel(name)).filter(Boolean);
   const mcpOk = tools.every((name) => {
     const rel = mcpRel(name);
@@ -200,10 +207,10 @@ export function evaluate(dir) {
     agent.includes('collaborators/') &&
     agent.includes('push its own branch') &&
     agent.includes('MAX_RETRIES=2') &&
-    agent.includes('id-token: write') &&
     !agent.includes('gh pr merge') &&
     !agent.includes('ANTHROPIC_API_KEY') &&
     !agent.includes('<OWNER_GITHUB>') &&
+    (tool === 'claude' || tool === 'codex' ? agent.includes('id-token: write') : agent.includes('no OIDC login') && !agent.includes('id-token: write')) &&
     (tool !== 'claude' ||
       (agent.includes('--max-budget-usd 5') &&
         agent.includes('CLAUDE_CODE_OAUTH_TOKEN') &&
@@ -214,19 +221,24 @@ export function evaluate(dir) {
         !agent.includes('Bash(git:*)')));
   items.push(item('agent-ready', agentReadyOk, '.github/workflows/agent-ready.yml'));
   const review = read(dir, '.github/workflows/agent-review.yml');
-  items.push(
-    item(
-      'agent-review',
-      review.includes('anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f') &&
+  const reviewCommon =
+    review.includes('contents: read') &&
+    review.includes('skills/reviewer/SKILL.md') &&
+    review.includes('draft') &&
+    !review.includes('**/reviewer');
+  const reviewTool =
+    tool === 'claude'
+      ? review.includes('anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f') &&
         review.includes('CLAUDE_CODE_OAUTH_TOKEN') &&
-        review.includes('contents: read') &&
-        review.includes('reviewer/SKILL.md') &&
-        review.includes('draft') &&
-        !review.includes('claude-code-action@v1') &&
-        !review.includes('**/reviewer'),
-      '.github/workflows/agent-review.yml',
-    ),
-  );
+        !review.includes('claude-code-action@v1')
+      : tool === 'codex'
+        ? review.includes('openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114') &&
+          review.includes('OPENAI_API_KEY') &&
+          review.includes(':read-only')
+        : tool === 'cursor'
+          ? review.includes('CURSOR_API_KEY') && review.includes('cursor.com/install') && review.includes('cursor-agent')
+          : review.includes('KIRO_API_KEY') && review.includes('kiro-cli chat --v3 --no-interactive');
+  items.push(item('agent-review', reviewCommon && reviewTool && !review.includes('<KIRO_CMD>') && !review.includes('<CURSOR_AGENT_CMD>'), '.github/workflows/agent-review.yml'));
   const featureMap = read(dir, `${WORKSPACE}/feature-map.md`);
   items.push(
     item(
@@ -274,10 +286,29 @@ export function evaluate(dir) {
   items.push(
     item(
       'guard-tests',
-      guard.includes('*.test.*') && guard.includes('SPEC_CHANGE') && !guard.includes('*spec*') && guard.includes('printenv'),
+      guard.includes('*.test.*') && guard.includes('SPEC_CHANGE') && !guard.includes('*spec*') && guard.includes('printenv') && guard.includes('not approved'),
       'scripts/guard.sh',
     ),
   );
+  const stack = detectStack(dir);
+  const commandsEnv = read(dir, 'scripts/commands.env');
+  const mutationLine = (commandsEnv.match(/^MUTATION_CMD=(.*)$/m) || [])[1] || '';
+  const mutationEmpty = mutationLine.trim() === '' || mutationLine.includes('<');
+  const suggested = mutationSuggestion(stack) || 'npx stryker run | mutmut run | mvn org.pitest:pitest-maven:mutationCoverage | go-mutesting ./...';
+  items.push(item('mutation', true, 'scripts/commands.env', mutationEmpty ? `warn: MUTATION_CMD empty. Suggested: ${suggested}` : ''));
+  const boundaryLine = (commandsEnv.match(/^BOUNDARY_CMD=(.*)$/m) || [])[1] || '';
+  const boundaryEmpty = boundaryLine.trim() === '' || boundaryLine.includes('<');
+  const boundary = boundarySuggestion(stack) || 'dependency-cruiser | lint-imports | deptrac | ArchUnit | go-arch-lint';
+  items.push(item('boundary', true, 'scripts/commands.env', boundaryEmpty ? `warn: BOUNDARY_CMD empty. Suggested: ${boundary}` : ''));
+  const commandProblems = tools.filter((name) => !read(dir, commandRel(name, 'sdk')).includes('Slash: /sdk'));
+  items.push(item('commands', commandProblems.length === 0, commandProblems[0] ? commandRel(commandProblems[0], 'sdk') : commandRel(tool, 'sdk')));
+  for (const name of LEGACY_SKILLS) {
+    if (exists(dir, path.join('skills', name, 'SKILL.md'))) {
+      items.push(item(`cleanup:${name}`, true, path.join('skills', name, 'SKILL.md'), `warn: unused skill ${name}; safe to delete`));
+    }
+  }
+  const drift = featureMapDrift(dir);
+  items.push(item('feature-map-drift', drift.length === 0, `${WORKSPACE}/feature-map.md`, drift[0] ? `missing ${drift[0]}` : ''));
 
   const ok = items.every((entry) => entry.ok);
   return { ok, tool, items };

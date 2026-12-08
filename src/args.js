@@ -1,4 +1,4 @@
-const BOOLEAN_FLAGS = new Set(['yes', 'force', 'dry-run', 'help', 'version', 'json', 'trace']);
+const BOOLEAN_FLAGS = new Set(['yes', 'force', 'dry-run', 'help', 'version', 'json', 'trace', 'prune']);
 
 const VALUE_FLAGS = new Set(['tool', 'areas', 'dir', 'capability', 'module-paths', 'owner']);
 

@@ -1,0 +1,73 @@
+# Read-only PR review for Cursor. The CLI binary is `agent` (cursor-agent on older installs).
+# Secret: CURSOR_API_KEY. Cursor has no headless OIDC, so this job does not request an OIDC token.
+name: agent-review
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+concurrency:
+  group: agent-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+jobs:
+  review:
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 1
+      - name: review depth
+        id: depth
+        run: |
+          deep=0
+          if grep -R -h -E '^Risk:[[:space:]]*high' specs-driven/changes --exclude-dir=archive >/dev/null 2>&1; then
+            deep=1
+          fi
+          echo "deep=$deep" >> "$GITHUB_OUTPUT"
+      - name: cursor review
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          DEEP: ${{ steps.depth.outputs.deep }}
+        run: |
+          set -euo pipefail
+          install="$(mktemp)"
+          curl -fsSL https://cursor.com/install -o "$install"
+          bash "$install"
+          export PATH="${HOME}/.cursor/bin:${PATH}"
+          cli=agent
+          if ! command -v agent >/dev/null 2>&1; then
+            cli=cursor-agent
+          fi
+          "$cli" -p --output-format text "DEEP: ${DEEP}. Read skills/reviewer/SKILL.md and follow it. When DEEP is 1, also review failure modes, auth, migrations, and the feature flag. Do not edit files or push."
+  mention:
+    if: >-
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@cursor')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@cursor'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 1
+      - name: cursor mention
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+        run: |
+          set -euo pipefail
+          install="$(mktemp)"
+          curl -fsSL https://cursor.com/install -o "$install"
+          bash "$install"
+          export PATH="${HOME}/.cursor/bin:${PATH}"
+          cli=agent
+          if ! command -v agent >/dev/null 2>&1; then
+            cli=cursor-agent
+          fi
+          "$cli" -p --output-format text "Read skills/reviewer/SKILL.md and follow it. Answer the comment. Do not edit files or push."

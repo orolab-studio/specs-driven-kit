@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
@@ -9,22 +10,52 @@ import { packageRoot } from './constants.js';
 import { runDoctor } from './doctor.js';
 import { parseTools } from './layout.js';
 import { applyPlan, installGitHooks, parseAreas, parseModulePaths, planInit } from './scaffold.js';
+import { detectTools } from './stack.js';
+import { renderStatus } from './status.js';
 import { applyChange, archiveChange, createChange, listChangeIds, validateChange, validateWorkspace } from './workspace.js';
 
+const ALIASES = {
+  setup: 'setup',
+  init: 'setup',
+  doctor: 'doctor',
+  check: 'check',
+  change: 'change',
+  validate: 'validate',
+  apply: 'apply',
+  archive: 'archive',
+  status: 'status',
+  help: 'help',
+};
+
 function helpText() {
-  return `specs-driven-kit
+  return ['sdk setup   Install specs-driven-kit and check your tools', 'sdk check   Check the repo, the plan, and the gates', '', 'In the agent chat, type /sdk'].join('\n');
+}
 
-  init [dir] --tool <claude|codex|kiro|cursor>[,...] [--areas web,backend,db,mobile] [--yes] [--force] [--dry-run]
-  change <id> [--capability <name>]
-  validate [id] [--trace]
-  apply [id]
-  archive [id]
-  check
-  doctor
+function distance(left, right) {
+  const row = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= left.length; i += 1) {
+    let prev = i - 1;
+    row[0] = i;
+    for (let j = 1; j <= right.length; j += 1) {
+      const next = left[i - 1] === right[j - 1] ? prev : Math.min(prev, row[j], row[j - 1]) + 1;
+      prev = row[j];
+      row[j] = next;
+    }
+  }
+  return row[right.length];
+}
 
-init installs L1–L8. Existing files are kept unless you pass --force.
-One primary agent. Additional tools are allowed: --tool claude,codex.
-`;
+function suggestCommand(command) {
+  let best = 'check';
+  let score = 99;
+  for (const name of ['setup', 'check']) {
+    const next = distance(command, name);
+    if (next < score) {
+      score = next;
+      best = name;
+    }
+  }
+  return best;
 }
 
 function emit(stdout, flags, payload, text) {
@@ -62,10 +93,31 @@ function onlyChange(dir) {
 }
 
 function formatCheck(result) {
-  const lines = result.items.map((entry) => `${entry.ok ? 'PASS' : 'MISS'} ${entry.id} ${entry.path}`.trim());
+  const lines = result.items.map((entry) => {
+    const flag = entry.detail?.startsWith('warn:') ? 'WARN' : entry.ok ? 'PASS' : 'MISS';
+    return `${flag} ${entry.id} ${entry.path} ${entry.detail || ''}`.trim();
+  });
   const missing = result.items.filter((entry) => !entry.ok).length;
   lines.push(`RESULT missing=${missing}`);
   return lines.join('\n');
+}
+
+function applyRuleset(dir) {
+  const config = readConfig(dir);
+  if (!config || String(config.owner || '').includes('<')) {
+    return 'Ruleset not applied. Set the owner in specs-driven/config.yaml.\nFix: sdk setup';
+  }
+  const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: dir, encoding: 'utf8' });
+  const match = (remote.stdout || '').trim().match(/github\.com[:/]([^/]+)\/([^/.]+)/);
+  if (!match) return 'Ruleset not applied. This repo has no GitHub origin.\nFix: git remote add origin <url>';
+  const file = path.join(dir, 'specs-driven', 'ruleset.json');
+  const result = spawnSync(
+    'gh',
+    ['api', '--method', 'POST', '-H', 'Accept: application/vnd.github+json', `repos/${match[1]}/${match[2]}/rulesets`, '--input', file],
+    { cwd: dir, encoding: 'utf8' },
+  );
+  if (result.status !== 0) return `Ruleset not applied.\nFix: gh auth login\n${(result.stderr || result.stdout || '').trim()}`;
+  return 'Applied the GitHub ruleset.';
 }
 
 export async function main(argv, io = {}) {
@@ -80,18 +132,28 @@ export async function main(argv, io = {}) {
       stdout.write(`${pkg.version}\n`);
       return 0;
     }
-    if (flags.help || positionals.length === 0) {
-      stdout.write(helpText());
+    if (flags.help || positionals.length === 0 || positionals[0] === 'help') {
+      stdout.write(`${helpText()}\n`);
       return 0;
     }
     const command = positionals[0];
+    const normalized = ALIASES[command];
+    if (!normalized) {
+      throw new UsageError(`Unknown command: ${command}\nDid you mean: sdk ${suggestCommand(command)}`);
+    }
     const { dir, positionals: rest } = resolveWorkdir(flags, positionals.slice(1), cwd);
     const id = rest[0];
 
-    if (command === 'init') {
+    if (normalized === 'setup') {
       let rawTool = flags.tool || null;
-      if (!rawTool && isTTY && !flags.yes) rawTool = await ask('Tool (claude, codex, kiro, cursor). Comma list allowed: ');
-      if (!rawTool) throw new UsageError('Missing --tool claude|codex|kiro|cursor');
+      if (!rawTool) {
+        const configured = selectedTools(readConfig(dir));
+        if (configured.length) rawTool = configured.join(',');
+        else {
+          const detected = detectTools(dir);
+          rawTool = detected.length ? detected.join(',') : 'claude';
+        }
+      }
       let tools;
       try {
         tools = parseTools(rawTool);
@@ -102,7 +164,8 @@ export async function main(argv, io = {}) {
       const { plan, hint } = planInit(dir, {
         tool,
         tools,
-        areas: parseAreas(flags.areas),
+        areas: flags.areas ? parseAreas(flags.areas) : [],
+        areasExplicit: Boolean(flags.areas),
         modules: parseModulePaths(flags['module-paths']),
         owner: flags.owner,
         force: Boolean(flags.force),
@@ -120,11 +183,11 @@ export async function main(argv, io = {}) {
         ? ''
         : [
             'Next:',
-            '1. Fill <BUILD_CMD>, <TEST_CMD>, and <LINT_CMD> in the instruction file. Delete unused Examples.',
+            '1. Fill <BUILD_CMD>, <TEST_CMD>, and <LINT_CMD> if they are still placeholders.',
             '2. Set <OWNER> in GOVERNANCE.md and specs-driven/config.yaml.',
             `3. ${hint}`,
-            '4. specs-driven-kit change <id> --capability <name>',
-            '5. Worktree: bash scripts/worktree-new.sh <branch>',
+            '4. In the agent chat, type /sdk',
+            '5. bash scripts/sdk check',
           ].join('\n');
       const hookNote = installGitHooks(dir, { dryRun: Boolean(flags['dry-run']) });
       const listed = results.map((item) => `${item.action} ${item.path}${item.note ? ` (${item.note})` : ''}`).join('\n');
@@ -139,12 +202,17 @@ export async function main(argv, io = {}) {
           yes: Boolean(flags.yes),
           env: process.env,
           ask: isTTY && !flags.yes ? ask : undefined,
+          dir,
         });
+        if (isTTY && !flags.yes) {
+          const answer = await ask('Apply the GitHub ruleset now? [y/N] ');
+          if (/^y(es)?$/i.test(answer)) stdout.write(`${applyRuleset(dir)}\n`);
+        }
       }
       return 0;
     }
 
-    if (command === 'doctor') {
+    if (normalized === 'doctor') {
       const configured = readConfig(dir);
       let tools;
       try {
@@ -152,7 +220,7 @@ export async function main(argv, io = {}) {
       } catch (error) {
         throw new UsageError(error.message);
       }
-      if (!tools.length) throw new UsageError('Missing --tool, or run init first.');
+      if (!tools.length) throw new UsageError('Missing --tool, or run sdk setup first.\nFix: sdk setup');
       return runDoctor({
         tool: tools[0],
         tools,
@@ -162,23 +230,57 @@ export async function main(argv, io = {}) {
         yes: Boolean(flags.yes),
         env: process.env,
         ask: isTTY && !flags.yes ? ask : undefined,
+        dir,
       });
     }
 
-    if (command === 'check') {
-      const result = evaluate(dir);
-      emit(stdout, flags, result, formatCheck(result));
-      return result.ok ? 0 : 1;
+    if (normalized === 'status') {
+      stdout.write(renderStatus(dir));
+      return 0;
     }
 
-    if (command === 'change') {
+    if (normalized === 'check') {
+      if (flags.prune) {
+        const script = path.join(dir, 'scripts', 'ci-gates.sh');
+        if (!fs.existsSync(script)) {
+          stdout.write('prune: scripts/ci-gates.sh missing\n');
+          return 0;
+        }
+        const pruned = spawnSync('bash', [script, 'prune'], { cwd: dir, encoding: 'utf8' });
+        stdout.write(pruned.stdout || '');
+        if (pruned.stderr) stderr.write(pruned.stderr);
+        return 0;
+      }
+      const result = evaluate(dir);
+      const lines = [formatCheck(result)];
+      let ok = result.ok;
+      if (fs.existsSync(path.join(dir, 'specs-driven', 'config.yaml'))) {
+        const payload = id
+          ? { ok: true, results: [validateChange(dir, id, { trace: Boolean(flags.trace) })], specErrors: [] }
+          : validateWorkspace(dir, { trace: Boolean(flags.trace) });
+        if (id) payload.ok = payload.results[0].ok;
+        for (const item of payload.results) {
+          if (!item.ok) ok = false;
+          for (const error of item.errors) lines.push(`FAIL ${item.id}: ${error}`);
+        }
+        for (const error of payload.specErrors) {
+          ok = false;
+          lines.push(`FAIL ${error}`);
+        }
+        if (!payload.ok) ok = false;
+      }
+      emit(stdout, flags, { ...result, ok }, lines.join('\n'));
+      return ok ? 0 : 1;
+    }
+
+    if (normalized === 'change') {
       if (!id) throw new UsageError('Missing id. Example: specs-driven-kit change add-health --capability health');
       const created = createChange(dir, id, flags.capability || []);
       emit(stdout, flags, created, `created ${created.id}`);
       return 0;
     }
 
-    if (command === 'validate') {
+    if (normalized === 'validate') {
       const trace = Boolean(flags.trace);
       const payload = id
         ? { ok: true, results: [validateChange(dir, id, { trace })], specErrors: [] }
@@ -198,14 +300,14 @@ export async function main(argv, io = {}) {
       return payload.ok ? 0 : 1;
     }
 
-    if (command === 'apply') {
+    if (normalized === 'apply') {
       const target = id || onlyChange(dir);
       const result = applyChange(dir, target);
       emit(stdout, flags, result, [`apply ${target}`, ...result.warnings.map((warning) => `~ ${warning}`), `tasks: ${result.tasks}`].join('\n'));
       return 0;
     }
 
-    if (command === 'archive') {
+    if (normalized === 'archive') {
       const target = id || onlyChange(dir);
       const result = archiveChange(dir, target);
       emit(
@@ -217,7 +319,7 @@ export async function main(argv, io = {}) {
       return 0;
     }
 
-    throw new UsageError(`Unknown command: ${command}\n${helpText()}`);
+    throw new UsageError(`Unknown command: ${command}\nDid you mean: sdk ${suggestCommand(command)}`);
   } catch (error) {
     if (argv.includes('--json') && error.report) {
       stdout.write(`${JSON.stringify({ ok: false, errors: error.report.errors }, null, 2)}\n`);

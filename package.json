@@ -5,7 +5,8 @@
   "description": "Stack-agnostic specs-driven starter kit for AI-driven development levels 1-8. Not published to npm.",
   "type": "module",
   "bin": {
-    "specs-driven-kit": "./bin/specs-driven-kit.js"
+    "specs-driven-kit": "./bin/specs-driven-kit.js",
+    "sdk": "./bin/specs-driven-kit.js"
   },
   "files": [
     "bin",

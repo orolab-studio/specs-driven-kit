@@ -8,6 +8,12 @@ set -o pipefail
 
 root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$root" || exit 1
+if [[ -f "$root/.worktree.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$root/.worktree.env"
+  set +a
+fi
 
 run_cmd() {
   local label="$1"
@@ -65,6 +71,43 @@ human_login() {
   return 0
 }
 
+list_owners() {
+  local raw="${OWNERS:-}" item
+  if [[ -n "$raw" ]]; then
+    while [[ "$raw" == *","* ]]; do
+      item="${raw%%,*}"
+      printf '%s\n' "$(printf '%s' "$item" | tr '[:upper:]' '[:lower:]')"
+      raw="${raw#*,}"
+    done
+    printf '%s\n' "$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
+  fi
+  if [[ -f specs-driven/config.yaml ]]; then
+    awk '
+      /^owner:/ { gsub(/["'\'']/, "", $2); print tolower($2) }
+      /^owners:/ { o=1; next }
+      o && /^  - / { v=$0; sub(/^  - /, "", v); gsub(/["'\'']/, "", v); print tolower(v); next }
+      o && /^[^ ]/ { o=0 }
+    ' specs-driven/config.yaml
+  fi
+  if [[ -f .github/CODEOWNERS ]]; then
+    grep -oE '@[A-Za-z0-9][A-Za-z0-9-]*' .github/CODEOWNERS | tr -d '@' | tr '[:upper:]' '[:lower:]'
+  fi
+}
+
+owner_login() {
+  local name="$1" owner known=0
+  name="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  name="${name#@}"
+  human_login "$name" || return 1
+  while IFS= read -r owner; do
+    owner="$(trim "$owner")"
+    [[ -n "$owner" && "$owner" != *'<'* ]] || continue
+    known=1
+    [[ "$owner" == "$name" ]] && return 0
+  done < <(list_owners)
+  [[ "$known" -eq 0 ]]
+}
+
 actor_for() {
   local want="$1" pair name login
   while read -r pair; do
@@ -107,6 +150,10 @@ load_review_state() {
   LABEL_ACTORS="$(printf '%s\n' "$events" | awk -F= 'NF >= 2 { a[$1] = $2 } END { for (k in a) printf "%s=%s,", k, a[k] }')"
   export LABEL_ACTORS
   approver="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --jq '[.[] | select(.state=="APPROVED" and .user.type != "Bot" and (.user.login | endswith("[bot]") | not)) | .user.login] | last // ""' || true)"
+  if [[ -z "${TESTS_APPROVED_SHA:-}" ]]; then
+    TESTS_APPROVED_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --jq '[.[] | select(.state=="APPROVED") | .commit_id] | last // ""' || true)"
+    export TESTS_APPROVED_SHA
+  fi
   PLAN_HUMAN_APPROVAL=0
   PLAN_APPROVER=""
   if human_login "$approver"; then
@@ -119,10 +166,10 @@ load_review_state() {
 plan_ok() {
   local actor
   actor="$(actor_for plan-approved || true)"
-  if has_label plan-approved && human_login "$actor"; then
+  if has_label plan-approved && owner_login "$actor"; then
     return 0
   fi
-  if [[ "${PLAN_HUMAN_APPROVAL:-}" == 1 ]] && human_login "${PLAN_APPROVER:-}"; then
+  if [[ "${PLAN_HUMAN_APPROVAL:-}" == 1 ]] && owner_login "${PLAN_APPROVER:-}"; then
     return 0
   fi
   return 1
@@ -141,12 +188,74 @@ case "$part" in
   typecheck) run_typecheck || exit $? ;;
   test) run_test || exit $? ;;
   build) run_build || exit $? ;;
-  diff | mutation | trace | all) ;;
+  diff | mutation | trace | boundary | prune | all) ;;
   *)
-    printf 'usage: ci-gates.sh [format|lint|typecheck|test|build|diff|mutation|trace]\n' >&2
+    printf 'usage: ci-gates.sh [format|lint|typecheck|test|build|diff|mutation|trace|boundary|prune]\n' >&2
     exit 2
     ;;
 esac
+
+suggest_mutation() {
+  if [[ -f package.json ]]; then
+    printf 'npx stryker run'
+  elif [[ -f pyproject.toml || -f requirements.txt || -f setup.py ]]; then
+    printf 'mutmut run'
+  elif [[ -f pom.xml || -f build.gradle || -f build.gradle.kts ]]; then
+    printf 'mvn org.pitest:pitest-maven:mutationCoverage'
+  elif [[ -f go.mod ]]; then
+    printf 'go-mutesting ./...'
+  else
+    printf 'set MUTATION_CMD'
+  fi
+}
+
+suggest_boundary() {
+  if [[ -f package.json ]]; then
+    printf 'npx depcruise --validate .dependency-cruiser.cjs'
+  elif [[ -f pyproject.toml || -f requirements.txt || -f setup.py ]]; then
+    printf 'lint-imports'
+  elif [[ -f pom.xml || -f build.gradle || -f build.gradle.kts ]]; then
+    printf 'mvn -Dtest=ArchitectureTest test'
+  elif [[ -f go.mod ]]; then
+    printf 'go-arch-lint check'
+  else
+    printf 'set BOUNDARY_CMD'
+  fi
+}
+
+prune_report() {
+  printf 'prune: report only\n'
+  local skills="$root/skills" name text
+  if [[ -d "$skills" ]]; then
+    for name in "$skills"/*; do
+      [[ -d "$name" ]] || continue
+      name="$(basename "$name")"
+      text="$(cat "$root/AGENTS.md" "$root/specs-driven/PLAYBOOK.md" 2>/dev/null || true)"
+      if [[ "$name" == debug-fix || "$name" == hotfix || "$name" == pr-evidence ]]; then
+        printf 'unused skill %s (replaced; safe to delete)\n' "$name"
+      elif ! printf '%s\n' "$text" | grep -q "$name"; then
+        printf 'unused skill %s\n' "$name"
+      fi
+    done
+  fi
+  local mcp key
+  for mcp in .mcp.json .kiro/settings/mcp.json .cursor/mcp.json; do
+    [[ -f "$mcp" ]] || continue
+    if command -v node >/dev/null 2>&1; then
+      while IFS= read -r key; do
+        [[ -n "$key" ]] || continue
+        if ! grep -R -q --exclude-dir=.git --exclude="$(basename "$mcp")" -F "$key" "$root" 2>/dev/null; then
+          printf 'unused mcp %s in %s\n' "$key" "$mcp"
+        fi
+      done < <(node -e 'const fs=require("fs"); const j=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); for (const k of Object.keys(j.mcpServers||{})) console.log(k)' "$mcp")
+    fi
+  done
+}
+
+if [[ "$part" == prune ]]; then
+  prune_report
+  exit 0
+fi
 
 if [[ "$part" == all ]]; then
   run_format || exit $?
@@ -215,6 +324,14 @@ else
     if is_test_path "$file"; then
       actor="$(actor_for tests-approved || true)"
       if has_label tests-approved && human_login "$actor"; then
+        sha="${TESTS_APPROVED_SHA:-}"
+        if [[ -n "$sha" ]] && git cat-file -e "${sha}:${file}" 2>/dev/null; then
+          if ! git diff --quiet "$sha" HEAD -- "$file" && ! git cat-file -e "${base_commit}:${file}" 2>/dev/null; then
+            printf 'edited test after tests-approved: %s\n' "$file" >&2
+            printf 'Fix: revert the test or ask an owner to review the new diff\n' >&2
+            exit 1
+          fi
+        fi
         continue
       fi
       if git diff --diff-filter=D --name-only "$range" -- "$file" | grep -q .; then
@@ -233,7 +350,26 @@ else
       printf 'lint config changed without label lint-config-approved\n' >&2
       exit 1
     fi
+    if [[ -n "${LABEL_ACTORS:-}" || -n "${GH_TOKEN:-}" ]]; then
+      actor="$(actor_for lint-config-approved || true)"
+      if ! owner_login "$actor"; then
+        printf 'lint-config-approved must be added by an owner\n' >&2
+        printf 'Fix: an owner adds the lint-config-approved label\n' >&2
+        exit 1
+      fi
+    fi
   fi
+
+  while IFS= read -r file; do
+    [[ "$file" == */proposal.md ]] || continue
+    if git show "HEAD:${file}" 2>/dev/null | grep -q '^Risk:[[:space:]]*high'; then
+      if ! plan_ok; then
+        printf 'Risk: high needs an owner plan-approved label or a code-owner approval\n' >&2
+        printf 'Fix: an owner adds the plan-approved label\n' >&2
+        exit 1
+      fi
+    fi
+  done <<< "$names"
 
   if printf '%s\n' "$names" | grep -E -q '(^|/)proposal\.md$'; then
     if printf '%s\n' "$added" | grep -E -q 'Approved-by:[[:space:]]*[^[:space:]]'; then
@@ -245,7 +381,24 @@ else
   fi
 fi
 
-if [[ "$part" != all && "$part" != mutation && "$part" != trace ]]; then
+if [[ "$part" != all && "$part" != mutation && "$part" != trace && "$part" != boundary ]]; then
+  exit 0
+fi
+
+if [[ "$part" == all || "$part" == boundary ]]; then
+  if [[ "${CI_LANE:-}" == hotfix ]]; then
+    printf 'notice: skip boundary (hotfix)\n'
+  else
+    boundary_cmd="${BOUNDARY_CMD:-$(read_env BOUNDARY_CMD)}"
+    if [[ -z "$boundary_cmd" || "$boundary_cmd" == "<BOUNDARY_CMD>" ]]; then
+      printf 'notice: skip boundary (empty). Suggested: %s\n' "$(suggest_boundary)"
+    else
+      bash -lc "$boundary_cmd" || exit $?
+    fi
+  fi
+fi
+
+if [[ "$part" == boundary ]]; then
   exit 0
 fi
 
@@ -254,8 +407,14 @@ mutation_min="${MUTATION_MIN:-$(read_env MUTATION_MIN)}"
 if [[ -z "$mutation_min" || "$mutation_min" == "<MUTATION_MIN>" ]]; then
   mutation_min=70
 fi
+if [[ "${CI_LANE:-}" == hotfix && ("$part" == all || "$part" == mutation) ]]; then
+  printf 'notice: skip mutation (hotfix)\n'
+  mutation_cmd=""
+fi
 if [[ -z "$mutation_cmd" || "$mutation_cmd" == "<MUTATION_CMD>" ]]; then
-  printf 'notice: skip mutation (empty)\n'
+  if [[ "${CI_LANE:-}" != hotfix ]]; then
+    printf 'notice: skip mutation (empty). Suggested: %s\n' "$(suggest_mutation)"
+  fi
 else
   mutation_out="$(bash -lc "$mutation_cmd" 2>&1)" || {
     printf '%s\n' "$mutation_out" >&2
@@ -290,6 +449,11 @@ else
   fi
 fi
 
+untouched_template() {
+  [[ -f "$1" ]] || return 1
+  grep -q -E '<(OBSERVABLE_RESULT|TITLE|TRIGGER|RESPONSE|ONE_SENTENCE|PATH)>' "$1"
+}
+
 trace_acs() {
   local changes="$root/specs-driven/changes"
   [[ -d "$changes" ]] || return 0
@@ -298,7 +462,20 @@ trace_acs() {
     [[ -d "$change_dir" ]] || continue
     change_id="$(basename "$change_dir")"
     [[ "$change_id" == archive ]] && continue
-    acs="$(grep -R -h -o -E 'AC-[A-Za-z0-9-]+' "$change_dir" 2>/dev/null || true)"
+    acs=""
+    local candidate saw=0
+    while IFS= read -r candidate; do
+      [[ -f "$candidate" ]] || continue
+      if untouched_template "$candidate"; then
+        continue
+      fi
+      saw=1
+      acs+=$'\n'"$(grep -h -o -E 'AC-[A-Za-z0-9-]+' "$candidate" 2>/dev/null || true)"
+    done < <(find "$change_dir" -type f -name '*.md')
+    if [[ "$saw" -eq 0 ]]; then
+      printf 'notice: skip untouched template delta %s\n' "$change_id"
+      continue
+    fi
     while IFS= read -r ac; do
       [[ -z "$ac" ]] && continue
       prefix="AC-${change_id}-"
@@ -308,8 +485,14 @@ trace_acs() {
       fi
     done <<< "$acs"
   done
-  acs="$(grep -R -h -o -E 'AC-[A-Za-z0-9-]+' "$changes" --exclude-dir=archive 2>/dev/null || true)"
+  acs=""
+  while IFS= read -r file; do
+    [[ -f "$file" ]] || continue
+    untouched_template "$file" && continue
+    acs+=$'\n'"$(grep -h -o -E 'AC-[A-Za-z0-9-]+' "$file" 2>/dev/null || true)"
+  done < <(find "$changes" -type f -name '*.md' ! -path '*/archive/*')
   if [[ -z "$acs" ]]; then
+    feature_map_drift || missing=1
     [[ "$missing" -eq 0 ]]
     return
   fi
@@ -330,7 +513,25 @@ trace_acs() {
       missing=1
     fi
   done <<< "$acs"
+  if ! feature_map_drift; then
+    missing=1
+  fi
   [[ "$missing" -eq 0 ]]
+}
+
+feature_map_drift() {
+  local map="$root/specs-driven/feature-map.md" req
+  [[ -f "$map" ]] || return 0
+  [[ -d "$root/specs-driven/specs" ]] || return 0
+  while IFS= read -r req; do
+    [[ -n "$req" ]] || continue
+    if ! grep -F -q "$req" "$map"; then
+      printf 'feature map drift: %s missing from specs-driven/feature-map.md\n' "$req" >&2
+      printf 'Fix: /sdk:done\n' >&2
+      return 1
+    fi
+  done < <(grep -R -h -o -E 'REQ-[A-Za-z0-9-]+' "$root/specs-driven/specs" 2>/dev/null || true)
+  return 0
 }
 
 ac_in_title() {

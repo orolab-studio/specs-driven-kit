@@ -1,4 +1,28 @@
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { detectStack, mutationSuggestion } from './stack.js';
+
+function reportProject(dir, out) {
+  if (!dir || !out) return;
+  const dev = path.join(dir, '.devcontainer', 'devcontainer.json');
+  let firewall = 'off';
+  let ssh = 'off';
+  if (fs.existsSync(dev)) {
+    const text = fs.readFileSync(dev, 'utf8');
+    if (/"SDK_FIREWALL"\s*:\s*"1"/.test(text)) firewall = 'on';
+    if (text.includes('SSH_AUTH_SOCK')) ssh = 'opt-in';
+  }
+  out.write(`firewall: ${firewall}\n`);
+  out.write(`ssh-agent: ${ssh}\n`);
+  const envFile = path.join(dir, 'scripts', 'commands.env');
+  if (!fs.existsSync(envFile)) return;
+  const line = (fs.readFileSync(envFile, 'utf8').match(/^MUTATION_CMD=(.*)$/m) || [])[1] || '';
+  if (!line.trim() || line.includes('<')) {
+    const suggested = mutationSuggestion(detectStack(dir)) || 'see the comments in scripts/commands.env';
+    out.write(`warn: MUTATION_CMD empty. Suggested: ${suggested}\n`);
+  }
+}
 
 const TOOL_BIN = { claude: 'claude', codex: 'codex', kiro: 'kiro', cursor: 'cursor' };
 
@@ -77,10 +101,12 @@ export async function runDoctor({
   spawn = defaultSpawn,
   authStatus,
   platform = process.platform,
+  dir,
 } = {}) {
   const loggedIn = authStatus || ((runtime) => spawnSync('gh', ['auth', 'status'], { env: runtime, encoding: 'utf8' }).status === 0);
   const out = stdout || process.stdout;
   const err = stderr || process.stderr;
+  reportProject(dir, out);
   const checks = [
     ['git', 'git'],
     ['gh', 'gh'],

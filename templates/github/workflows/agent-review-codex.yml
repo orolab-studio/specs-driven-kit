@@ -1,0 +1,63 @@
+# Read-only PR review for Codex.
+# Auth: secrets.OPENAI_API_KEY. OIDC alternative: github-oidc true plus
+# identity-provider-id and service-account-id. Do not set openai-api-key in that mode.
+# id-token: write is required for that OIDC exchange.
+name: agent-review
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+concurrency:
+  group: agent-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+jobs:
+  review:
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 1
+      - name: review depth
+        id: depth
+        run: |
+          deep=0
+          if grep -R -h -E '^Risk:[[:space:]]*high' specs-driven/changes --exclude-dir=archive >/dev/null 2>&1; then
+            deep=1
+          fi
+          echo "deep=$deep" >> "$GITHUB_OUTPUT"
+      - uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1.15
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          safety-strategy: drop-sudo
+          permission-profile: :read-only
+          prompt: |
+            DEEP: ${{ steps.depth.outputs.deep }}
+            Read skills/reviewer/SKILL.md and follow it. When DEEP is 1, also review failure modes, auth, migrations, and the feature flag. Compare the diff to specs-driven/changes/. Do not edit files or push.
+  mention:
+    if: >-
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@codex')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@codex'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 1
+      - uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1.15
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          safety-strategy: drop-sudo
+          permission-profile: :read-only
+          prompt: |
+            Read skills/reviewer/SKILL.md and follow it. Answer the @codex comment. Do not edit files or push.

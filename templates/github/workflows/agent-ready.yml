@@ -1,6 +1,7 @@
 # Starts from an issue labeled agent-ready (L8). A pull_request label is the same gate.
-# contents: write stays so actions/checkout can persist credentials and the agent can push its own branch.
-# issues: write lets the job comment on the issue that started the run.
+# contents: write — checkout can persist credentials and the agent can push its own branch.
+# pull-requests: write — comment on the PR. issues: write — comment on the triggering issue.
+# Claude and Codex also request an OIDC token so federation can replace the long-lived secret. Cursor and Kiro do not.
 name: agent-ready
 on:
   issues:
@@ -11,7 +12,7 @@ permissions:
   contents: write
   pull-requests: write
   issues: write
-  id-token: write
+{{ID_TOKEN}}
 concurrency:
   group: agent-ready-${{ github.event.issue.number || github.event.pull_request.number }}
   cancel-in-progress: true

@@ -25,19 +25,20 @@ export const CORE_SKILLS = [
   'test-writer',
   'implementer',
   'reviewer',
-  'add-web-page',
-  'debug-fix',
-  'hotfix',
-  'pr-evidence',
+  'fix',
   'parallel-batch',
 ];
 
+export const LEGACY_SKILLS = ['debug-fix', 'hotfix', 'pr-evidence'];
+
 export const AREA_SKILLS = {
-  web: [],
+  web: ['add-web-page'],
   backend: ['add-api-endpoint'],
   db: ['add-db-migration'],
   mobile: ['add-mobile-screen'],
 };
+
+export const COMMANDS = ['sdk', 'ask', 'new', 'code', 'check', 'done'];
 
 export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PLACEHOLDER = /<[A-Z][A-Z0-9_]*>/;

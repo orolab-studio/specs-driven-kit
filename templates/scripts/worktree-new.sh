@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 1 task = 1 worktree = 1 branch. At most 3 worktrees for the current git user.email [estimate].
-# Do not copy .env. Copy .env.example when it exists and is not already in the worktree.
-# Write PORT, DB_SCHEMA, REDIS_PREFIX, STORAGE_DIR, and GIT_USER to .worktree.env.
+# Copy .env when it exists, and .env.example when the worktree does not already have it.
+# Write PORT, DB_SCHEMA, REDIS_PREFIX, BROWSER_PROFILE_DIR, STORAGE_DIR, and GIT_USER to .worktree.env.
 set -euo pipefail
 
 name="${1:-}"
@@ -32,6 +32,9 @@ fi
 dest="$root/.worktrees/$name"
 git worktree add -b "$name" "$dest"
 
+if [[ -f "$root/.env" && ! -f "$dest/.env" ]]; then
+  cp "$root/.env" "$dest/.env"
+fi
 if [[ -f "$root/.env.example" && ! -f "$dest/.env.example" ]]; then
   cp "$root/.env.example" "$dest/.env.example"
 fi
@@ -39,11 +42,12 @@ fi
 hash="$(printf '%s' "$name" | cksum | awk '{print $1}')"
 port="$((20000 + hash % 10000))"
 schema="wt_$(printf '%s' "$name" | tr '/.-' '___')"
-mkdir -p "$dest/.local/storage"
+mkdir -p "$dest/.local/storage" "$dest/.local/browser-profile"
 cat > "$dest/.worktree.env" <<EOF
 PORT=${port}
 DB_SCHEMA=${schema}
 REDIS_PREFIX=${schema}:
+BROWSER_PROFILE_DIR=${dest}/.local/browser-profile
 STORAGE_DIR=${dest}/.local/storage
 GIT_USER=${email}
 EOF

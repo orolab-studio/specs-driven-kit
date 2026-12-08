@@ -4,6 +4,12 @@
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
+if [[ -f "$root/.worktree.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$root/.worktree.env"
+  set +a
+fi
 # The agent must not smuggle SDK_ALLOW_TESTS into the hook. CI is the human gate.
 unset SDK_ALLOW_TESTS
 bash "$root/scripts/guard.sh" commit

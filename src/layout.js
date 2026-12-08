@@ -57,10 +57,10 @@ export function mcpRel(tool) {
 
 export function invocationHint(tool) {
   assertTool(tool);
-  if (tool === 'codex') return 'Codex: $spec-change (skill in .agents/skills)';
-  if (tool === 'kiro') return 'Kiro: skill spec-change in .kiro/skills';
-  if (tool === 'cursor') return 'Cursor: /spec-change';
-  return 'Claude Code: /spec-change';
+  if (tool === 'codex') return 'Codex prompts are in .codex/prompts. If they do not load, copy them to ~/.codex/prompts. Then type /sdk.';
+  if (tool === 'kiro') return 'Kiro: .kiro/prompts (steering note .kiro/steering/sdk.md). Type /sdk.';
+  if (tool === 'cursor') return 'Cursor: /sdk';
+  return 'Claude Code: /sdk';
 }
 
 export function stripToBody(content) {

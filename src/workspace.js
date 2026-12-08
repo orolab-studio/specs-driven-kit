@@ -10,6 +10,7 @@ import {
   WORKSPACE,
 } from './constants.js';
 import { mergeSpec, parseBlocks, parseDelta } from './delta.js';
+import { writeFeatureMap } from './feature-map.js';
 
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -134,13 +135,23 @@ function listedOwners(dir) {
 function approvalError(dir, proposal) {
   const raw = approvedBy(proposal);
   const name = normLogin(raw);
-  if (!name) return 'add `Approved-by: <github-login>` to proposal.md before apply';
+  if (!name) return 'an owner adds the plan-approved label. Approved-by on the proposal is the local fallback';
   if (isBotName(raw) || isBotName(name)) return `Approved-by ${raw} is not a human owner`;
   const owners = listedOwners(dir);
   if (!owners.has(name)) {
     return `Approved-by ${raw} is not an owner in specs-driven/config.yaml or CODEOWNERS`;
   }
   return '';
+}
+
+export function planApproval(dir, proposal) {
+  const error = approvalError(dir, proposal);
+  return { ok: !error, error };
+}
+
+function riskOf(proposal) {
+  const match = proposal.match(/^Risk:\s*(\S+)\s*$/m);
+  return match ? match[1] : '';
 }
 
 function isTestFile(rel) {
@@ -195,11 +206,16 @@ function knownReqIds(dir, capability) {
   return ids;
 }
 
+function untouchedTemplate(text) {
+  return /<(OBSERVABLE_RESULT|TITLE|TRIGGER|RESPONSE|ONE_SENTENCE|PATH)>/.test(text);
+}
+
 function traceErrors(dir, id) {
   const errors = [];
   const seen = new Set();
   for (const deltaFile of listDeltaFiles(dir, id)) {
     const text = fs.readFileSync(deltaFile.file, 'utf8');
+    if (untouchedTemplate(text)) continue;
     for (const ac of text.match(/\bAC-[A-Za-z0-9-]+\b/g) || []) seen.add(ac);
   }
   const files = walkTestFiles(dir);
@@ -256,6 +272,8 @@ export function validateChange(dir, id, options = {}) {
       if (!hasHeading(proposal, heading)) errors.push(`proposal.md missing ${heading}`);
     }
     if (!tier) errors.push('proposal.md missing Tier: tier-0, quick, or full');
+    const risk = riskOf(proposal);
+    if (risk && !['low', 'med', 'high'].includes(risk)) errors.push('proposal.md Risk must be low, med, or high');
     errors.push(...placeholderErrors(proposal, 'proposal.md'));
   }
   if (design) {
@@ -291,11 +309,19 @@ export function validateChange(dir, id, options = {}) {
     for (const req of [...parsed.added, ...parsed.modified]) {
       errors.push(...requirementErrors(req, deltaFile.capability, id));
     }
+    const risk = riskOf(proposal);
+    if (risk === 'med' || risk === 'high') {
+      for (const req of parsed.added) {
+        if (!/^Flag:\s*(none|[A-Za-z0-9_-]+)\s*$/m.test(req.body)) {
+          errors.push(`${deltaFile.capability}: ${req.id} needs Flag: <name> or Flag: none`);
+        }
+      }
+    }
   }
 
   if (options.forApply) {
     const approval = approvalError(dir, proposal);
-    if (approval) errors.push(approval);
+    if (approval) errors.push(`${approval}\nFix: an owner adds the plan-approved label`);
   }
   if (options.trace) errors.push(...traceErrors(dir, id));
   return { id, ok: errors.length === 0, errors, warnings, tier };
@@ -362,5 +388,6 @@ export function archiveChange(dir, id, today = new Date()) {
   }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.renameSync(changeDir(dir, id), dest);
+  writeFeatureMap(dir);
   return { archivedTo: dest, specs: merges.map((merge) => merge.target) };
 }
