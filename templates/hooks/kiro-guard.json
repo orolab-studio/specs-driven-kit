@@ -1,6 +1,24 @@
 {
-  "name": "specs-driven-guard",
-  "description": "Gọi scripts/guard.sh. Schema hook Kiro có thể khác; đối chiếu docs Kiro trước khi bật.",
-  "when": "preToolUse",
-  "then": "bash scripts/guard.sh kiro"
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "specs-driven-guard",
+      "trigger": "PreToolUse",
+      "matcher": "shell|write|Bash|Edit|fs_write|execute_bash",
+      "action": {
+        "type": "command",
+        "command": "bash scripts/guard.sh kiro"
+      },
+      "enabled": true
+    },
+    {
+      "name": "specs-driven-stop",
+      "trigger": "Stop",
+      "action": {
+        "type": "command",
+        "command": "bash scripts/notify.sh agent-stop"
+      },
+      "enabled": true
+    }
+  ]
 }

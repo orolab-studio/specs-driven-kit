@@ -28,15 +28,15 @@ MCP khi cần data ngoài. Claude `.mcp.json`. Kiro `.kiro/settings/mcp.json`. C
 
 ## Enforcement
 
-`scripts/guard.sh` chặn lệnh phá, đọc secret, migrate không local, sửa test, sửa migration, và file outside plan khi chỉ có một change đang mở.
+`scripts/guard.sh` chặn lệnh phá, đọc secret, migrate không local, sửa test, sửa migration, và file outside plan khi chỉ có một change đang mở. Claude Code và Kiro: PreToolUse thoát mã 2 thì mới chặn (stderr là lý do). Mã khác không chặn.
 
-Claude Code: `.claude/settings.json` gọi guard ở PreToolUse và `scripts/notify.sh` ở Stop (cần `SLACK_WEBHOOK_URL`). Matcher hook có thể đổi theo bản Claude.
+Claude Code: `.claude/settings.json` (merge, không xoá key khác) gọi guard ở PreToolUse và `scripts/notify.sh` ở Stop. Cần `SLACK_WEBHOOK_URL` thì Stop mới gửi Slack.
 
-Kiro: `.kiro/hooks/guard.json` là mẫu. Field `when` / `then` có thể không khớp schema Kiro; đối chiếu docs trước khi bật.
+Kiro: `.kiro/hooks/guard.json` schema `version: v1`, trigger `PreToolUse` và `Stop`. Init nối thêm hook theo `name`, không xoá hook sẵn có. Matcher là regex tên tool.
 
-Codex và Cursor: kit không ship file hook. Dùng pre-commit và CI. Nếu tool có hook, trỏ `scripts/guard.sh`.
+Codex và Cursor: kit không ship file hook. Dùng pre-commit và CI. Nếu tool có hook, trỏ `scripts/guard.sh` và thoát mã 2 khi muốn chặn.
 
-`lefthook.yml` chạy `scripts/pre-commit.sh` (secret, format, lint, typecheck; dưới 30s [estimate]). CI: `.github/workflows/ci.yml` → `scripts/ci-gates.sh` (lint/type/test nếu đã điền `scripts/commands.env`, gitleaks nếu có trong PATH, chặn `eslint-disable` / `@ts-ignore` / `noqa` mới, chặn sửa test đã có trên base, chặn đổi eslint/tsconfig/ruff/lefthook nếu thiếu label `lint-config-approved`).
+`init` trong git repo chạy `lefthook install` nếu `lefthook` hoặc `npx --no-install lefthook` có sẵn. Không thì `core.hooksPath=.githooks`. Pre-commit gọi `gitleaks git --staged` (bản cũ: `gitleaks protect --staged`). Thiếu gitleaks thì commit dừng, trừ `SDK_SKIP_GITLEAKS=1` (lúc đó chỉ còn heuristic). CI dùng `gitleaks/gitleaks-action@v3` trên full history (`fetch-depth: 0`). `.gitleaks.toml` bật rule mặc định. `scripts/ci-gates.sh` vẫn chặn `eslint-disable` / `@ts-ignore` / `noqa` mới, sửa test đã có trên base, và đổi eslint/tsconfig/ruff/lefthook nếu thiếu label `lint-config-approved`. Pre-commit format/lint/typecheck dưới 30s [estimate].
 
 `specs-driven/ruleset.json` là mẫu import GitHub rulesets. Schema API có thể đổi; đối chiếu trước khi apply. Không tự bật trên GitHub.
 

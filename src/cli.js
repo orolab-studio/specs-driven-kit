@@ -6,7 +6,7 @@ import { UsageError, parseArgs } from './args.js';
 import { evaluate } from './check.js';
 import { TOOLS, packageRoot } from './constants.js';
 import { assertTool } from './layout.js';
-import { applyPlan, parseAreas, parseModulePaths, planInit } from './scaffold.js';
+import { applyPlan, installGitHooks, parseAreas, parseModulePaths, planInit } from './scaffold.js';
 import { applyChange, archiveChange, createChange, validateChange, validateWorkspace } from './workspace.js';
 
 function helpText() {
@@ -110,8 +110,9 @@ export async function main(argv, io = {}) {
             '4. specs-driven-kit change <id> --capability <name>',
             '5. Worktree: bash scripts/worktree-new.sh <branch>',
           ].join('\n');
-      const listed = results.map((item) => `${item.action} ${item.path}`).join('\n');
-      emit(stdout, flags, { ok: true, tool, hint, results }, `${listed}${steps ? `\n${steps}` : ''}`);
+      const hookNote = installGitHooks(dir, { dryRun: Boolean(flags['dry-run']) });
+      const listed = results.map((item) => `${item.action} ${item.path}${item.note ? ` (${item.note})` : ''}`).join('\n');
+      emit(stdout, flags, { ok: true, tool, hint, hooks: hookNote, results }, `${listed}\n${hookNote}${steps ? `\n${steps}` : ''}`);
       return 0;
     }
 

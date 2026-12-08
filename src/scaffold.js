@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig, writeConfig } from './config.js';
@@ -48,7 +49,52 @@ function pushFile(plan, dir, rel, content, extra = {}) {
     dest: path.join(dir, rel),
     content: newline(content),
     always: Boolean(extra.always),
+    merge: extra.merge || '',
+    executable: Boolean(extra.executable),
   });
+}
+
+function mergeClaudeSettings(existingText, incomingText) {
+  const incoming = JSON.parse(incomingText);
+  if (!existingText) return { content: `${JSON.stringify(incoming, null, 2)}\n` };
+  let existing;
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return { skip: true, note: 'settings.json không phải JSON, giữ nguyên' };
+  }
+  if (!existing.hooks || typeof existing.hooks !== 'object' || Array.isArray(existing.hooks)) existing.hooks = {};
+  for (const [event, groups] of Object.entries(incoming.hooks || {})) {
+    if (!Array.isArray(groups)) continue;
+    const current = Array.isArray(existing.hooks[event]) ? existing.hooks[event] : [];
+    for (const group of groups) {
+      const commands = (group.hooks || []).map((hook) => hook.command);
+      const present = current.some((item) => (item.hooks || []).some((hook) => commands.includes(hook.command)));
+      if (!present) current.push(group);
+    }
+    existing.hooks[event] = current;
+  }
+  return { content: `${JSON.stringify(existing, null, 2)}\n` };
+}
+
+function mergeKiroHooks(existingText, incomingText) {
+  const incoming = JSON.parse(incomingText);
+  if (!existingText) return { content: `${JSON.stringify(incoming, null, 2)}\n` };
+  let existing;
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return { skip: true, note: 'guard.json không phải JSON, giữ nguyên' };
+  }
+  if (!Array.isArray(existing.hooks)) {
+    return { skip: true, note: 'guard.json không phải schema v1, giữ nguyên' };
+  }
+  const names = new Set(existing.hooks.map((hook) => hook.name));
+  for (const hook of incoming.hooks || []) {
+    if (!names.has(hook.name)) existing.hooks.push(hook);
+  }
+  if (!existing.version) existing.version = 'v1';
+  return { content: `${JSON.stringify(existing, null, 2)}\n` };
 }
 
 export function planInit(dir, options) {
@@ -96,6 +142,10 @@ export function planInit(dir, options) {
   for (const script of ['guard.sh', 'ci-gates.sh', 'pre-commit.sh', 'notify.sh', 'worktree-new.sh', 'worktree-prune.sh']) {
     pushFile(plan, dir, path.join('scripts', script), readTemplate(path.join('scripts', script)));
   }
+  pushFile(plan, dir, path.join('.githooks', 'pre-commit'), readTemplate(path.join('githooks', 'pre-commit')), {
+    executable: true,
+  });
+  pushFile(plan, dir, '.gitleaks.toml', readTemplate('gitleaks.toml'));
   pushFile(plan, dir, 'lefthook.yml', readTemplate('lefthook.yml'));
   pushFile(plan, dir, path.join('scripts', 'commands.env'), readTemplate('commands.env'));
   pushFile(plan, dir, path.join('.github', 'workflows', 'ci.yml'), readTemplate(path.join('github', 'workflows', 'ci.yml')));
@@ -106,10 +156,14 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('specs-driven', 'agent-prompt.md'), readTemplate('agent-prompt.md'));
   pushFile(plan, dir, path.join('specs-driven', 'ruleset.json'), readTemplate('ruleset.json'));
   if (options.tool === 'claude') {
-    pushFile(plan, dir, path.join('.claude', 'settings.json'), readTemplate(path.join('hooks', 'claude-settings.json')));
+    pushFile(plan, dir, path.join('.claude', 'settings.json'), readTemplate(path.join('hooks', 'claude-settings.json')), {
+      merge: 'claude-settings',
+    });
   }
   if (options.tool === 'kiro') {
-    pushFile(plan, dir, path.join('.kiro', 'hooks', 'guard.json'), readTemplate(path.join('hooks', 'kiro-guard.json')));
+    pushFile(plan, dir, path.join('.kiro', 'hooks', 'guard.json'), readTemplate(path.join('hooks', 'kiro-guard.json')), {
+      merge: 'kiro-hooks',
+    });
   }
   if (!fs.existsSync(path.join(dir, '.gitignore'))) {
     pushFile(plan, dir, '.gitignore', readTemplate('gitignore'));
@@ -136,14 +190,56 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
       results.push({ path: item.rel, action: exists ? (writeOver ? 'would-overwrite' : 'would-skip') : 'would-create' });
       continue;
     }
+    if (item.merge) {
+      const current = exists ? fs.readFileSync(item.dest, 'utf8') : '';
+      const merged = item.merge === 'claude-settings'
+        ? mergeClaudeSettings(current, item.content)
+        : mergeKiroHooks(current, item.content);
+      if (merged.skip) {
+        results.push({ path: item.rel, action: 'skip', note: merged.note || '' });
+        continue;
+      }
+      if (dryRun) {
+        results.push({ path: item.rel, action: exists ? 'would-merge' : 'would-create' });
+        continue;
+      }
+      fs.mkdirSync(path.dirname(item.dest), { recursive: true });
+      fs.writeFileSync(item.dest, merged.content);
+      results.push({ path: item.rel, action: exists ? 'merge' : 'create' });
+      continue;
+    }
     if (exists && !writeOver) {
       results.push({ path: item.rel, action: 'skip' });
       continue;
     }
     fs.mkdirSync(path.dirname(item.dest), { recursive: true });
     fs.writeFileSync(item.dest, item.content);
-    if (item.dest.endsWith('.sh')) fs.chmodSync(item.dest, 0o755);
+    if (item.dest.endsWith('.sh') || item.executable) fs.chmodSync(item.dest, 0o755);
     results.push({ path: item.rel, action: exists ? 'overwrite' : 'create' });
   }
   return results;
+}
+
+export function installGitHooks(dir, { dryRun = false } = {}) {
+  const inside = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: dir, encoding: 'utf8' });
+  if (inside.status !== 0) return 'Không phải git repo: bỏ qua cài git hook.';
+  const binary = spawnSync('lefthook', ['version'], { cwd: dir, encoding: 'utf8' });
+  const npx = binary.status === 0
+    ? null
+    : spawnSync('npx', ['--no-install', 'lefthook', 'version'], { cwd: dir, encoding: 'utf8' });
+  const runner = binary.status === 0 ? ['lefthook'] : npx?.status === 0 ? ['npx', '--no-install', 'lefthook'] : null;
+  if (runner) {
+    if (dryRun) return 'Sẽ chạy lefthook install.';
+    const installed = spawnSync(runner[0], [...runner.slice(1), 'install'], { cwd: dir, encoding: 'utf8' });
+    if (installed.status === 0) return 'Đã cài git hook bằng lefthook install.';
+  }
+  if (dryRun) return 'Sẽ đặt core.hooksPath=.githooks (lefthook không có sẵn).';
+  const current = spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: dir, encoding: 'utf8' });
+  const existing = (current.stdout || '').trim();
+  if (existing && existing !== '.githooks') {
+    return `core.hooksPath đang là ${existing}. Không đổi. Mẫu vẫn ở .githooks/pre-commit.`;
+  }
+  const set = spawnSync('git', ['config', 'core.hooksPath', '.githooks'], { cwd: dir, encoding: 'utf8' });
+  if (set.status !== 0) return 'Không đặt được core.hooksPath.';
+  return 'Đã cài git hook: core.hooksPath=.githooks (lefthook không có sẵn).';
 }

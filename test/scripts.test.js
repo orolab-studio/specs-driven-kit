@@ -41,7 +41,39 @@ test('guard blocks destructive commands, tests, migrations, and files outside th
   assert.equal(inside.status, 0, inside.stderr);
 
   const hooked = bash(guard, ['claude'], { input: '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' });
-  assert.equal(hooked.status, 1);
+  assert.equal(hooked.status, 2);
+  assert.match(hooked.stderr, /blocked:/);
+  const edit = bash(guard, ['claude'], {
+    input: '{"tool_name":"Edit","tool_input":{"file_path":"src/app.test.js"}}',
+  });
+  assert.equal(edit.status, 2);
+  assert.match(edit.stderr, /test edit/);
+  const kiro = bash(guard, ['kiro'], {
+    input: '{"tool_name":"execute_bash","tool_input":{"command":"rm -rf /"}}',
+  });
+  assert.equal(kiro.status, 2);
+});
+
+test('commit scan fails closed without gitleaks unless SDK_SKIP_GITLEAKS=1', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sec-'));
+  const git = (args) =>
+    spawnSync('git', ['-c', 'user.email=dev@example.com', '-c', 'user.name=Dev', ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+  assert.equal(git(['init']).status, 0);
+  fs.writeFileSync(path.join(dir, 'README.md'), 'ok\n');
+  assert.equal(git(['add', 'README.md']).status, 0);
+  assert.equal(git(['commit', '-m', 'init']).status, 0);
+  fs.writeFileSync(path.join(dir, 'leak.txt'), 'AKIA0123456789ABCDEF\n');
+  assert.equal(git(['add', 'leak.txt']).status, 0);
+  const env = { ...process.env, PATH: '/usr/bin:/bin', SDK_SKIP_GITLEAKS: '' };
+  const missing = bash(guard, ['commit'], { cwd: dir, env });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /SDK_SKIP_GITLEAKS=1/);
+  const skipped = bash(guard, ['commit'], { cwd: dir, env: { ...env, SDK_SKIP_GITLEAKS: '1' } });
+  assert.equal(skipped.status, 1);
+  assert.match(skipped.stderr, /secret in commit/);
 });
 
 test('worktree-new assigns isolation env and prune removes a merged branch', () => {

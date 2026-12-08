@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# CI: lint/type/test nếu đã điền lệnh, gitleaks hoặc heuristic, chặn suppression mới,
+# CI: lint/type/test nếu đã điền lệnh. Secret scan là gitleaks-action trong workflow.
+# Chặn suppression mới,
 # chặn sửa test đã có trên base, chặn đổi lint config khi thiếu label lint-config-approved.
 # Heuristic test: path chứa test/spec và đã tồn tại trên BASE_REF thì fail. File test mới thì được.
 set -u
@@ -32,16 +33,6 @@ read_env() {
 run_cmd lint "${LINT_CMD:-$(read_env LINT_CMD)}" "<LINT_CMD>"
 run_cmd typecheck "${TYPECHECK_CMD:-$(read_env TYPECHECK_CMD)}" "<TYPECHECK_CMD>"
 run_cmd test "${TEST_CMD:-$(read_env TEST_CMD)}" "<TEST_CMD>"
-
-if command -v gitleaks >/dev/null 2>&1; then
-  gitleaks detect --source "$root" --redact
-else
-  printf 'gitleaks không có trong PATH. Heuristic secret chạy thay.\n'
-  if git grep -I -E 'AKIA[0-9A-Z]{16}|BEGIN (RSA |OPENSSH )?PRIVATE KEY' -- . >/dev/null 2>&1; then
-    printf 'thấy pattern secret\n' >&2
-    exit 1
-  fi
-fi
 
 base="${BASE_REF:-}"
 if [[ -z "$base" ]] || ! git rev-parse --verify "$base" >/dev/null 2>&1; then

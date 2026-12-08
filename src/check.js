@@ -78,8 +78,10 @@ export function evaluate(dir) {
 
   items.push(item('guard', read(dir, 'scripts/guard.sh').includes('outside plan'), 'scripts/guard.sh'));
   items.push(item('pre-commit', exists(dir, 'lefthook.yml') && exists(dir, 'scripts/pre-commit.sh'), 'lefthook.yml'));
-  items.push(item('ci', read(dir, '.github/workflows/ci.yml').includes('ci-gates.sh'), '.github/workflows/ci.yml'));
-  items.push(item('ci-gates', read(dir, 'scripts/ci-gates.sh').includes('gitleaks') && read(dir, 'scripts/ci-gates.sh').includes('eslint-disable'), 'scripts/ci-gates.sh'));
+  items.push(item('ci', read(dir, '.github/workflows/ci.yml').includes('ci-gates.sh') && read(dir, '.github/workflows/ci.yml').includes('gitleaks/gitleaks-action'), '.github/workflows/ci.yml'));
+  items.push(item('gitleaks', read(dir, '.gitleaks.toml').includes('useDefault') && read(dir, 'scripts/guard.sh').includes('gitleaks git'), '.gitleaks.toml'));
+  items.push(item('ci-gates', read(dir, 'scripts/ci-gates.sh').includes('eslint-disable'), 'scripts/ci-gates.sh'));
+  items.push(item('git-hooks', read(dir, '.githooks/pre-commit').includes('pre-commit.sh'), '.githooks/pre-commit'));
   items.push(item('ruleset', read(dir, `${WORKSPACE}/ruleset.json`).includes('pull_request'), `${WORKSPACE}/ruleset.json`));
   if (tool === 'claude') {
     items.push(item('hooks', read(dir, '.claude/settings.json').includes('scripts/guard.sh'), '.claude/settings.json'));

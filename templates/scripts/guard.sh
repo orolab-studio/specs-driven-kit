@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Chặn lệnh phá, đọc secret, sửa test/migration, và file ngoài plan.
 # Cách gọi: guard.sh edit <path> | bash <cmd> | commit | claude | kiro
-# Heuristic. Claude/Kiro stdin là JSON hook; field có thể đổi theo bản tool.
+# Claude Code và Kiro: PreToolUse chỉ bị chặn khi exit 2 (stderr là lý do). Exit khác không chặn.
+# https://code.claude.com/docs/en/hooks — https://kiro.dev/docs/hooks
 set -u
 
+block_code=1
 block() {
   printf 'blocked: %s\n' "$1" >&2
-  exit 1
+  exit "$block_code"
 }
 
 is_test_path() {
@@ -75,14 +77,65 @@ check_bash() {
   fi
 }
 
-check_commit() {
-  local diff
+regex_commit_scan() {
+  local diff added
   diff="$(git diff --cached -U0 2>/dev/null || true)"
-  local added
   added="$(printf '%s\n' "$diff" | grep -E '^\+' | grep -vE '^\+\+\+' || true)"
   if printf '%s\n' "$added" | grep -E -q 'AKIA[0-9A-Z]{16}|BEGIN (RSA |OPENSSH )?PRIVATE KEY'; then
     block "secret in commit"
   fi
+}
+
+check_commit() {
+  if command -v gitleaks >/dev/null 2>&1; then
+    if gitleaks git --help >/dev/null 2>&1; then
+      # v8.19+: `protect --staged` đã deprecated. `--staged` quét đúng index.
+      gitleaks git --staged --no-banner || exit $?
+      return 0
+    fi
+    if gitleaks protect --help >/dev/null 2>&1; then
+      gitleaks protect --staged --no-banner || exit $?
+      return 0
+    fi
+    printf 'gitleaks có nhưng không có git --staged hay protect --staged.\n' >&2
+    exit 1
+  fi
+  if [[ "${SDK_SKIP_GITLEAKS:-}" == 1 ]]; then
+    printf 'SDK_SKIP_GITLEAKS=1: không có gitleaks, chạy heuristic.\n' >&2
+    regex_commit_scan
+    return 0
+  fi
+  printf 'Thiếu gitleaks. Cài https://github.com/gitleaks/gitleaks rồi commit lại.\n' >&2
+  printf 'Chỉ bỏ qua khi chủ đích: SDK_SKIP_GITLEAKS=1.\n' >&2
+  exit 1
+}
+
+parse_hook() {
+  local input="$1"
+  if command -v jq >/dev/null 2>&1; then
+    tool="$(printf '%s' "$input" | jq -r '.tool_name // empty')"
+    cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty')"
+    file="$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.path // .tool_input.filePath // empty')"
+    return 0
+  fi
+  local parsed
+  parsed="$(printf '%s' "$input" | node -e '
+    let raw = "";
+    process.stdin.on("data", (chunk) => { raw += chunk; });
+    process.stdin.on("end", () => {
+      const data = JSON.parse(raw);
+      const input = data.tool_input || {};
+      const file = input.file_path || input.path || input.filePath || "";
+      const enc = (value) => encodeURIComponent(String(value ?? ""));
+      process.stdout.write([enc(data.tool_name || ""), enc(input.command || ""), enc(file)].join("\n"));
+    });
+  ')" || {
+    printf 'không đọc được JSON hook\n' >&2
+    exit "$block_code"
+  }
+  tool="$(printf '%s' "$parsed" | sed -n '1p' | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>process.stdout.write(decodeURIComponent(s.trim())))')"
+  cmd="$(printf '%s' "$parsed" | sed -n '2p' | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>process.stdout.write(decodeURIComponent(s.trim())))')"
+  file="$(printf '%s' "$parsed" | sed -n '3p' | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>process.stdout.write(decodeURIComponent(s.trim())))')"
 }
 
 mode="${1:-}"
@@ -91,17 +144,15 @@ case "$mode" in
   bash) check_bash "${2:-}" ;;
   commit) check_commit ;;
   claude | kiro)
+    block_code=2
     input="$(cat || true)"
-    tool="$(printf '%s' "$input" | sed -n 's/.*"tool_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    tool=""
+    cmd=""
+    file=""
+    parse_hook "$input"
     case "$tool" in
-      Bash)
-        cmd="$(printf '%s' "$input" | sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\(.*\)".*/\1/p' | head -n 1)"
-        check_bash "$cmd"
-        ;;
-      Edit | Write | MultiEdit)
-        file="$(printf '%s' "$input" | sed -n 's/.*"file_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-        check_edit "$file"
-        ;;
+      Bash | bash | shell | execute_bash) check_bash "$cmd" ;;
+      Edit | Write | MultiEdit | fs_write | write) check_edit "$file" ;;
     esac
     ;;
   *)

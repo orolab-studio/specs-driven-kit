@@ -35,6 +35,43 @@ function writePlan(dir, id = 'add-health') {
   );
 }
 
+test('claude init merges settings and installs core.hooksPath', () => {
+  const dir = tmp();
+  assert.equal(spawnSync('git', ['init'], { cwd: dir, encoding: 'utf8' }).status, 0);
+  fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude/settings.json'), `${JSON.stringify({ env: { FOO: 'bar' } })}\n`);
+  fs.mkdirSync(path.join(dir, '.kiro/hooks'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, '.kiro/hooks/guard.json'),
+    `${JSON.stringify({ version: 'v1', hooks: [{ name: 'other', trigger: 'Stop', action: { type: 'command', command: 'true' } }] })}\n`,
+  );
+  const claude = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--dir', dir]);
+  assert.equal(claude.status, 0, claude.stderr);
+  assert.match(claude.stdout, /core\.hooksPath=\.githooks/);
+  const settings = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
+  assert.equal(settings.env.FOO, 'bar');
+  const hookText = JSON.stringify(settings.hooks);
+  assert.match(hookText, /scripts\/guard\.sh claude/);
+  assert.match(hookText, /scripts\/notify\.sh/);
+  const hooksPath = spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(hooksPath.stdout.trim(), '.githooks');
+  assert.match(fs.readFileSync(path.join(dir, '.githooks/pre-commit'), 'utf8'), /pre-commit\.sh/);
+
+  const kiroDir = tmp();
+  assert.equal(spawnSync('git', ['init'], { cwd: kiroDir, encoding: 'utf8' }).status, 0);
+  fs.mkdirSync(path.join(kiroDir, '.kiro/hooks'), { recursive: true });
+  fs.writeFileSync(
+    path.join(kiroDir, '.kiro/hooks/guard.json'),
+    `${JSON.stringify({ version: 'v1', hooks: [{ name: 'other', trigger: 'Stop', action: { type: 'command', command: 'true' } }] })}\n`,
+  );
+  const kiro = run(['init', '--yes', '--tool', 'kiro', '--areas', 'web', '--dir', kiroDir]);
+  assert.equal(kiro.status, 0, kiro.stderr);
+  const hooks = JSON.parse(fs.readFileSync(path.join(kiroDir, '.kiro/hooks/guard.json'), 'utf8'));
+  assert.ok(hooks.hooks.some((hook) => hook.name === 'other'));
+  assert.ok(hooks.hooks.some((hook) => hook.name === 'specs-driven-guard' && hook.trigger === 'PreToolUse'));
+  assert.ok(hooks.hooks.some((hook) => hook.name === 'specs-driven-stop' && hook.trigger === 'Stop'));
+});
+
 test('help and missing tool', () => {
   const help = run(['--help']);
   assert.equal(help.status, 0);

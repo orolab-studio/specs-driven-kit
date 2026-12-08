@@ -1,0 +1,4 @@
+title = "specs-driven-kit"
+
+[extend]
+useDefault = true
