@@ -129,17 +129,19 @@ export async function main(argv, io = {}) {
       const hookNote = installGitHooks(dir, { dryRun: Boolean(flags['dry-run']) });
       const listed = results.map((item) => `${item.action} ${item.path}${item.note ? ` (${item.note})` : ''}`).join('\n');
       emit(stdout, flags, { ok: true, tool, hint, hooks: hookNote, results }, `${listed}\n${hookNote}${steps ? `\n${steps}` : ''}`);
-      if (flags['dry-run']) return 0;
-      return runDoctor({
-        tool,
-        tools,
-        stdout,
-        stderr,
-        isTTY,
-        yes: Boolean(flags.yes),
-        env: process.env,
-        ask: isTTY && !flags.yes ? ask : undefined,
-      });
+      if (!flags['dry-run']) {
+        await runDoctor({
+          tool,
+          tools,
+          stdout,
+          stderr,
+          isTTY,
+          yes: Boolean(flags.yes),
+          env: process.env,
+          ask: isTTY && !flags.yes ? ask : undefined,
+        });
+      }
+      return 0;
     }
 
     if (command === 'doctor') {

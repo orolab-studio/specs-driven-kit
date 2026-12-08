@@ -67,7 +67,12 @@ export function parseConfig(text) {
   return config;
 }
 
+const CONFIG_RESERVED = new Set(['schema', 'tool', 'tools', 'owner', 'owners', 'areas', 'modules', 'level']);
+
 export function writeConfig(config) {
+  const extras = Object.entries(config).filter(
+    ([key, value]) => !CONFIG_RESERVED.has(key) && (typeof value === 'string' || typeof value === 'number'),
+  );
   const lines = [
     'schema: level-up',
     `tool: ${config.tool}`,
@@ -78,7 +83,8 @@ export function writeConfig(config) {
     'areas:',
     ...config.areas.map((area) => `  - ${area}`),
     'modules:',
-    ...Object.entries(config.modules).map(([key, value]) => `  ${key}: ${JSON.stringify(value)}`),
+    ...Object.entries(config.modules || {}).map(([key, value]) => `  ${key}: ${JSON.stringify(value)}`),
+    ...extras.map(([key, value]) => `${key}: ${JSON.stringify(value)}`),
     '',
   ];
   return lines.join('\n');

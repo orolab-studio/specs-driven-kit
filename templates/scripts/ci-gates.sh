@@ -17,7 +17,7 @@ run_cmd() {
     printf 'notice: skip %s (empty)\n' "$label"
     return 0
   fi
-  bash -lc "$value"
+  bash -lc "$value" || return $?
 }
 
 env_file="$root/scripts/commands.env"
@@ -37,12 +37,22 @@ trim() {
   printf '%s' "$value"
 }
 
+split_commas() {
+  local raw="$1" item
+  [[ -n "$raw" ]] || return 0
+  while [[ "$raw" == *","* ]]; do
+    item="${raw%%,*}"
+    printf '%s\n' "$item"
+    raw="${raw#*,}"
+  done
+  printf '%s\n' "$raw"
+}
+
 has_label() {
   local want="$1" raw="${PR_LABELS:-}" label
-  local IFS=','
-  for label in $raw; do
+  while read -r label; do
     [[ "$(trim "$label")" == "$want" ]] && return 0
-  done
+  done < <(split_commas "$raw")
   return 1
 }
 
@@ -57,15 +67,15 @@ human_login() {
 
 actor_for() {
   local want="$1" pair name login
-  local IFS=','
-  for pair in ${LABEL_ACTORS:-}; do
+  while read -r pair; do
+    [[ -n "$pair" ]] || continue
     name="$(trim "${pair%%=*}")"
     login="$(trim "${pair#*=}")"
     if [[ "$name" == "$want" ]]; then
       printf '%s' "$login"
       return 0
     fi
-  done
+  done < <(split_commas "${LABEL_ACTORS:-}")
   return 1
 }
 
@@ -126,11 +136,11 @@ run_build() { run_cmd build "${BUILD_CMD:-$(read_env BUILD_CMD)}" "<BUILD_CMD>";
 
 part="${1:-all}"
 case "$part" in
-  format) run_format; exit 0 ;;
-  lint) run_lint; exit 0 ;;
-  typecheck) run_typecheck; exit 0 ;;
-  test) run_test; exit 0 ;;
-  build) run_build; exit 0 ;;
+  format) run_format || exit $? ;;
+  lint) run_lint || exit $? ;;
+  typecheck) run_typecheck || exit $? ;;
+  test) run_test || exit $? ;;
+  build) run_build || exit $? ;;
   diff | mutation | trace | all) ;;
   *)
     printf 'usage: ci-gates.sh [format|lint|typecheck|test|build|diff|mutation|trace]\n' >&2
@@ -139,11 +149,11 @@ case "$part" in
 esac
 
 if [[ "$part" == all ]]; then
-  run_format
-  run_lint
-  run_typecheck
-  run_test
-  run_build
+  run_format || exit $?
+  run_lint || exit $?
+  run_typecheck || exit $?
+  run_test || exit $?
+  run_build || exit $?
 fi
 
 range=""
@@ -283,7 +293,7 @@ fi
 trace_acs() {
   local changes="$root/specs-driven/changes"
   [[ -d "$changes" ]] || return 0
-  local acs missing=0 ac blob="" file change_dir change_id prefix
+  local acs missing=0 ac file change_dir change_id prefix tests=()
   for change_dir in "$changes"/*; do
     [[ -d "$change_dir" ]] || continue
     change_id="$(basename "$change_dir")"
@@ -305,7 +315,7 @@ trace_acs() {
   fi
   while IFS= read -r file; do
     [[ -z "$file" ]] && continue
-    blob="${blob}$(cat "$file")"$'\n'
+    tests+=("$file")
   done < <(find "$root" -type f \
     ! -path "$root/.git/*" \
     ! -path "$root/.worktrees/*" \
@@ -315,12 +325,31 @@ trace_acs() {
     -o -name '*.test.*' -o -name '*.spec.*' -o -name '*_test.*' -o -name '*Test.*' -o -name 'test_*.py' \))
   while IFS= read -r ac; do
     [[ -z "$ac" ]] && continue
-    if ! printf '%s' "$blob" | grep -F -q -- "$ac"; then
-      printf 'trace: %s is not in a test file\n' "$ac" >&2
+    if ! ac_in_title "$ac" "${tests[@]}"; then
+      printf 'trace: %s is not in a test name or describe\n' "$ac" >&2
       missing=1
     fi
   done <<< "$acs"
   [[ "$missing" -eq 0 ]]
+}
+
+ac_in_title() {
+  local ac="$1" file base line
+  shift
+  for file in "$@"; do
+    [[ -n "$file" ]] || continue
+    base="$(basename "$file")"
+    if [[ "$base" == *"$ac"* ]]; then
+      return 0
+    fi
+    while IFS= read -r line; do
+      [[ "$line" == *"$ac"* ]] || continue
+      if [[ "$line" =~ (it|test|describe|context|specify)[[:space:]]*\( ]] || [[ "$line" =~ (def|func)[[:space:]]+test_ ]] || [[ "$line" =~ func[[:space:]]+Test ]]; then
+        return 0
+      fi
+    done < "$file"
+  done
+  return 1
 }
 
 if [[ "$part" == all || "$part" == trace ]]; then

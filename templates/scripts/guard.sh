@@ -78,12 +78,22 @@ is_protected_config() {
   esac
 }
 
+split_commas() {
+  local raw="$1" item
+  [[ -n "$raw" ]] || return 0
+  while [[ "$raw" == *","* ]]; do
+    item="${raw%%,*}"
+    printf '%s\n' "$item"
+    raw="${raw#*,}"
+  done
+  printf '%s\n' "$raw"
+}
+
 has_label() {
   local want="$1" raw="${PR_LABELS:-}" label
-  local IFS=','
-  for label in $raw; do
+  while read -r label; do
     [[ "$(trim "$label")" == "$want" ]] && return 0
-  done
+  done < <(split_commas "$raw")
   return 1
 }
 
@@ -98,15 +108,15 @@ human_login() {
 
 label_actor() {
   local want="$1" pair name login
-  local IFS=','
-  for pair in ${LABEL_ACTORS:-}; do
+  while read -r pair; do
+    [[ -n "$pair" ]] || continue
     name="$(trim "${pair%%=*}")"
     login="$(trim "${pair#*=}")"
     if [[ "$name" == "$want" ]]; then
       printf '%s' "$login"
       return 0
     fi
-  done
+  done < <(split_commas "${LABEL_ACTORS:-}")
   return 1
 }
 
@@ -247,6 +257,20 @@ is_migrate_cmd() {
   return 1
 }
 
+block_existing_test_args() {
+  local command="$1" token
+  set -f
+  for token in $command; do
+    token="${token//\'/}"
+    token="${token//\"/}"
+    token="$(relativize "$token")"
+    if is_test_path "$token" && [[ -e "$token" ]]; then
+      block "test edit $token"
+    fi
+  done
+  set +f
+}
+
 each_file() {
   local kind="$1" path
   while IFS= read -r path; do
@@ -270,6 +294,15 @@ check_bash() {
   if [[ "$command" =~ --no-verify ]] || [[ "$command" =~ (^|[[:space:]])(LEFTHOOK|HUSKY)=0([[:space:]]|$) ]] || [[ "$command" =~ core\.hooksPath ]]; then
     block "hook bypass"
   fi
+  if [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+commit([[:space:]]|$) ]]; then
+    set -f
+    for token in $command; do
+      if [[ "$token" == -* && "$token" != --* && "$token" == *n* ]]; then
+        block "hook bypass"
+      fi
+    done
+    set +f
+  fi
   if [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+push([[:space:]]|$) ]]; then
     if [[ "$command" =~ (^|[[:space:]])(--force|--force-with-lease)([[:space:]]|$) ]]; then
       block "force push"
@@ -277,6 +310,9 @@ check_bash() {
     set -f
     for token in $command; do
       if [[ "$token" == -* && "$token" != --* && "$token" == *f* ]]; then
+        block "force push"
+      fi
+      if [[ "$token" == +* ]]; then
         block "force push"
       fi
     done
@@ -298,14 +334,10 @@ check_bash() {
     block "Approved-by change"
   fi
   if [[ "$command" =~ (^|[[:space:]])sed[[:space:]] ]] && [[ "$command" =~ [[:space:]]-[A-Za-z]*i ]]; then
-    for token in $command; do
-      token="${token//\'/}"
-      token="${token//\"/}"
-      token="$(relativize "$token")"
-      if is_test_path "$token" && [[ -e "$token" ]]; then
-        block "test edit $token"
-      fi
-    done
+    block_existing_test_args "$command"
+  fi
+  if [[ "$command" =~ (^|[[:space:];|&])(tee|rm|mv)([[:space:]]|$) ]] || [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+rm([[:space:]]|$) ]]; then
+    block_existing_test_args "$command"
   fi
   if [[ "$command" =~ (^|[^0-9A-Za-z])(\>{1,2})[[:space:]]*([^[:space:];|&]+) ]]; then
     target="${BASH_REMATCH[3]}"
@@ -414,7 +446,7 @@ dispatch_tool() {
   case "$tool" in
     Bash | bash | shell | execute_bash | Shell) check_bash "$cmd" ;;
     Read | read | fs_read) each_file read ;;
-    Edit | Write | MultiEdit | fs_write | write) each_file edit ;;
+    Edit | Write | MultiEdit | fs_write | write | Delete | delete) each_file edit ;;
     apply_patch) check_patch ;;
     "")
       if [[ -n "$cmd" ]]; then

@@ -19,7 +19,8 @@ const INSTALL = {
     gh: 'sudo apt-get update && sudo apt-get install -y gh',
     jq: 'sudo apt-get update && sudo apt-get install -y jq',
     gitleaks: 'sudo apt-get update && sudo apt-get install -y gitleaks',
-    lefthook: 'sudo apt-get update && sudo apt-get install -y lefthook',
+    lefthook:
+      'Lefthook is not in the default apt repositories. Official install: curl -1sLf \'https://dl.cloudsmith.io/public/evilmartians/lefthook/setup.deb.sh\' | sudo -E bash && sudo apt-get install -y lefthook',
     claude: 'curl -fsSL https://claude.ai/install.sh | bash',
     codex: 'npm install -g @openai/codex',
     kiro: 'Install Kiro from https://kiro.dev and put `kiro` on PATH',
@@ -47,6 +48,11 @@ export function packageManager(platform = process.platform) {
 export function installCommand(tool, platform = process.platform) {
   const manager = packageManager(platform);
   return INSTALL[manager][tool] || INSTALL.apt[tool] || `install ${tool}`;
+}
+
+export function canRunInstall(command) {
+  const first = String(command || '').trim().split(/\s*(?:&&|\||;)\s*/)[0].trim();
+  return /^(sudo|brew|apt|apt-get|npm|npx|curl|winget|go|pip|pipx)\b/.test(first);
 }
 
 function defaultWhich(bin, env) {
@@ -119,6 +125,10 @@ export async function runDoctor({
       install = /^y(es)?$/i.test(String(answer || '').trim());
     }
     if (!install) continue;
+    if (!canRunInstall(command)) {
+      err.write(`doctor: not running that install. Follow the instructions above for ${name}.\n`);
+      continue;
+    }
     const result = spawn(command, env);
     if (result.status !== 0) {
       err.write(`doctor: install failed for ${name}\n`);

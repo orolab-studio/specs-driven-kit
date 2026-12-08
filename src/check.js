@@ -29,6 +29,40 @@ function hookFile(name) {
   return path.join('.cursor', 'hooks.json');
 }
 
+function lefthookWired(text) {
+  return text.includes('scripts/pre-commit.sh') && /pre-push:[\s\S]*ci-gates\.sh\s+test/.test(text);
+}
+
+function hookLayerOk(dir) {
+  const lefthook = read(dir, 'lefthook.yml');
+  if (lefthook.trim()) return lefthookWired(lefthook);
+  const pre = read(dir, path.join('.githooks', 'pre-commit'));
+  const push = read(dir, path.join('.githooks', 'pre-push'));
+  return pre.includes('scripts/pre-commit.sh') && push.includes('ci-gates.sh') && /\btest\b/.test(push);
+}
+
+function ciReady(text) {
+  return (
+    text.includes('ci-gates.sh') &&
+    text.includes('gitleaks/gitleaks-action') &&
+    text.includes('semgrep ci') &&
+    text.includes('p/default') &&
+    text.includes('semgrep==1.188.0') &&
+    text.includes('actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec') &&
+    text.includes('permissions:')
+  );
+}
+
+function ciWorkflow(dir) {
+  const primaryRel = path.join('.github', 'workflows', 'ci.yml');
+  const altRel = path.join('.github', 'workflows', 'specs-driven-ci.yml');
+  const primary = read(dir, primaryRel);
+  const alt = read(dir, altRel);
+  if (ciReady(primary)) return { text: primary, rel: primaryRel };
+  if (ciReady(alt)) return { text: alt, rel: altRel };
+  return { text: primary || alt, rel: primary ? primaryRel : altRel };
+}
+
 function hookReady(dir, name) {
   const text = read(dir, hookFile(name));
   if (name === 'claude') return text.includes('scripts/guard.sh') && text.includes('Read(./.env');
@@ -147,21 +181,9 @@ export function evaluate(dir) {
   items.push(item('worktree-doc', playbook.includes('.worktrees'), `${WORKSPACE}/PLAYBOOK.md`));
 
   items.push(item('guard', read(dir, 'scripts/guard.sh').includes('outside plan'), 'scripts/guard.sh'));
-  items.push(item('pre-commit', exists(dir, 'lefthook.yml') && exists(dir, 'scripts/pre-commit.sh'), 'lefthook.yml'));
-  const ci = read(dir, '.github/workflows/ci.yml');
-  items.push(
-    item(
-      'ci',
-      ci.includes('ci-gates.sh') &&
-        ci.includes('gitleaks/gitleaks-action') &&
-        ci.includes('semgrep ci') &&
-        ci.includes('p/default') &&
-        ci.includes('semgrep==1.188.0') &&
-        ci.includes('actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec') &&
-        ci.includes('permissions:'),
-      '.github/workflows/ci.yml',
-    ),
-  );
+  items.push(item('pre-commit', hookLayerOk(dir), 'lefthook.yml'));
+  const ciFile = ciWorkflow(dir);
+  items.push(item('ci', ciReady(ciFile.text), ciFile.rel));
   items.push(item('gitleaks', read(dir, '.gitleaks.toml').includes('useDefault') && read(dir, 'scripts/guard.sh').includes('gitleaks git'), '.gitleaks.toml'));
   items.push(item('ci-gates', read(dir, 'scripts/ci-gates.sh').includes('eslint-disable'), 'scripts/ci-gates.sh'));
   items.push(item('git-hooks', read(dir, '.githooks/pre-commit').includes('pre-commit.sh'), '.githooks/pre-commit'));
@@ -182,7 +204,14 @@ export function evaluate(dir) {
     !agent.includes('gh pr merge') &&
     !agent.includes('ANTHROPIC_API_KEY') &&
     !agent.includes('<OWNER_GITHUB>') &&
-    (tool !== 'claude' || (agent.includes('--max-budget-usd 5') && agent.includes('CLAUDE_CODE_OAUTH_TOKEN') && agent.includes('gh issue view')));
+    (tool !== 'claude' ||
+      (agent.includes('--max-budget-usd 5') &&
+        agent.includes('CLAUDE_CODE_OAUTH_TOKEN') &&
+        agent.includes('gh issue view') &&
+        agent.includes('git status') &&
+        agent.includes('scripts/guard.sh') &&
+        agent.includes('--permission-mode default') &&
+        !agent.includes('Bash(git:*)')));
   items.push(item('agent-ready', agentReadyOk, '.github/workflows/agent-ready.yml'));
   const review = read(dir, '.github/workflows/agent-review.yml');
   items.push(

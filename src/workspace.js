@@ -165,6 +165,36 @@ function walkTestFiles(dir, found = [], root = dir) {
   return found;
 }
 
+function titleLine(line) {
+  return (
+    /\b(it|test|describe|context|specify)\s*\(/.test(line) ||
+    /\b(def|func)\s+test_/i.test(line) ||
+    /\bfunc\s+Test/.test(line) ||
+    /\bTEST(_F|_P)?\s*\(/.test(line)
+  );
+}
+
+export function acInTestTitle(file, text, ac) {
+  if (path.basename(file).includes(ac)) return true;
+  return text.split(/\r?\n/).some((line) => line.includes(ac) && titleLine(line));
+}
+
+function knownReqIds(dir, capability) {
+  const ids = new Set();
+  const addFile = (file) => {
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return;
+    for (const req of parseBlocks(fs.readFileSync(file, 'utf8')).reqs) ids.add(req.id);
+  };
+  addFile(path.join(dir, WORKSPACE, 'specs', capability, 'spec.md'));
+  const archive = path.join(dir, WORKSPACE, 'changes', 'archive');
+  if (fs.existsSync(archive)) {
+    for (const entry of fs.readdirSync(archive)) {
+      addFile(path.join(archive, entry, 'specs', capability, 'spec.md'));
+    }
+  }
+  return ids;
+}
+
 function traceErrors(dir, id) {
   const errors = [];
   const seen = new Set();
@@ -172,11 +202,10 @@ function traceErrors(dir, id) {
     const text = fs.readFileSync(deltaFile.file, 'utf8');
     for (const ac of text.match(/\bAC-[A-Za-z0-9-]+\b/g) || []) seen.add(ac);
   }
-  const blob = walkTestFiles(dir)
-    .map((file) => fs.readFileSync(file, 'utf8'))
-    .join('\n');
+  const files = walkTestFiles(dir);
   for (const ac of seen) {
-    if (!blob.includes(ac)) errors.push(`trace: ${ac} is not in a test file`);
+    const hit = files.some((file) => acInTestTitle(file, fs.readFileSync(file, 'utf8'), ac));
+    if (!hit) errors.push(`trace: ${ac} is not in a test name or describe`);
   }
   return errors;
 }
@@ -252,6 +281,12 @@ export function validateChange(dir, id, options = {}) {
     for (const error of parsed.errors) errors.push(`${deltaFile.capability}: ${error}`);
     if (parsed.added.length + parsed.modified.length + parsed.removed.length === 0) {
       errors.push(`${deltaFile.capability}: delta has no requirements`);
+    }
+    const known = knownReqIds(dir, deltaFile.capability);
+    for (const req of parsed.added) {
+      if (known.has(req.id)) {
+        errors.push(`${deltaFile.capability}: ADDED ${req.id} already exists in the spec`);
+      }
     }
     for (const req of [...parsed.added, ...parsed.modified]) {
       errors.push(...requirementErrors(req, deltaFile.capability, id));

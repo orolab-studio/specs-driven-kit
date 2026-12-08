@@ -135,6 +135,28 @@ test('a growing phpstan baseline fails', () => {
   assert.match(grew.stderr, /baseline grew/);
 });
 
+test('a failing TEST_CMD or LINT_CMD makes ci-gates exit non-zero', () => {
+  const dir = repo();
+  const testCmd = spawnSync('bash', [gates, 'test'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, TEST_CMD: 'false', LINT_CMD: 'false' },
+  });
+  assert.notEqual(testCmd.status, 0);
+  const lintCmd = spawnSync('bash', [gates, 'lint'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, LINT_CMD: 'false' },
+  });
+  assert.notEqual(lintCmd.status, 0);
+  const all = spawnSync('bash', [gates], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, TEST_CMD: 'false' },
+  });
+  assert.notEqual(all.status, 0);
+});
+
 test('mutation score is enforced and is not part of pre-commit', () => {
   const dir = repo();
   assert.doesNotMatch(fs.readFileSync(preCommit, 'utf8'), /MUTATION/);
@@ -169,7 +191,7 @@ test('trace requires each AC in a test file and plan approval is human', () => {
   assert.match(missing.stderr, /Approved-by|trace: AC-001/);
 
   fs.mkdirSync(path.join(dir, 'tests'));
-  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'covers AC-add-health-001\n');
+  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'describe("AC-add-health-001", () => {});\n');
   fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/spec.md'), 'AC-add-health-001\n');
   git(dir, ['add', 'tests/health.test.js']);
   git(dir, ['commit', '-m', 'trace']);

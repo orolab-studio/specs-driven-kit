@@ -264,6 +264,24 @@ test('guard relativizes absolute paths and blocks shell bypasses', () => {
   assert.equal(clustered.status, 1);
   const plainPush = bash(guard, ['bash', 'git push -u origin feature-a'], { cwd: dir });
   assert.equal(plainPush.status, 0, plainPush.stderr);
+  const noVerifyShort = bash(guard, ['bash', 'git commit -n -m ok'], { cwd: dir });
+  assert.equal(noVerifyShort.status, 1);
+  assert.match(noVerifyShort.stderr, /hook bypass/);
+  const plusRef = bash(guard, ['bash', 'git push origin +main'], { cwd: dir });
+  assert.equal(plusRef.status, 1);
+  assert.match(plusRef.stderr, /force push/);
+  for (const command of ['tee tests/a.test.js', 'rm tests/a.test.js', 'git rm tests/a.test.js', 'mv tests/a.test.js apps/api/x.js']) {
+    const blocked = bash(guard, ['bash', command], { cwd: dir });
+    assert.equal(blocked.status, 1, command);
+    assert.match(blocked.stderr, /test edit/, command);
+  }
+  const deleted = bash(guard, ['cursor'], {
+    cwd: dir,
+    input: JSON.stringify({ tool_name: 'Delete', tool_input: { file_path: 'tests/a.test.js' } }),
+  });
+  assert.equal(deleted.status, 2);
+  assert.match(deleted.stderr, /test edit/);
+  assert.match(fs.readFileSync(path.join(root, 'templates/hooks/cursor-hooks.json'), 'utf8'), /Delete/);
 
   const patch = bash(guard, ['codex'], {
     cwd: dir,

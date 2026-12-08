@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { readConfig, writeConfig } from './config.js';
+import { parseConfig, readConfig, writeConfig } from './config.js';
 import { AREA_SKILLS, AREAS, CORE_SKILLS, DEFAULT_MODULES, MARKER, packageRoot } from './constants.js';
 import { claudePointer, invocationHint, kiroPointer, mcpRel, ruleRel, skillRoot, wrapInstruction, wrapRule } from './layout.js';
 
@@ -25,8 +25,8 @@ export function parseAreas(value) {
   return areas;
 }
 
-export function parseModulePaths(value, base = { ...DEFAULT_MODULES }) {
-  const modules = { ...base };
+export function parseModulePaths(value) {
+  const modules = {};
   if (!value) return modules;
   for (const pair of String(value).split(',')) {
     const [key, rawPath] = pair.split('=').map((item) => item.trim());
@@ -131,6 +131,46 @@ function mergeKiroHooks(existingText, incomingText) {
   return { content: `${JSON.stringify(existing, null, 2)}\n` };
 }
 
+const LEFTHOOK_SNIPPET = `pre-commit:
+  commands:
+    gates:
+      run: bash scripts/pre-commit.sh
+pre-push:
+  commands:
+    test:
+      run: bash scripts/ci-gates.sh test
+`;
+
+function lefthookWired(text) {
+  return text.includes('scripts/pre-commit.sh') && /pre-push:[\s\S]*ci-gates\.sh\s+test/.test(text);
+}
+
+function mergeConfigText(existingText, incomingText) {
+  if (!existingText) return { content: newline(incomingText) };
+  const existing = parseConfig(existingText);
+  const incoming = parseConfig(incomingText);
+  const reserved = new Set(['schema', 'tool', 'tools', 'owner', 'owners', 'areas', 'modules', 'level']);
+  for (const [key, value] of Object.entries(existing)) {
+    if (reserved.has(key)) continue;
+    if (typeof value === 'string' || typeof value === 'number') incoming[key] = value;
+  }
+  incoming.modules = { ...(existing.modules || {}), ...(incoming.modules || {}) };
+  if (existing.owner && !String(existing.owner).includes('<')) incoming.owner = existing.owner;
+  const content = writeConfig(incoming);
+  const same = newline(existingText) === newline(content);
+  return { content: newline(content), unchanged: same };
+}
+
+function ciWorkflowRel(dir) {
+  const primary = path.join('.github', 'workflows', 'ci.yml');
+  const alt = path.join('.github', 'workflows', 'specs-driven-ci.yml');
+  const full = path.join(dir, primary);
+  if (!fs.existsSync(full)) return primary;
+  const text = fs.readFileSync(full, 'utf8');
+  if (text.includes('scripts/ci-gates.sh') || text.includes('specs-driven-kit')) return primary;
+  return alt;
+}
+
 function skillLinkTarget(tool) {
   return path.relative(path.dirname(skillRoot(tool)), 'skills');
 }
@@ -142,7 +182,7 @@ export function planInit(dir, options) {
   const tools = !previous.length || options.force ? requested : [...new Set([...previous, ...requested])];
   const primary = tools[0];
   const areas = [...new Set([...(existing?.areas || []), ...options.areas])];
-  const modules = { ...DEFAULT_MODULES, ...(existing?.modules || {}), ...options.modules };
+  const modules = { ...DEFAULT_MODULES, ...(existing?.modules || {}), ...(options.modules || {}) };
   const owner = options.owner || existing?.owner || '<OWNER>';
   const config = { tool: primary, tools, owner, areas, modules };
   const plan = [];
@@ -178,7 +218,7 @@ export function planInit(dir, options) {
       skillFiles,
     });
   }
-  pushFile(plan, dir, path.join('specs-driven', 'config.yaml'), writeConfig(config), { always: true });
+  pushFile(plan, dir, path.join('specs-driven', 'config.yaml'), writeConfig(config), { merge: 'config' });
   pushFile(plan, dir, path.join('specs-driven', 'PLAYBOOK.md'), readTemplate('PLAYBOOK.md'));
   pushFile(plan, dir, path.join('specs-driven', 'specs', '.gitkeep'), '\n');
   pushFile(plan, dir, path.join('specs-driven', 'changes', 'archive', '.gitkeep'), '\n');
@@ -210,7 +250,7 @@ export function planInit(dir, options) {
   pushFile(plan, dir, '.gitleaks.toml', readTemplate('gitleaks.toml'));
   pushFile(plan, dir, 'lefthook.yml', readTemplate('lefthook.yml'));
   pushFile(plan, dir, path.join('scripts', 'commands.env'), readTemplate('commands.env'));
-  pushFile(plan, dir, path.join('.github', 'workflows', 'ci.yml'), readTemplate(path.join('github', 'workflows', 'ci.yml')));
+  pushFile(plan, dir, ciWorkflowRel(dir), readTemplate(path.join('github', 'workflows', 'ci.yml')));
   const review = readTemplate(path.join('github', 'workflows', 'agent-review.yml')).replaceAll(
     '{{REVIEW_SKILL}}',
     'skills/reviewer/SKILL.md',
@@ -327,26 +367,57 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
       results.push({ path: item.rel, action: exists ? 'append' : 'create' });
       continue;
     }
-    if (dryRun) {
-      results.push({ path: item.rel, action: exists ? (writeOver ? 'would-overwrite' : 'would-skip') : 'would-create' });
-      continue;
-    }
-    if (item.merge) {
-      const current = exists ? fs.readFileSync(item.dest, 'utf8') : '';
-      const merged = item.merge === 'kiro-hooks'
-        ? mergeKiroHooks(current, item.content)
-        : mergeClaudeSettings(current, item.content);
-      if (merged.skip) {
-        results.push({ path: item.rel, action: 'skip', note: merged.note || '' });
+    if (item.merge === 'config') {
+      if (dryRun) {
+        results.push({ path: item.rel, action: exists ? 'merge' : 'create' });
         continue;
       }
-      if (dryRun) {
-        results.push({ path: item.rel, action: exists ? 'would-merge' : 'would-create' });
+      if (writeOver && exists) {
+        fs.mkdirSync(path.dirname(item.dest), { recursive: true });
+        fs.writeFileSync(item.dest, item.content);
+        results.push({ path: item.rel, action: 'overwrite' });
+        continue;
+      }
+      const current = exists ? fs.readFileSync(item.dest, 'utf8') : '';
+      const merged = mergeConfigText(current, item.content);
+      if (merged.unchanged) {
+        results.push({ path: item.rel, action: 'skip' });
         continue;
       }
       fs.mkdirSync(path.dirname(item.dest), { recursive: true });
       fs.writeFileSync(item.dest, merged.content);
       results.push({ path: item.rel, action: exists ? 'merge' : 'create' });
+      continue;
+    }
+    if (item.merge) {
+      const current = exists ? fs.readFileSync(item.dest, 'utf8') : '';
+      const merged = item.merge === 'kiro-hooks' ? mergeKiroHooks(current, item.content) : mergeClaudeSettings(current, item.content);
+      if (merged.skip) {
+        results.push({ path: item.rel, action: 'skip', note: merged.note || '' });
+        continue;
+      }
+      if (dryRun) {
+        results.push({ path: item.rel, action: exists ? 'merge' : 'create' });
+        continue;
+      }
+      fs.mkdirSync(path.dirname(item.dest), { recursive: true });
+      fs.writeFileSync(item.dest, merged.content);
+      results.push({ path: item.rel, action: exists ? 'merge' : 'create' });
+      continue;
+    }
+    if (item.rel === 'lefthook.yml' && exists && !writeOver) {
+      const current = fs.readFileSync(item.dest, 'utf8');
+      if (!lefthookWired(current)) {
+        results.push({
+          path: item.rel,
+          action: 'skip',
+          note: `lefthook.yml does not call the kit hooks. Merge this snippet:\n${LEFTHOOK_SNIPPET}`,
+        });
+        continue;
+      }
+    }
+    if (dryRun) {
+      results.push({ path: item.rel, action: exists ? (writeOver ? 'would-overwrite' : 'would-skip') : 'would-create' });
       continue;
     }
     if (exists && !writeOver) {

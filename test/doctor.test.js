@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { installCommand, runDoctor } from '../src/doctor.js';
+import { canRunInstall, installCommand, runDoctor } from '../src/doctor.js';
 
 const present = () => true;
 const absent = (bin) => bin === 'git' || bin === 'gh';
@@ -10,7 +10,8 @@ const absent = (bin) => bin === 'git' || bin === 'gh';
 test('install hints follow the OS package manager', () => {
   assert.match(installCommand('jq', 'darwin'), /brew install jq/);
   assert.match(installCommand('gitleaks', 'linux'), /apt-get install -y gitleaks/);
-  assert.match(installCommand('lefthook', 'linux'), /apt-get install -y lefthook/);
+  assert.match(installCommand('lefthook', 'linux'), /not in the default apt/);
+  assert.match(installCommand('lefthook', 'linux'), /cloudsmith\.io/);
   assert.match(installCommand('gh', 'win32'), /winget install/);
 });
 
@@ -94,6 +95,32 @@ test('doctor checks every selected tool', async () => {
   });
   assert.equal(code, 1);
   assert.match(stderr.text, /missing codex/);
+});
+
+test('doctor --yes runs install commands and only prints prose', async () => {
+  const calls = [];
+  const stderr = { text: '', write(chunk) { this.text += chunk; } };
+  const code = await runDoctor({
+    tools: ['kiro'],
+    stdout: { write() {} },
+    stderr,
+    isTTY: true,
+    yes: true,
+    env: {},
+    which: () => false,
+    spawn(command) {
+      calls.push(command);
+      return { status: 0 };
+    },
+    authStatus: () => true,
+    platform: 'linux',
+  });
+  assert.equal(code, 1);
+  assert.match(stderr.text, /Install Kiro/);
+  assert.match(stderr.text, /not in the default apt/);
+  assert.ok(calls.some((command) => command.includes('apt-get install -y gitleaks')));
+  assert.ok(calls.every((command) => canRunInstall(command)));
+  assert.ok(!calls.some((command) => /Lefthook is not/.test(command)));
 });
 
 test('doctor CLI exits non-zero when a required tool is missing', () => {

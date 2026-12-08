@@ -362,7 +362,11 @@ test('validate --trace and untestable requirements fail', () => {
   assert.equal(traced.status, 1);
   assert.match(traced.stdout, /trace: AC-add-health-001/);
   fs.mkdirSync(path.join(dir, 'tests'));
-  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'AC-add-health-001\n');
+  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), '// AC-add-health-001\n');
+  const comment = run(['validate', 'add-health', '--trace', '--dir', dir]);
+  assert.equal(comment.status, 1);
+  assert.match(comment.stdout, /test name or describe/);
+  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'describe("AC-add-health-001", () => {});\n');
   assert.equal(run(['validate', 'add-health', '--trace', '--dir', dir]).status, 0);
 
   fs.writeFileSync(
@@ -434,4 +438,79 @@ test('optional mutation placeholder does not fail check, mcp placeholders do', (
   const missed = run(['check', '--dir', dir]);
   assert.equal(missed.status, 1);
   assert.match(missed.stdout, /DB_MCP_COMMAND/);
+});
+
+test('dry-run reports merge for existing Claude settings', () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude/settings.json'), `${JSON.stringify({ env: { FOO: 'bar' } })}\n`);
+  const dry = run(['init', '--yes', '--dry-run', '--tool', 'claude', '--dir', dir]);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /^merge \.claude\/settings\.json/m);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8')).env.FOO, 'bar');
+});
+
+test('init keeps a successful install when the agent CLI is missing', () => {
+  const dir = tmp();
+  const result = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--dir', dir], { PATH: '/usr/bin:/bin' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(`${result.stdout}\n${result.stderr}`, /doctor: missing/);
+  assert.equal(fs.existsSync(path.join(dir, 'AGENTS.md')), true);
+  const doctor = run(['doctor', '--tool', 'claude', '--dir', dir], { PATH: '/usr/bin:/bin' });
+  assert.notEqual(doctor.status, 0);
+});
+
+test('existing lefthook.yml is not silent and a foreign ci.yml gets its own workflow', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'lefthook.yml'), 'pre-commit:\n  commands:\n    lint:\n      run: true\n');
+  fs.mkdirSync(path.join(dir, '.github/workflows'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.github/workflows/ci.yml'), 'name: other\non: [push]\n');
+  const init = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--dir', dir]);
+  assert.equal(init.status, 0, init.stderr);
+  assert.match(init.stdout, /Merge this snippet/);
+  assert.match(init.stdout, /scripts\/pre-commit\.sh/);
+  assert.match(init.stdout, /ci-gates\.sh test/);
+  assert.equal(fs.readFileSync(path.join(dir, 'lefthook.yml'), 'utf8').includes('scripts/pre-commit.sh'), false);
+  assert.equal(fs.readFileSync(path.join(dir, '.github/workflows/ci.yml'), 'utf8'), 'name: other\non: [push]\n');
+  assert.match(fs.readFileSync(path.join(dir, '.github/workflows/specs-driven-ci.yml'), 'utf8'), /ci-gates\.sh/);
+  fillPlaceholders(dir);
+  const missed = run(['check', '--dir', dir]);
+  assert.equal(missed.status, 1);
+  assert.match(missed.stdout, /MISS pre-commit/);
+  fs.writeFileSync(
+    path.join(dir, 'lefthook.yml'),
+    'pre-commit:\n  commands:\n    gates:\n      run: bash scripts/pre-commit.sh\npre-push:\n  commands:\n    test:\n      run: bash scripts/ci-gates.sh test\n',
+  );
+  assert.equal(run(['check', '--dir', dir]).status, 0, run(['check', '--dir', dir]).stdout);
+});
+
+test('re-init keeps custom config modules without --force', () => {
+  const dir = tmp();
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  const file = path.join(dir, 'specs-driven/config.yaml');
+  const text = fs.readFileSync(file, 'utf8').replace('web: "apps/web"', 'web: "packages/web"');
+  fs.writeFileSync(file, `${text}notes: "keep"\n`);
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  const next = fs.readFileSync(file, 'utf8');
+  assert.match(next, /packages\/web/);
+  assert.match(next, /notes: "keep"/);
+});
+
+test('validate rejects an ADDED requirement id that already exists', () => {
+  const dir = tmp();
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  assert.equal(run(['change', 'add-health', '--capability', 'health', '--dir', dir]).status, 0);
+  writePlan(dir);
+  setOwner(dir, 'shinz');
+  assert.equal(run(['archive', 'add-health', '--dir', dir]).status, 0);
+  assert.equal(run(['change', 'add-health-2', '--capability', 'health', '--dir', dir]).status, 0);
+  writePlan(dir, 'add-health-2');
+  const spec = path.join(dir, 'specs-driven/changes/add-health-2/specs/health/spec.md');
+  fs.writeFileSync(
+    spec,
+    '# Delta: health\n\n## ADDED Requirements\n\n### REQ-001 Health check\n\nWhen a client calls GET /health, the service shall return ok.\n\n**Acceptance:**\n\n- AC-add-health-2-001: HTTP 200.\n',
+  );
+  const result = run(['validate', 'add-health-2', '--dir', dir]);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /ADDED REQ-001 already exists/);
 });

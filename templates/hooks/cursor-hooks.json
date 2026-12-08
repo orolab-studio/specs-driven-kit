@@ -17,7 +17,7 @@
       {
         "command": "bash scripts/guard.sh cursor",
         "failClosed": true,
-        "matcher": "Shell|Read|Write|Edit"
+        "matcher": "Shell|Read|Write|Edit|Delete"
       }
     ]
   }
