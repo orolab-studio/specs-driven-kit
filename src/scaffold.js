@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig, writeConfig } from './config.js';
 import { AREA_SKILLS, AREAS, CORE_SKILLS, DEFAULT_MODULES, MARKER, packageRoot } from './constants.js';
-import { instructionRel, invocationHint, mcpRel, ruleRel, skillRoot, wrapInstruction, wrapRule } from './layout.js';
+import { claudePointer, invocationHint, kiroPointer, mcpRel, ruleRel, skillRoot, wrapInstruction, wrapRule } from './layout.js';
 
 function readTemplate(rel) {
   return fs.readFileSync(path.join(packageRoot, 'templates', rel), 'utf8');
@@ -131,38 +131,54 @@ function mergeKiroHooks(existingText, incomingText) {
   return { content: `${JSON.stringify(existing, null, 2)}\n` };
 }
 
+function skillLinkTarget(tool) {
+  return path.relative(path.dirname(skillRoot(tool)), 'skills');
+}
+
 export function planInit(dir, options) {
   const existing = readConfig(dir);
-  if (existing?.tool && existing.tool !== options.tool && !options.force) {
-    throw new Error(
-      `Repo is bound to ${existing.tool}. Delete the old tool files, then init --force --tool ${options.tool}.`,
-    );
-  }
+  const requested = options.tools || [options.tool];
+  const previous = existing?.tools?.length ? existing.tools : existing?.tool ? [existing.tool] : [];
+  const tools = !previous.length || options.force ? requested : [...new Set([...previous, ...requested])];
+  const primary = tools[0];
   const areas = [...new Set([...(existing?.areas || []), ...options.areas])];
   const modules = { ...DEFAULT_MODULES, ...(existing?.modules || {}), ...options.modules };
   const owner = options.owner || existing?.owner || '<OWNER>';
-  const config = { tool: options.tool, owner, areas, modules };
+  const config = { tool: primary, tools, owner, areas, modules };
   const plan = [];
-  pushFile(plan, dir, instructionRel(options.tool), wrapInstruction(options.tool, readTemplate('instruction.md')), {
-    merge: 'instruction',
-  });
-  for (const area of areas) {
-    pushFile(
-      plan,
-      dir,
-      ruleRel(options.tool, area, modules),
-      wrapRule(options.tool, area, modules[area], readTemplate(path.join('rules', AREAS[area].template))),
-    );
+  const skills = skillsFor(areas);
+  pushFile(plan, dir, 'AGENTS.md', wrapInstruction('codex', readTemplate('instruction.md')), { merge: 'instruction' });
+  if (tools.includes('claude')) {
+    pushFile(plan, dir, 'CLAUDE.md', claudePointer(), { merge: 'instruction' });
   }
-  for (const skill of skillsFor(areas)) {
-    pushFile(
-      plan,
-      dir,
-      path.join(skillRoot(options.tool), skill, 'SKILL.md'),
-      readTemplate(path.join('skills', skill, 'SKILL.md')),
-    );
+  if (tools.includes('kiro')) {
+    pushFile(plan, dir, path.join('.kiro', 'steering', 'product.md'), kiroPointer(), { merge: 'instruction' });
   }
-  pushFile(plan, dir, path.join('specs-driven', 'config.yaml'), writeConfig(config));
+  for (const tool of tools) {
+    for (const area of areas) {
+      pushFile(
+        plan,
+        dir,
+        ruleRel(tool, area, modules),
+        wrapRule(tool, area, modules[area], readTemplate(path.join('rules', AREAS[area].template))),
+      );
+    }
+  }
+  const skillFiles = [];
+  for (const skill of skills) {
+    const content = readTemplate(path.join('skills', skill, 'SKILL.md'));
+    skillFiles.push({ name: skill, content: newline(content) });
+    pushFile(plan, dir, path.join('skills', skill, 'SKILL.md'), content);
+  }
+  for (const tool of tools) {
+    plan.push({
+      rel: skillRoot(tool).split(path.sep).join('/'),
+      dest: path.join(dir, skillRoot(tool)),
+      symlink: skillLinkTarget(tool),
+      skillFiles,
+    });
+  }
+  pushFile(plan, dir, path.join('specs-driven', 'config.yaml'), writeConfig(config), { always: true });
   pushFile(plan, dir, path.join('specs-driven', 'PLAYBOOK.md'), readTemplate('PLAYBOOK.md'));
   pushFile(plan, dir, path.join('specs-driven', 'specs', '.gitkeep'), '\n');
   pushFile(plan, dir, path.join('specs-driven', 'changes', 'archive', '.gitkeep'), '\n');
@@ -172,8 +188,10 @@ export function planInit(dir, options) {
     executable: true,
   });
   pushFile(plan, dir, path.join('.devcontainer', 'firewall-allow.txt'), readTemplate('devcontainer/firewall-allow.txt'));
-  const mcp = mcpRel(options.tool);
-  if (mcp) pushFile(plan, dir, mcp, readTemplate('mcp/mcp.json'));
+  for (const tool of tools) {
+    const mcp = mcpRel(tool);
+    if (mcp) pushFile(plan, dir, mcp, readTemplate('mcp/mcp.json'));
+  }
   const prDefault = path.join('.github', 'PULL_REQUEST_TEMPLATE.md');
   const prExisting = fs.existsSync(path.join(dir, prDefault)) ? fs.readFileSync(path.join(dir, prDefault), 'utf8') : '';
   const prRel = prExisting && !prExisting.includes(MARKER)
@@ -193,38 +211,74 @@ export function planInit(dir, options) {
   pushFile(plan, dir, 'lefthook.yml', readTemplate('lefthook.yml'));
   pushFile(plan, dir, path.join('scripts', 'commands.env'), readTemplate('commands.env'));
   pushFile(plan, dir, path.join('.github', 'workflows', 'ci.yml'), readTemplate(path.join('github', 'workflows', 'ci.yml')));
-  const reviewSkill = path.join(skillRoot(options.tool), 'reviewer', 'SKILL.md').split(path.sep).join('/');
-  const review = readTemplate(path.join('github', 'workflows', 'agent-review.yml')).replaceAll('{{REVIEW_SKILL}}', reviewSkill);
+  const review = readTemplate(path.join('github', 'workflows', 'agent-review.yml')).replaceAll(
+    '{{REVIEW_SKILL}}',
+    'skills/reviewer/SKILL.md',
+  );
   pushFile(plan, dir, path.join('.github', 'workflows', 'agent-review.yml'), review);
-  const agentRun = agentStep(options.tool);
+  const agentRun = agentStep(primary);
   const workflow = readTemplate(path.join('github', 'workflows', 'agent-ready.yml')).replace('{{AGENT_RUN}}', agentRun);
   pushFile(plan, dir, path.join('.github', 'workflows', 'agent-ready.yml'), workflow);
   pushFile(plan, dir, path.join('specs-driven', 'feature-map.md'), readTemplate('feature-map.md'));
   pushFile(plan, dir, path.join('specs-driven', 'agent-prompt.md'), readTemplate('agent-prompt.md'));
   pushFile(plan, dir, path.join('specs-driven', 'ruleset.json'), readTemplate('ruleset.json'));
   pushFile(plan, dir, path.join('.github', 'CODEOWNERS'), readTemplate('github/CODEOWNERS'));
-  if (options.tool === 'claude') {
+  if (tools.includes('claude')) {
     pushFile(plan, dir, path.join('.claude', 'settings.json'), readTemplate(path.join('hooks', 'claude-settings.json')), {
       merge: 'claude-settings',
     });
   }
-  if (options.tool === 'kiro') {
+  if (tools.includes('kiro')) {
     pushFile(plan, dir, path.join('.kiro', 'hooks', 'guard.json'), readTemplate(path.join('hooks', 'kiro-guard.json')), {
       merge: 'kiro-hooks',
     });
   }
-  if (options.tool === 'codex') {
+  if (tools.includes('codex')) {
     pushFile(plan, dir, path.join('.codex', 'hooks.json'), readTemplate(path.join('hooks', 'codex-hooks.json')), {
       merge: 'json-hooks',
     });
   }
-  if (options.tool === 'cursor') {
+  if (tools.includes('cursor')) {
     pushFile(plan, dir, path.join('.cursor', 'hooks.json'), readTemplate(path.join('hooks', 'cursor-hooks.json')), {
       merge: 'json-hooks',
     });
   }
   pushFile(plan, dir, '.gitignore', readTemplate('gitignore'), { merge: 'gitignore' });
-  return { plan, config, hint: invocationHint(options.tool) };
+  return { plan, config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
+}
+
+function linkSkills(item, results, { dryRun, force }) {
+  let current = null;
+  try {
+    current = fs.lstatSync(item.dest);
+  } catch {
+    current = null;
+  }
+  if (current?.isSymbolicLink() && fs.readlinkSync(item.dest) === item.symlink) {
+    results.push({ path: item.rel, action: dryRun ? 'would-skip' : 'skip' });
+    return;
+  }
+  if (current && !force) {
+    results.push({ path: item.rel, action: 'skip', note: 'skills path exists' });
+    return;
+  }
+  if (dryRun) {
+    results.push({ path: item.rel, action: 'would-link' });
+    return;
+  }
+  fs.mkdirSync(path.dirname(item.dest), { recursive: true });
+  if (current) fs.rmSync(item.dest, { recursive: true, force: true });
+  try {
+    fs.symlinkSync(item.symlink, item.dest);
+    results.push({ path: item.rel, action: 'link' });
+  } catch {
+    for (const skill of item.skillFiles || []) {
+      const dest = path.join(item.dest, skill.name, 'SKILL.md');
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, `<!-- generated, edit source: skills/${skill.name}/SKILL.md -->\n${skill.content}`);
+    }
+    results.push({ path: item.rel, action: 'copy' });
+  }
 }
 
 function agentStep(tool) {
@@ -240,6 +294,10 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
   if (existing.length && !force && !dryRun && !yes && confirm) overwrite = Boolean(await confirm(existing));
   const results = [];
   for (const item of plan) {
+    if (item.symlink) {
+      linkSkills(item, results, { dryRun, force: overwrite });
+      continue;
+    }
     const exists = fs.existsSync(item.dest);
     const writeOver = overwrite || item.always;
     if (item.merge === 'instruction' && writeOver && exists) {

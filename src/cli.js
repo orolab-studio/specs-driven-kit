@@ -4,17 +4,17 @@ import readline from 'node:readline/promises';
 import { stdin, stdout as processStdout } from 'node:process';
 import { UsageError, parseArgs } from './args.js';
 import { evaluate } from './check.js';
-import { readConfig } from './config.js';
-import { TOOLS, packageRoot } from './constants.js';
+import { readConfig, selectedTools } from './config.js';
+import { packageRoot } from './constants.js';
 import { runDoctor } from './doctor.js';
-import { assertTool } from './layout.js';
+import { parseTools } from './layout.js';
 import { applyPlan, installGitHooks, parseAreas, parseModulePaths, planInit } from './scaffold.js';
 import { applyChange, archiveChange, createChange, listChangeIds, validateChange, validateWorkspace } from './workspace.js';
 
 function helpText() {
   return `specs-driven-kit
 
-  init [dir] --tool <claude|codex|kiro|cursor> [--areas web,backend,db,mobile] [--yes] [--force] [--dry-run]
+  init [dir] --tool <claude|codex|kiro|cursor>[,...] [--areas web,backend,db,mobile] [--yes] [--force] [--dry-run]
   change <id> [--capability <name>]
   validate [id] [--trace]
   apply [id]
@@ -23,7 +23,7 @@ function helpText() {
   doctor
 
 init installs L1–L8. Existing files are kept unless you pass --force.
-Exactly one agent per repo.
+One primary agent. Additional tools are allowed: --tool claude,codex.
 `;
 }
 
@@ -89,13 +89,19 @@ export async function main(argv, io = {}) {
     const id = rest[0];
 
     if (command === 'init') {
-      let tool = flags.tool || null;
-      if (tool && !TOOLS.includes(tool)) throw new UsageError('--tool must be claude, codex, kiro, or cursor');
-      if (!tool && isTTY && !flags.yes) tool = await ask('Tool (claude, codex, kiro, cursor): ');
-      if (!tool) throw new UsageError('Missing --tool claude|codex|kiro|cursor');
-      assertTool(tool);
+      let rawTool = flags.tool || null;
+      if (!rawTool && isTTY && !flags.yes) rawTool = await ask('Tool (claude, codex, kiro, cursor). Comma list allowed: ');
+      if (!rawTool) throw new UsageError('Missing --tool claude|codex|kiro|cursor');
+      let tools;
+      try {
+        tools = parseTools(rawTool);
+      } catch (error) {
+        throw new UsageError(error.message);
+      }
+      const tool = tools[0];
       const { plan, hint } = planInit(dir, {
         tool,
+        tools,
         areas: parseAreas(flags.areas),
         modules: parseModulePaths(flags['module-paths']),
         owner: flags.owner,
@@ -126,6 +132,7 @@ export async function main(argv, io = {}) {
       if (flags['dry-run']) return 0;
       return runDoctor({
         tool,
+        tools,
         stdout,
         stderr,
         isTTY,
@@ -137,11 +144,16 @@ export async function main(argv, io = {}) {
 
     if (command === 'doctor') {
       const configured = readConfig(dir);
-      const tool = flags.tool || configured?.tool;
-      if (!tool) throw new UsageError('Missing --tool, or run init first.');
-      if (!TOOLS.includes(tool)) throw new UsageError('--tool must be claude, codex, kiro, or cursor');
+      let tools;
+      try {
+        tools = flags.tool ? parseTools(flags.tool) : selectedTools(configured);
+      } catch (error) {
+        throw new UsageError(error.message);
+      }
+      if (!tools.length) throw new UsageError('Missing --tool, or run init first.');
       return runDoctor({
-        tool,
+        tool: tools[0],
+        tools,
         stdout,
         stderr,
         isTTY,

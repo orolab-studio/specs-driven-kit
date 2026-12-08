@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { readConfig } from './config.js';
-import { DEFAULT_MODULES, MARKER, WORKSPACE } from './constants.js';
-import { instructionRel, mcpRel, ruleRel, skillRoot } from './layout.js';
+import { readConfig, selectedTools } from './config.js';
+import { CORE_SKILLS, DEFAULT_MODULES, MARKER, WORKSPACE } from './constants.js';
+import { mcpRel, ruleRel, skillRoot } from './layout.js';
 
 const OPTIONAL_PLACEHOLDER_KEYS = new Set(['MUTATION_CMD', 'MUTATION_SCORE_REGEX']);
 
@@ -22,6 +22,50 @@ function item(id, ok, rel, detail) {
   return { id, ok, path: rel || '', detail: detail || '' };
 }
 
+function hookFile(name) {
+  if (name === 'claude') return '.claude/settings.json';
+  if (name === 'kiro') return path.join('.kiro', 'hooks', 'guard.json');
+  if (name === 'codex') return path.join('.codex', 'hooks.json');
+  return path.join('.cursor', 'hooks.json');
+}
+
+function hookReady(dir, name) {
+  const text = read(dir, hookFile(name));
+  if (name === 'claude') return text.includes('scripts/guard.sh') && text.includes('Read(./.env');
+  if (name === 'kiro') return text.includes('scripts/guard.sh');
+  if (name === 'codex') return text.includes('scripts/guard.sh codex');
+  return text.includes('scripts/guard.sh cursor');
+}
+
+function skillLinksMatch(dir, tools) {
+  const sourceRoot = path.join(dir, 'skills');
+  if (!fs.existsSync(sourceRoot)) return false;
+  const names = fs.readdirSync(sourceRoot).filter((name) => fs.existsSync(path.join(sourceRoot, name, 'SKILL.md')));
+  if (names.length === 0) return false;
+  for (const tool of tools) {
+    const link = path.join(dir, skillRoot(tool));
+    let stat;
+    try {
+      stat = fs.lstatSync(link);
+    } catch {
+      return false;
+    }
+    if (stat.isSymbolicLink()) {
+      const expected = path.relative(path.dirname(link), path.join(dir, 'skills'));
+      if (fs.readlinkSync(link) !== expected) return false;
+      continue;
+    }
+    for (const name of names) {
+      const source = fs.readFileSync(path.join(sourceRoot, name, 'SKILL.md'), 'utf8');
+      const copyPath = path.join(link, name, 'SKILL.md');
+      if (!fs.existsSync(copyPath)) return false;
+      const copy = fs.readFileSync(copyPath, 'utf8').replace(/^<!-- generated, edit source:.*?-->\n/, '');
+      if (copy !== source) return false;
+    }
+  }
+  return true;
+}
+
 export function evaluate(dir) {
   const config = readConfig(dir);
   const items = [];
@@ -29,37 +73,46 @@ export function evaluate(dir) {
     items.push(item('config', false, `${WORKSPACE}/config.yaml`, 'not initialized'));
     return { ok: false, tool: null, items };
   }
-  const tool = config.tool;
-  const instruction = instructionRel(tool);
+  const tools = selectedTools(config);
+  const tool = tools[0] || config.tool;
+  const instruction = 'AGENTS.md';
   const instructionText = read(dir, instruction);
   const playbook = read(dir, path.join(WORKSPACE, 'PLAYBOOK.md'));
-  items.push(item('instruction', instructionText.includes(MARKER), instruction));
+  items.push(item('instruction', instructionText.includes(MARKER) && instructionText.includes('## Commands'), instruction));
 
   const areas = config.areas?.length ? config.areas : [];
   if (areas.length === 0) items.push(item('rules', false, '', 'config has no areas'));
-  for (const area of areas) {
-    const rel = ruleRel(tool, area, { ...DEFAULT_MODULES, ...(config.modules || {}) });
-    const text = read(dir, rel);
-    items.push(item(`rule:${area}`, text.includes(MARKER) && text.includes('Error this prevents'), rel));
+  for (const name of tools) {
+    for (const area of areas) {
+      const rel = ruleRel(name, area, { ...DEFAULT_MODULES, ...(config.modules || {}) });
+      const text = read(dir, rel);
+      items.push(item(`rule:${name}:${area}`, text.includes(MARKER) && text.includes('Error this prevents'), rel));
+    }
   }
 
-  for (const name of ['spec-change', 'test-writer', 'implementer', 'reviewer']) {
-    const rel = path.join(skillRoot(tool), name, 'SKILL.md');
+  for (const name of CORE_SKILLS) {
+    const rel = path.join('skills', name, 'SKILL.md');
     items.push(item(`skill:${name}`, read(dir, rel).includes(`name: ${name}`), rel));
   }
+  items.push(item('skill-links', skillLinksMatch(dir, tools), 'skills'));
   items.push(item('playbook', playbook.includes('Approved-by') && playbook.includes('Tier'), `${WORKSPACE}/PLAYBOOK.md`));
   const governance = read(dir, 'GOVERNANCE.md');
-  items.push(item('governance', governance.includes('Exactly one agent') && governance.includes('DATA') && governance.includes('personal'), 'GOVERNANCE.md'));
+  items.push(
+    item(
+      'governance',
+      governance.includes('One primary agent') && governance.includes('Additional tools') && governance.includes('DATA') && governance.includes('personal'),
+      'GOVERNANCE.md',
+    ),
+  );
   items.push(item('workspace', exists(dir, path.join(WORKSPACE, 'changes')), `${WORKSPACE}/changes`));
 
-  const managedInstructions = [
-    ['claude', 'CLAUDE.md'],
-    ['agents', 'AGENTS.md'],
-    ['kiro', path.join('.kiro', 'steering', 'product.md')],
-  ].filter(([, rel]) => read(dir, rel).includes(MARKER));
-  const expected = tool === 'kiro' ? 'kiro' : tool === 'claude' ? 'claude' : 'agents';
-  const extra = managedInstructions.filter(([name]) => name !== expected);
-  items.push(item('one-agent', managedInstructions.length === 1 && extra.length === 0, managedInstructions.map(([, rel]) => rel).join(', ')));
+  const claude = read(dir, 'CLAUDE.md');
+  const kiro = read(dir, path.join('.kiro', 'steering', 'product.md'));
+  let primaryOk = instructionText.includes(MARKER);
+  if (tools.includes('claude')) primaryOk = primaryOk && claude.includes('@AGENTS.md') && !claude.includes('## Commands');
+  if (claude.includes('## Commands')) primaryOk = false;
+  if (tools.includes('kiro')) primaryOk = primaryOk && kiro.includes('AGENTS.md') && !kiro.includes('## Commands');
+  items.push(item('one-agent', primaryOk, 'AGENTS.md'));
 
   const devcontainer = read(dir, path.join('.devcontainer', 'devcontainer.json'));
   const firewall = read(dir, path.join('.devcontainer', 'init-firewall.sh'));
@@ -74,10 +127,14 @@ export function evaluate(dir) {
       '.devcontainer/devcontainer.json',
     ),
   );
-  const mcp = mcpRel(tool);
-  if (mcp) items.push(item('mcp', exists(dir, mcp) && read(dir, mcp).includes('mcpServers'), mcp));
-  else items.push(item('mcp', playbook.includes('codex mcp'), `${WORKSPACE}/PLAYBOOK.md`));
-  const secretBlob = [devcontainer, mcp ? read(dir, mcp) : '', read(dir, path.join('.github', 'workflows', 'agent-ready.yml'))].join('\n');
+  const mcpFiles = tools.map((name) => mcpRel(name)).filter(Boolean);
+  const mcpOk = tools.every((name) => {
+    const rel = mcpRel(name);
+    if (!rel) return playbook.includes('codex mcp');
+    return exists(dir, rel) && read(dir, rel).includes('mcpServers');
+  });
+  items.push(item('mcp', mcpOk, mcpFiles[0] || `${WORKSPACE}/PLAYBOOK.md`));
+  const secretBlob = [devcontainer, ...mcpFiles.map((rel) => read(dir, rel)), read(dir, path.join('.github', 'workflows', 'agent-ready.yml'))].join('\n');
   items.push(item('secrets', !SECRET.test(secretBlob), '', SECRET.test(secretBlob) ? 'secret pattern found' : ''));
 
   const pr =
@@ -107,16 +164,8 @@ export function evaluate(dir) {
   items.push(item('ci-gates', read(dir, 'scripts/ci-gates.sh').includes('eslint-disable'), 'scripts/ci-gates.sh'));
   items.push(item('git-hooks', read(dir, '.githooks/pre-commit').includes('pre-commit.sh'), '.githooks/pre-commit'));
   items.push(item('ruleset', read(dir, `${WORKSPACE}/ruleset.json`).includes('pull_request'), `${WORKSPACE}/ruleset.json`));
-  if (tool === 'claude') {
-    const settings = read(dir, '.claude/settings.json');
-    items.push(item('hooks', settings.includes('scripts/guard.sh') && settings.includes('Read(./.env'), '.claude/settings.json'));
-  } else if (tool === 'kiro') {
-    items.push(item('hooks', read(dir, '.kiro/hooks/guard.json').includes('scripts/guard.sh'), '.kiro/hooks/guard.json'));
-  } else if (tool === 'codex') {
-    items.push(item('hooks', read(dir, '.codex/hooks.json').includes('scripts/guard.sh codex'), '.codex/hooks.json'));
-  } else {
-    items.push(item('hooks', read(dir, '.cursor/hooks.json').includes('scripts/guard.sh cursor'), '.cursor/hooks.json'));
-  }
+  const hookProblems = tools.filter((name) => !hookReady(dir, name));
+  items.push(item('hooks', hookProblems.length === 0, hookProblems[0] ? hookFile(hookProblems[0]) : hookFile(tool)));
 
   items.push(item('notify', exists(dir, 'scripts/notify.sh'), 'scripts/notify.sh'));
   items.push(item('draft-pr', playbook.includes('draft'), `${WORKSPACE}/PLAYBOOK.md`));
@@ -175,8 +224,8 @@ export function evaluate(dir) {
     path.join('.github', 'CODEOWNERS'),
     path.join('.devcontainer', 'devcontainer.json'),
     'scripts/commands.env',
+    ...mcpFiles,
   ];
-  if (mcp) placeholderFiles.push(mcp);
   const unfilled = [];
   for (const rel of placeholderFiles) {
     const text = read(dir, rel)

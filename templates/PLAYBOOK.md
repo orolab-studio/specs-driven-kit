@@ -12,7 +12,7 @@ Proposal + design ≤ 70 non-empty lines [estimate]: Goal, Out of scope, Must no
 
 `validate` checks the plan. Acceptance ids are namespaced `AC-<change-id>-001` so two changes do not share `AC-001`. `validate --trace` requires every `AC-` id in a test file. CI runs that trace. A human owner listed in `specs-driven/config.yaml` or `CODEOWNERS` writes `Approved-by: <login>`, then `apply`. `Approved-by: agent` fails. In CI the line also needs a human PR approval or the `plan-approved` label from a non-bot. If the direction changes, edit the plan and set `Approved-by` again. `archive` merges the delta. The PR links `changes/<id>/`.
 
-Skill: `/spec-change`. Codex: `$spec-change`.
+Skill: `/spec-change`. Codex: `$spec-change`. Also `add-web-page`, `debug-fix`, `hotfix`, `pr-evidence`, and `parallel-batch` in `skills/`.
 
 ## Sandbox and MCP
 
@@ -41,6 +41,8 @@ Kiro: `.kiro/hooks/guard.json` uses schema `version: v1`, triggers `PreToolUse` 
 Codex: `.codex/hooks.json` (trusted project hooks). PreToolUse runs `scripts/guard.sh codex`. Exit 2 blocks. Trust the hook with `/hooks` once.
 
 Cursor: `.cursor/hooks.json` runs the guard on `beforeShellExecution`, `beforeReadFile`, and `preToolUse` with `failClosed: true`. Exit 2 denies.
+
+Instructions live in `AGENTS.md`. `CLAUDE.md` only imports `@AGENTS.md`. Kiro gets a pointer. Codex and Cursor read `AGENTS.md`. Skills live in `skills/` and are linked into each tool. `scripts/guard.sh` is shared; each tool only adds its hook file.
 
 Four layers: agent hooks, Lefthook, CI, and the GitHub ruleset. Hooks block env reads, `rm -rf`, force-push to `main`/`master`, and hook bypasses (`--no-verify`, `LEFTHOOK=0`, `HUSKY=0`, `core.hooksPath`). The agent cannot edit `scripts/`, hook settings, `specs-driven/config.yaml`, CODEOWNERS, or workflows, and cannot change `Approved-by`.
 

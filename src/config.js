@@ -26,6 +26,11 @@ export function parseConfig(text) {
       section = 'areas';
       continue;
     }
+    if (raw.trim() === 'tools:') {
+      section = 'tools';
+      config.tools = [];
+      continue;
+    }
     if (raw.trim() === 'owners:') {
       section = 'owners';
       continue;
@@ -36,6 +41,10 @@ export function parseConfig(text) {
     }
     if (section === 'areas' && raw.trim().startsWith('- ')) {
       config.areas.push(unquote(raw.trim().slice(2)));
+      continue;
+    }
+    if (section === 'tools' && raw.trim().startsWith('- ')) {
+      config.tools.push(unquote(raw.trim().slice(2)));
       continue;
     }
     if (section === 'owners' && raw.trim().startsWith('- ')) {
@@ -62,6 +71,8 @@ export function writeConfig(config) {
   const lines = [
     'schema: level-up',
     `tool: ${config.tool}`,
+    'tools:',
+    ...(config.tools || [config.tool]).map((name) => `  - ${name}`),
     `owner: ${JSON.stringify(config.owner)}`,
     ...(config.owners?.length ? ['owners:', ...config.owners.map((name) => `  - ${JSON.stringify(name)}`)] : []),
     'areas:',
@@ -71,6 +82,12 @@ export function writeConfig(config) {
     '',
   ];
   return lines.join('\n');
+}
+
+export function selectedTools(config) {
+  if (!config) return [];
+  if (Array.isArray(config.tools) && config.tools.length) return config.tools;
+  return config.tool ? [config.tool] : [];
 }
 
 export function readConfig(dir) {

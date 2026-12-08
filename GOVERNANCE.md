@@ -2,9 +2,9 @@
 
 Owner: `<OWNER>`. The owner reviews every PR that changes instructions, rules, skills, hooks, MCP, the devcontainer, workflows, or `specs-driven/`.
 
-Exactly one agent per repo. The tool is recorded in `specs-driven/config.yaml`.
+One primary agent (owner-approved). Additional tools are allowed. `specs-driven/config.yaml` lists them; the first entry is the primary.
 
-Switch tools: delete the old tool files, then `specs-driven-kit init --yes --force --tool <claude|codex|kiro|cursor>`.
+Add a tool with `specs-driven-kit init --yes --tool <name>`. `--force` replaces the list. Delete a tool's hook files when you drop it:
 
 | Tool | Delete |
 | --- | --- |

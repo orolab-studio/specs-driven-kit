@@ -128,7 +128,9 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.equal(real.status, 0, real.stderr);
   assert.match(real.stdout, /<BUILD_CMD>/);
   assert.match(real.stdout, /<OWNER>/);
-  assert.equal(fs.existsSync(path.join(dir, 'AGENTS.md')), false);
+  assert.match(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), /## Commands/);
+  assert.match(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), /@AGENTS.md/);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), /## Commands/);
   assert.match(fs.readFileSync(path.join(dir, '.claude/rules/web-frontend.md'), 'utf8'), /Error this prevents/);
   assert.equal(fs.existsSync(path.join(dir, '.claude/rules/mobile.md')), false);
   assert.equal(fs.existsSync(path.join(dir, '.claude/skills/add-mobile-screen/SKILL.md')), false);
@@ -143,7 +145,7 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.doesNotMatch(review, /claude-code-action@v1/);
   assert.match(review, /CLAUDE_CODE_OAUTH_TOKEN/);
   assert.match(review, /contents: read/);
-  assert.match(review, /\.claude\/skills\/reviewer\/SKILL.md/);
+  assert.match(review, /skills\/reviewer\/SKILL.md/);
   assert.doesNotMatch(review, /\*\*\/reviewer/);
   assert.doesNotMatch(review, /ANTHROPIC_API_KEY/);
   const ready = fs.readFileSync(path.join(dir, '.github/workflows/agent-ready.yml'), 'utf8');
@@ -173,20 +175,40 @@ test('does not overwrite without --force', () => {
   assert.doesNotMatch(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), /USER EDIT/);
 });
 
-test('switching tool needs --force and still leaves the old instruction', () => {
+test('adding a tool keeps the primary and shares one skills directory', () => {
   const dir = tmp();
   assert.equal(run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--dir', dir]).status, 0);
-  const blocked = run(['init', '--yes', '--tool', 'codex', '--dir', dir]);
-  assert.equal(blocked.status, 1);
-  assert.match(blocked.stderr, /--force/);
-  assert.equal(run(['init', '--yes', '--force', '--tool', 'codex', '--areas', 'web', '--dir', dir]).status, 0);
-  assert.equal(fs.existsSync(path.join(dir, 'CLAUDE.md')), true);
-  assert.equal(fs.existsSync(path.join(dir, 'AGENTS.md')), true);
-  assert.equal(run(['check', '--dir', dir]).status, 1);
-  fs.rmSync(path.join(dir, 'CLAUDE.md'));
-  fs.rmSync(path.join(dir, '.claude'), { recursive: true });
+  const added = run(['init', '--yes', '--tool', 'codex', '--dir', dir]);
+  assert.equal(added.status, 0, added.stderr);
+  assert.match(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), /@AGENTS.md/);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), /## Commands/);
+  assert.match(fs.readFileSync(path.join(dir, 'specs-driven/config.yaml'), 'utf8'), /- codex/);
+  assert.equal(fs.readlinkSync(path.join(dir, '.claude/skills')), '../skills');
+  assert.equal(fs.readlinkSync(path.join(dir, '.agents/skills')), '../skills');
+  assert.equal(fs.existsSync(path.join(dir, '.codex/hooks.json')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'skills/debug-fix/SKILL.md')), true);
   fillPlaceholders(dir);
-  assert.equal(run(['check', '--dir', dir]).status, 0);
+  const ok = run(['check', '--dir', dir]);
+  assert.equal(ok.status, 0, ok.stdout);
+
+  fs.unlinkSync(path.join(dir, '.claude/skills'));
+  fs.mkdirSync(path.join(dir, '.claude/skills/spec-change'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude/skills/spec-change/SKILL.md'), 'drift\n');
+  const drift = run(['check', '--dir', dir]);
+  assert.equal(drift.status, 1);
+  assert.match(drift.stdout, /skill-links/);
+});
+
+test('multi-tool init writes pointers and one skill tree', () => {
+  const dir = tmp();
+  assert.equal(run(['init', '--yes', '--tool', 'claude,kiro,cursor', '--areas', 'web', '--dir', dir]).status, 0);
+  assert.equal(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), '<!-- specs-driven-kit:managed -->\n@AGENTS.md\n');
+  assert.match(fs.readFileSync(path.join(dir, '.kiro/steering/product.md'), 'utf8'), /Read AGENTS.md/);
+  assert.equal(fs.lstatSync(path.join(dir, '.cursor/skills')).isSymbolicLink(), true);
+  assert.equal(fs.existsSync(path.join(dir, '.cursor/hooks.json')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'skills/parallel-batch/SKILL.md')), true);
+  assert.match(fs.readFileSync(path.join(dir, 'specs-driven/config.yaml'), 'utf8'), /tool: claude/);
+  assert.match(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), /add-web-page/);
 });
 
 test('codex, kiro, and cursor layouts', () => {

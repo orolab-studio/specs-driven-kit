@@ -79,6 +79,22 @@ test('doctor is ok when the tool, gh auth, and the CLIs are present', async () =
   assert.match(stdout.text, /doctor: ok/);
 });
 
+test('doctor checks every selected tool', async () => {
+  const stderr = { text: '', write(chunk) { this.text += chunk; } };
+  const code = await runDoctor({
+    tools: ['claude', 'codex'],
+    stdout: { write() {} },
+    stderr,
+    which: (bin) => bin !== 'codex',
+    authStatus: () => true,
+    spawn() {
+      return { status: 0 };
+    },
+  });
+  assert.equal(code, 1);
+  assert.match(stderr.text, /missing codex/);
+});
+
 test('doctor CLI exits non-zero when a required tool is missing', () => {
   const bin = fileURLToPath(new URL('../bin/specs-driven-kit.js', import.meta.url));
   const result = spawnSync(process.execPath, [bin, 'doctor', '--tool', 'claude'], {

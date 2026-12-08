@@ -23,7 +23,7 @@ CODEOWNERS forces an owner review on instruction, hook, workflow, and `specs-dri
 npx --yes github:thiendev2109/specs-driven-kit init --yes --tool claude
 ```
 
-`--yes` skips prompts. Without `--force`, existing files are kept. `--dry-run` only prints paths. `--areas` defaults to `web,backend,db,mobile`.
+`--yes` skips prompts. Without `--force`, existing files are kept. `--dry-run` only prints paths. `--areas` defaults to `web,backend,db,mobile`. `--tool` is one name, or a comma list (`claude,codex`). The first name is the primary agent. Instructions live in `AGENTS.md`. `CLAUDE.md` only imports `@AGENTS.md`. Skills live in `skills/` and are linked into each tool.
 
 After init, fill `<BUILD_CMD>`, `<TEST_CMD>`, and `<LINT_CMD>`, plus `scripts/commands.env`. Set `<OWNER>` and `<OWNER_GITHUB>`. `check` fails while those placeholders are still in the instruction file, governance, config, CODEOWNERS, the devcontainer, or `commands.env`.
 

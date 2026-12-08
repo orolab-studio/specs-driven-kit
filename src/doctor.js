@@ -60,6 +60,7 @@ function defaultSpawn(command, env) {
 
 export async function runDoctor({
   tool,
+  tools,
   stdout,
   stderr,
   isTTY = false,
@@ -74,7 +75,6 @@ export async function runDoctor({
   const loggedIn = authStatus || ((runtime) => spawnSync('gh', ['auth', 'status'], { env: runtime, encoding: 'utf8' }).status === 0);
   const out = stdout || process.stdout;
   const err = stderr || process.stderr;
-  const bin = TOOL_BIN[tool];
   const checks = [
     ['git', 'git'],
     ['gh', 'gh'],
@@ -82,7 +82,11 @@ export async function runDoctor({
     ['gitleaks', 'gitleaks'],
     ['lefthook', 'lefthook'],
   ];
-  if (bin) checks.push([tool, bin]);
+  const names = Array.isArray(tools) && tools.length ? tools : tool ? [tool] : [];
+  for (const name of names) {
+    const bin = TOOL_BIN[name];
+    if (bin) checks.push([name, bin]);
+  }
   const missing = [];
   for (const [name, command] of checks) {
     if (!which(command, env)) missing.push(name);

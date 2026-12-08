@@ -8,6 +8,21 @@ export function assertTool(tool) {
   return tool;
 }
 
+export function parseTools(value) {
+  const tools = [...new Set(String(value || '').split(',').map((item) => item.trim()).filter(Boolean))];
+  if (!tools.length) throw new Error('Missing --tool claude|codex|kiro|cursor');
+  for (const tool of tools) assertTool(tool);
+  return tools;
+}
+
+export function claudePointer() {
+  return `${MARKER}\n@AGENTS.md\n`;
+}
+
+export function kiroPointer() {
+  return `---\ninclusion: always\n---\n${MARKER}\nRead AGENTS.md. Do not copy it.\n`;
+}
+
 export function instructionRel(tool) {
   assertTool(tool);
   if (tool === 'claude') return 'CLAUDE.md';
