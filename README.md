@@ -60,3 +60,9 @@ Setup creates them when `gh` is logged in. An owner is the `owner` in `specs-dri
 | `agent-ready` | Writer | On an issue: the CI agent implements it |
 
 Details: [PLAYBOOK](templates/PLAYBOOK.md). Ownership: [GOVERNANCE](GOVERNANCE.md). The plan/archive loop is inspired by OpenSpec ([NOTICE](NOTICE.md)).
+
+## Maintainers
+
+- Work on `develop`; merging `develop` into `main` releases to npm (`fix:` patch, `feat:` minor, `!`/`BREAKING CHANGE` major; `docs:`/`chore:` alone release nothing).
+- Repo secret `NPM_TOKEN`: an npm granular token with read and write on the `@orolab` scope.
+- Protect `main` and `develop` (PR + `test` check); let GitHub Actions push to both so the release commit and back-merge go through.

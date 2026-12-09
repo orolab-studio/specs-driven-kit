@@ -11,8 +11,10 @@
     "bin",
     "src",
     "templates",
-    "GOVERNANCE.md",
-    "NOTICE.md"
+    "README.md",
+    "LICENSE",
+    "NOTICE.md",
+    "GOVERNANCE.md"
   ],
   "engines": {
     "node": ">=18"
