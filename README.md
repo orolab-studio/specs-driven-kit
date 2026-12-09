@@ -5,8 +5,10 @@ Adds a specs-driven AI workflow to any repo: plan → owner approves → failing
 ## Install
 
 ```bash
-npx @orolab/specs-driven-kit
+npx @orolab/specs-driven-kit@latest
 ```
+
+`@latest` matters: `pnpx` (`pnpm dlx`) caches packages for about a day, so a bare package name can run an old version. `@latest` forces a fresh one.
 
 Pick tools and platforms (↑/↓, Space, Enter). Then type `/sdk:init` in the agent chat. Re-run to update; your files are kept. Without npm: `npx github:orolab-studio/specs-driven-kit`.
 
