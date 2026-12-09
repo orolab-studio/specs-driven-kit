@@ -1,0 +1,229 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { MARKER } from './constants.js';
+import { readCanonical } from './prune.js';
+
+// Things the repo may already have that do the same job as a kit file.
+// Detection is by path and a few cheap content checks. Semantics are left to the agent.
+export const CHOICES = ['keep-theirs', 'replace', 'keep-both'];
+
+function read(dir, rel) {
+  try {
+    return fs.readFileSync(path.join(dir, rel), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+function isFile(dir, rel) {
+  try {
+    return fs.statSync(path.join(dir, rel)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isDir(dir, rel) {
+  try {
+    return fs.statSync(path.join(dir, rel)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function listDir(dir, rel) {
+  try {
+    return fs.readdirSync(path.join(dir, rel)).sort();
+  } catch {
+    return [];
+  }
+}
+
+function existingFiles(dir, rels) {
+  return rels.filter((rel) => isFile(dir, rel));
+}
+
+function packageJson(dir) {
+  try {
+    return JSON.parse(read(dir, 'package.json') || '{}');
+  } catch {
+    return {};
+  }
+}
+
+const TEST_COMMAND = /\b(npm (run )?(test|ci|lint)|pnpm (run )?(test|lint|install)|yarn (test|lint)|bun test|pytest|go test|mvn|gradle|cargo test|flutter test|phpunit|rspec|dotnet test|make test|tox|ruff|eslint)\b/;
+
+function workflowFiles(dir) {
+  return listDir(dir, '.github/workflows').filter((name) => /\.ya?ml$/.test(name)).map((name) => `.github/workflows/${name}`);
+}
+
+function kitWorkflow(text) {
+  return text.includes('scripts/ci-gates.sh') || text.includes('specs-driven-kit') || text.includes('specs-driven/');
+}
+
+function overlapList(dir, decided) {
+  const list = [];
+  const add = (entry) => list.push({ needsDecision: true, ...entry });
+
+  // One instruction file for agents.
+  const instructionExisting = [];
+  for (const rel of ['AGENTS.md', 'CLAUDE.md']) {
+    if (isFile(dir, rel) && !read(dir, rel).includes(MARKER)) instructionExisting.push(rel);
+  }
+  const legacy = existingFiles(dir, ['.cursorrules', '.windsurfrules', '.clinerules', 'GEMINI.md', '.github/copilot-instructions.md']);
+  if (instructionExisting.length || legacy.length) {
+    const both = instructionExisting.length === 2;
+    add({
+      id: 'instructions',
+      purpose: 'Agent instructions (AGENTS.md / CLAUDE.md / .cursorrules)',
+      kit: 'AGENTS.md',
+      existing: [...instructionExisting, ...legacy],
+      recommend: legacy.length && !instructionExisting.length ? 'keep-both' : 'keep-theirs',
+      reason: both
+        ? 'CLAUDE.md and AGENTS.md both hold your own text: merge the shared rules into AGENTS.md, keep CLAUDE.md as the one-line @AGENTS.md pointer. setup appends the kit block to your files and never rewrites your text.'
+        : legacy.length && !instructionExisting.length
+          ? 'Tool-specific rule files stay as they are; the kit writes its own AGENTS.md. Move shared rules into AGENTS.md later so one file is the source.'
+          : 'setup appends the kit block to your file and keeps your text; the agent merges duplicate rules.',
+    });
+  }
+
+  // Pull request template.
+  const pr = existingFiles(dir, ['.github/pull_request_template.md', 'pull_request_template.md', 'PULL_REQUEST_TEMPLATE.md', 'docs/pull_request_template.md', 'docs/PULL_REQUEST_TEMPLATE.md']);
+  if (isFile(dir, '.github/PULL_REQUEST_TEMPLATE.md') && !read(dir, '.github/PULL_REQUEST_TEMPLATE.md').includes(MARKER)) pr.unshift('.github/PULL_REQUEST_TEMPLATE.md');
+  const prDir = listDir(dir, '.github/PULL_REQUEST_TEMPLATE').filter((name) => name !== 'specs-driven.md').map((name) => `.github/PULL_REQUEST_TEMPLATE/${name}`);
+  if (pr.length || prDir.length) {
+    add({
+      id: 'pr-template',
+      purpose: 'Pull request template',
+      kit: '.github/PULL_REQUEST_TEMPLATE.md',
+      existing: [...pr, ...prDir],
+      recommend: 'keep-theirs',
+      reason: 'GitHub offers one default template; two files with different names fight. Keep yours and add the kit checklist (plan, tests, evidence) to it.',
+    });
+  }
+
+  // CI.
+  const ci = workflowFiles(dir).filter((rel) => {
+    const text = read(dir, rel);
+    if (decided.ci?.path === rel) return true;
+    return !kitWorkflow(text) && !/agent-(ready|review)/.test(rel) && TEST_COMMAND.test(text);
+  });
+  if (ci.length) {
+    add({
+      id: 'ci',
+      purpose: 'CI workflow (tests, lint, build)',
+      kit: '.github/workflows/ci.yml',
+      existing: ci,
+      recommend: 'keep-theirs',
+      reason: 'Adding the kit workflow means two CI runs per PR. Keep yours and add the kit gates (`bash scripts/ci-gates.sh test`, gitleaks, semgrep) as steps.',
+    });
+  }
+
+  // Git hooks.
+  const hooks = [];
+  if (isDir(dir, '.husky')) hooks.push('.husky/');
+  if (isFile(dir, '.pre-commit-config.yaml')) hooks.push('.pre-commit-config.yaml');
+  const pkg = packageJson(dir);
+  if (pkg['simple-git-hooks']) hooks.push('package.json#simple-git-hooks');
+  if (pkg['lint-staged'] || isFile(dir, '.lintstagedrc') || isFile(dir, '.lintstagedrc.json')) hooks.push('lint-staged config');
+  if (isFile(dir, 'lefthook.yml') && !/scripts\/pre-commit\.sh/.test(read(dir, 'lefthook.yml'))) hooks.push('lefthook.yml');
+  if (hooks.length) {
+    add({
+      id: 'hooks',
+      purpose: 'Git hooks (pre-commit / pre-push)',
+      kit: '.githooks/ and lefthook.yml',
+      existing: hooks,
+      recommend: 'keep-theirs',
+      reason: 'Husky and pre-commit set core.hooksPath, so .githooks would never run. Keep yours and call `bash scripts/pre-commit.sh` from pre-commit and `bash scripts/ci-gates.sh test` from pre-push.',
+    });
+  }
+
+  // Contributor docs.
+  const docs = existingFiles(dir, ['CONTRIBUTING.md', '.github/CONTRIBUTING.md', 'docs/CONTRIBUTING.md', 'DEVELOPMENT.md', 'docs/DEVELOPMENT.md', 'PLAYBOOK.md', 'docs/PLAYBOOK.md']);
+  if (docs.length) {
+    add({
+      id: 'playbook',
+      purpose: 'Contributor guide / playbook',
+      kit: 'specs-driven/PLAYBOOK.md',
+      existing: docs,
+      recommend: 'keep-both',
+      reason: 'Different scope: yours tells people how to contribute, the kit playbook tells agents the spec flow. Keep both and link yours to specs-driven/PLAYBOOK.md.',
+      needsDecision: false,
+    });
+  }
+
+  // Dev container.
+  const dev = existingFiles(dir, ['.devcontainer.json']);
+  const devMain = '.devcontainer/devcontainer.json';
+  if (isFile(dir, devMain) && !read(dir, devMain).includes('SDK_FIREWALL')) dev.unshift(devMain);
+  for (const sub of listDir(dir, '.devcontainer')) {
+    if (isFile(dir, `.devcontainer/${sub}/devcontainer.json`)) dev.push(`.devcontainer/${sub}/devcontainer.json`);
+  }
+  if (dev.length) {
+    add({
+      id: 'devcontainer',
+      purpose: 'Dev container',
+      kit: '.devcontainer/devcontainer.json',
+      existing: dev,
+      recommend: 'keep-theirs',
+      reason: 'Never overwrite a working container. Keep yours and add `runArgs --cap-add=NET_ADMIN`, `SDK_FIREWALL` in containerEnv, and `postStartCommand: bash .devcontainer/init-firewall.sh`.',
+    });
+  }
+
+  // Code owners. GitHub reads .github/CODEOWNERS first, so the kit file would shadow a root one.
+  const owners = existingFiles(dir, ['CODEOWNERS', 'docs/CODEOWNERS']);
+  if (isFile(dir, '.github/CODEOWNERS') && !read(dir, '.github/CODEOWNERS').includes('specs-driven')) owners.unshift('.github/CODEOWNERS');
+  if (owners.length) {
+    add({
+      id: 'codeowners',
+      purpose: 'Code owners',
+      kit: '.github/CODEOWNERS',
+      existing: owners,
+      recommend: 'keep-theirs',
+      reason: owners.some((rel) => !rel.startsWith('.github/'))
+        ? 'GitHub reads .github/CODEOWNERS before a root CODEOWNERS, so the kit file would silently replace yours. Keep yours and add the kit lines (specs-driven/config.yaml, .github/workflows/).'
+        : 'Keep yours and add the kit lines (specs-driven/config.yaml, .github/workflows/).',
+    });
+  }
+
+  // Style and lint config: the kit adds none, but its gates must call yours.
+  const style = existingFiles(dir, ['.editorconfig', '.prettierrc', '.prettierrc.json', 'prettier.config.js', 'eslint.config.js', 'eslint.config.mjs', '.eslintrc', '.eslintrc.json', '.eslintrc.js', '.eslintrc.cjs', 'biome.json', 'ruff.toml', '.golangci.yml', '.flake8', 'tsconfig.json']);
+  if (style.length) {
+    add({
+      id: 'style',
+      purpose: 'Editor and lint config',
+      kit: 'scripts/commands.env',
+      existing: style,
+      recommend: 'keep-theirs',
+      reason: 'The kit installs no lint config. Its gates run the commands in scripts/commands.env, so point those at your tools.',
+      needsDecision: false,
+    });
+  }
+  return list;
+}
+
+export function detectOverlaps(dir) {
+  const decided = readCanonical(dir);
+  return overlapList(dir, decided).map((entry) => ({ ...entry, decision: decided[entry.id]?.choice || '' }));
+}
+
+// Decided overlaps whose choice changes what setup writes or checks.
+export function canonicalChoice(dir, id) {
+  const entry = readCanonical(dir)[id];
+  return entry && CHOICES.includes(entry.choice) ? entry : null;
+}
+
+export function decide(dir, pairs) {
+  const overlaps = new Map(detectOverlaps(dir).map((entry) => [entry.id, entry]));
+  const decisions = {};
+  for (const pair of pairs) {
+    const at = pair.indexOf('=');
+    const id = at === -1 ? pair : pair.slice(0, at);
+    const choice = at === -1 ? '' : pair.slice(at + 1);
+    if (!CHOICES.includes(choice)) throw new Error(`Unknown choice for ${id}: "${choice}". Use ${CHOICES.join(', ')}.`);
+    const overlap = overlaps.get(id);
+    if (!overlap) throw new Error(`No overlap named ${id} in this repo. Run: bash scripts/sdk audit`);
+    decisions[id] = { choice, path: choice === 'keep-theirs' ? overlap.existing[0] : overlap.kit.split(' ')[0] };
+  }
+  return decisions;
+}

@@ -26,19 +26,50 @@ function lstat(file) {
   }
 }
 
-export function readManifest(dir) {
+function readManifestFile(dir) {
   try {
     const parsed = JSON.parse(fs.readFileSync(path.join(dir, MANIFEST), 'utf8'));
-    if (parsed && typeof parsed.files === 'object' && !Array.isArray(parsed.files)) return parsed.files;
+    if (parsed && typeof parsed === 'object') {
+      return {
+        files: parsed.files && typeof parsed.files === 'object' && !Array.isArray(parsed.files) ? parsed.files : {},
+        canonical: parsed.canonical && typeof parsed.canonical === 'object' && !Array.isArray(parsed.canonical) ? parsed.canonical : {},
+      };
+    }
   } catch {
     // A missing or broken manifest only means fewer files can be proven unmodified.
   }
-  return {};
+  return { files: {}, canonical: {} };
+}
+
+export function readManifest(dir) {
+  return readManifestFile(dir).files;
+}
+
+// Decisions about files that overlap the kit's: purpose -> { choice, path }.
+export function readCanonical(dir) {
+  return readManifestFile(dir).canonical;
+}
+
+export function writeManifest(dir, files, canonical) {
+  const sorted = Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
+  const file = path.join(dir, MANIFEST);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const body = { version: 1, files: sorted, ...(Object.keys(canonical).length ? { canonical } : {}) };
+  fs.writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`);
+}
+
+export function recordCanonical(dir, decisions) {
+  const current = readManifestFile(dir);
+  writeManifest(dir, current.files, { ...current.canonical, ...decisions });
+}
+
+export function manifestHash(text) {
+  return sha(text);
 }
 
 // Bytes the kit may have written for one plan item. JSON merges are rewritten
 // pretty-printed, so both forms count as the kit's own content.
-function variants(item) {
+export function variants(item) {
   const out = new Set([item.content]);
   if (item.merge && item.merge !== 'instruction' && item.merge !== 'config' && item.merge !== 'gitignore') {
     try {
@@ -52,7 +83,7 @@ function variants(item) {
 
 export function recordManifest(dir, plan, { dryRun = false } = {}) {
   if (dryRun) return;
-  const files = readManifest(dir);
+  const { files, canonical } = readManifestFile(dir);
   for (const rel of Object.keys(files)) {
     const stat = lstat(path.join(dir, rel));
     if (!stat?.isFile()) delete files[rel];
@@ -64,10 +95,7 @@ export function recordManifest(dir, plan, { dryRun = false } = {}) {
     const current = fs.readFileSync(item.dest, 'utf8');
     if (variants(item).has(current)) files[item.rel] = sha(current);
   }
-  const sorted = Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
-  const file = path.join(dir, MANIFEST);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify({ version: 1, files: sorted }, null, 2)}\n`);
+  writeManifest(dir, files, canonical);
 }
 
 // True when a folder above `rel` is a symlink: the file would be reached through a link.
