@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { MARKER } from './constants.js';
+import { MARKER, WORKSPACE } from './constants.js';
 import { readConfig } from './config.js';
 import { readCanonical } from './prune.js';
 
@@ -229,4 +229,75 @@ export function decide(dir, pairs, components) {
     decisions[id] = { choice, path: choice === 'keep-theirs' ? overlap.existing[0] : overlap.kit.split(' ')[0] };
   }
   return decisions;
+}
+
+// Overlaps setup could not settle on its own. Setup never asks about them: it keeps the
+// user's files (keep-theirs) and writes them here; /sdk:init asks the owner in chat
+// and settles each one with `sdk decide`, which removes it from this file.
+export const PENDING = path.join(WORKSPACE, 'pending-decisions.json');
+
+const EFFECTS = {
+  'keep-theirs': 'Keep your file as the one in use; the kit file is not added. The agent merges the kit content into yours.',
+  replace: 'Use the kit file; yours is kept as <file>.sdk-backup.',
+  'keep-both': 'Keep yours and add the kit file next to it.',
+};
+
+export function pendingOverlaps(dir, components) {
+  return detectOverlaps(dir, components).filter((entry) => entry.needsDecision && !entry.decision);
+}
+
+export function readPending(dir) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(dir, PENDING), 'utf8'));
+    return Array.isArray(parsed.pending) ? parsed.pending : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePendingList(dir, list) {
+  const file = path.join(dir, PENDING);
+  if (!list.length) {
+    fs.rmSync(file, { force: true });
+    return;
+  }
+  const body = {
+    version: 1,
+    note: 'Written by sdk setup. Run /sdk:init in your agent to settle these; `bash scripts/sdk decide <id>=<choice>` removes an entry.',
+    pending: list,
+  };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`);
+}
+
+export function writePending(dir, overlaps) {
+  writePendingList(
+    dir,
+    overlaps.map((entry) => ({
+      id: entry.id,
+      category: entry.purpose,
+      existing: entry.existing,
+      kit: entry.kit,
+      recommend: entry.recommend,
+      reason: entry.reason,
+      options: CHOICES.map((choice) => ({ choice, effect: EFFECTS[choice] })),
+      applied: entry.id === 'instructions'
+        ? 'keep-theirs (provisional): your files stay; only the non-destructive kit block was appended where it already is'
+        : 'keep-theirs (provisional): setup did not add the kit file or touch yours until you decide',
+      decide: `bash scripts/sdk decide ${entry.id}=<keep-theirs|replace|keep-both>`,
+    })),
+  );
+}
+
+export function clearPending(dir, ids) {
+  const left = readPending(dir).filter((entry) => !ids.includes(entry.id));
+  if (fs.existsSync(path.join(dir, PENDING))) writePendingList(dir, left);
+}
+
+// The choice in force for an overlap: the recorded decision, or keep-theirs while it is pending.
+export function effectiveChoice(dir, id, components) {
+  const decided = readCanonical(dir)[id];
+  if (decided && CHOICES.includes(decided.choice)) return decided;
+  const pending = pendingOverlaps(dir, components).find((entry) => entry.id === id);
+  return pending ? { choice: 'keep-theirs', path: pending.existing[0], pending: true } : null;
 }

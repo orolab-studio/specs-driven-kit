@@ -15,7 +15,7 @@ AI coding agents work faster than people can review. This kit makes them work fr
 The diagram is the main flow: setup, the agent writes a plan, the owner approves (once for the plan, once for the tests), the agent writes tests and then code, checks and review run, and the PR is merged. The steps below add the detail; every file is listed in [Files the kit installs](#files-the-kit-installs).
 
 1. **Setup.** `sdk setup` asks for your tools, platforms, and optional modules, then writes only the files for that choice. It records file hashes in `specs-driven/manifest.json`, so later runs update unedited kit files and remove files of choices you dropped, but keep anything you edited. It installs git hooks (Lefthook if available, else `.githooks`) and creates the GitHub labels when `gh` is logged in.
-2. **Init, once.** In the agent chat, `/sdk:init` audits the repo, fills build/test/lint commands and module paths, tunes the rules and `REVIEW.md`, and writes baseline specs for existing features.
+2. **Init, once.** In the agent chat, `/sdk:init` first settles the file overlaps setup found (it explains each one, asks you, and runs `sdk decide`), then fills build/test/lint commands and module paths, tunes the rules and `REVIEW.md`, and writes baseline specs for existing features.
 3. **Plan.** `/sdk:new <id> <goal>` writes a change under `specs-driven/changes/<id>/` and opens a draft PR. The owner adds `plan-approved`.
 4. **Tests, then code.** `/sdk:code` writes failing tests and stops. The owner adds `tests-approved`, which freezes the tests. `/sdk:code` again implements until they pass. `scripts/guard.sh`, called by every tool's hook, blocks edits outside the plan, edits before approval, edits to existing tests and applied migrations, secret reads, and destructive commands.
 5. **Gates and PR.** `/sdk:check` runs the gates and the local reviewer and updates the PR. Pre-commit checks secrets, format, lint, and typecheck; pre-push runs tests.
@@ -33,6 +33,7 @@ npx --yes @orolab/specs-driven-kit@latest setup   # pick tools, platforms, modul
 ```
 
 - In CI or a script: `npx --yes @orolab/specs-driven-kit@latest setup --tool claude --platform fullstack --yes`.
+- Setup only asks tools, platforms and modules. If your files overlap kit files (your CI, PR template, `CLAUDE.md`, husky, ...), it keeps yours and prints `N file overlaps to settle: run /sdk:init in your agent`; `/sdk:init` asks you about them in chat.
 - Re-run the same command to update the kit. Your edits are kept.
 - After setup, `bash scripts/sdk <command>` runs the kit at the version recorded in your repo (`sdk` for short below).
 
@@ -45,7 +46,7 @@ Needs Node 18+, bash, and git. `gh` (logged in) creates labels and draft PRs. `s
 | Command | What it does | When to use it |
 | --- | --- | --- |
 | `/sdk` | Runs `sdk status` and does the next step it names | Any time you are unsure what comes next |
-| `/sdk:init` | Audits the repo, asks about overlaps, fills blank commands and paths, tunes rules and `REVIEW.md`, writes baseline specs | Once after install (and after big repo changes) |
+| `/sdk:init` | Settles the file overlaps setup left in `pending-decisions.json` (asks you in chat), fills blank commands and paths, tunes rules and `REVIEW.md`, writes baseline specs | Once after install (and after big repo changes) |
 | `/sdk:ask` | Read-only questions; the guard blocks writes | Exploring code before planning |
 | `/sdk:new <id> <goal>` | Writes the plan (proposal, design, tasks, spec delta), validates it, opens a draft PR, stops | Start of every change |
 | `/sdk:code` | Writes failing tests and stops; after `tests-approved`, implements and ticks `tasks.md` | After `plan-approved`, then after `tests-approved` |
@@ -63,7 +64,7 @@ Codex uses `/prompts:sdk-new` and so on (`.codex/prompts/`); Kiro uses `.kiro/pr
 | `sdk status` | Active change, phase, and the next step | Same as `/sdk`, from a terminal |
 | `sdk doctor [--tool LIST]` | Checks tools on this machine and the config | After install, when a hook or gate fails |
 | `sdk audit [--json]` | Read-only: every kit file as present, missing, outdated, partial, or conflicting, and your files that do the same job | Before installing into an existing repo |
-| `sdk decide id=keep-theirs\|replace\|keep-both ...` | Records the owner's choice for an overlap in `specs-driven/manifest.json`. `replace` keeps a `.sdk-backup` | After `audit` shows overlaps |
+| `sdk decide id=keep-theirs\|replace\|keep-both ...` | Records the owner's choice for an overlap in `specs-driven/manifest.json`. `replace` keeps a `.sdk-backup` | `/sdk:init` runs it for you; by hand after `audit` |
 | `sdk modules` | Lists optional modules, on or off, and the files each adds | To see what is available |
 | `sdk add <id>...` / `sdk remove <id>...` | Turns a module on or off (same path as setup; remove keeps edited files) | Adding MCP or the devcontainer later |
 | `sdk fill KEY=VALUE ...` | Fills blank values only (commands, module paths, devcontainer image) | Used by `/sdk:init`; by hand if needed |
@@ -86,7 +87,7 @@ Everything you choose is saved in `specs-driven/config.yaml` (`tools`, `platform
 | **MCP** (module `mcp`, off by default) | A read-only database MCP server: `.mcp.json` (Claude), `.cursor/mcp.json` (Cursor), `.kiro/settings/mcp.json` (Kiro). Codex uses `codex mcp` | Prompt, `--mcp db`, `--with mcp`, or `sdk add mcp` | `--mcp none`, `--without mcp`, or `sdk remove mcp` |
 | **Devcontainer** (module `devcontainer`, off by default) | `.devcontainer/` with an image and install command for your stack, Claude Code when selected, SSH agent off, and an egress firewall (off until `SDK_FIREWALL=1`) limited to `firewall-allow.txt` | Prompt, `--devcontainer`, `--with devcontainer`, or `sdk add devcontainer` | `--no-devcontainer`, `--without devcontainer`, or `sdk remove devcontainer` |
 
-Other setup flags: `--owner <login>` (fills owner placeholders), `--module-paths web=apps/web,...`, `--force` (rewrite kit files; your edited skills, `REVIEW.md`, and text outside the kit block stay), `--dry-run`, `--verbose`, `--yes`, `--json`.
+Other setup flags: `--decide ci=keep-theirs,hooks=keep-both` (opt-in: settle overlaps at setup time instead of in `/sdk:init`), `--owner <login>` (fills owner placeholders), `--module-paths web=apps/web,...`, `--force` (rewrite kit files; your edited skills, `REVIEW.md`, and text outside the kit block stay), `--dry-run`, `--verbose`, `--yes`, `--json`.
 
 ```bash
 # Add the database MCP server, then fill its two placeholders with a read-only URL
@@ -143,6 +144,7 @@ The example paths are for Claude Code with the fullstack platform. **Edit?** say
 | `agent-prompt.md` | Instructions for the CI agent that works `agent-ready` issues | `agent-ready.yml` | Optional | Always |
 | `ruleset.json` | Branch ruleset for `main`: PR, one approval, code owner review, `ci` check | `sdk ruleset` | Optional | Always |
 | `manifest.json` | Hashes of installed files and your `sdk decide` choices | Setup, prune, audit | Never by hand | Always |
+| `pending-decisions.json` | File overlaps setup did not settle (it kept yours) | Setup, `sdk decide` | Never by hand; `/sdk:init` settles them | Only while overlaps are open |
 
 ### Hooks and gate scripts (run automatically)
 
@@ -187,7 +189,7 @@ The example paths are for Claude Code with the fullstack platform. **Edit?** say
 
 **A new feature, end to end.** `/sdk:new forgot-password: email a reset link valid 15 minutes` writes the plan and opens a draft PR. The owner reads it and adds `plan-approved`. `/sdk:code` pushes failing tests; the owner adds `tests-approved`. `/sdk:code` again implements until tests pass. `/sdk:check` runs the gates and the reviewer and updates the PR. Mark it *Ready for review*; CI and the agent review run. A code owner approves and merges. `/sdk:done` archives the change and updates the specs.
 
-**Join an existing repo.** Run `sdk audit` first (read-only). For each overlap (your CI, PR template, husky, `CLAUDE.md`, ...) choose `keep-theirs`, `replace`, or `keep-both` with `sdk decide`. Run setup, then `/sdk:init` to fill commands and write baseline specs for what already exists.
+**Join an existing repo.** Run setup. It asks no overlap questions: where your CI, PR template, husky, `CLAUDE.md`, ... does the same job as a kit file, it keeps yours, adds nothing next to it, writes the overlap to `specs-driven/pending-decisions.json` and prints one line, for example `3 file overlaps to settle (instructions, pr-template, ci): run /sdk:init in your agent`. In the agent chat, `/sdk:init` explains each one with a recommendation, asks you, records your answer with `sdk decide` and does the merge work (kit gates into your CI, the checklist into your PR template). `sdk check` and `sdk status` show open overlaps until then. For CI or scripts, `sdk setup --yes --decide ci=keep-theirs,hooks=keep-both` settles them at setup time (opt-in). `sdk audit` (read-only) shows the full report any time.
 
 **Switch or add a tool.** Re-run setup and pick the new tool (or `--tool cursor --exact`). Unedited files of the dropped tool are removed; the specs, plans, and gates stay the same, so work continues where it was.
 
@@ -197,6 +199,7 @@ The example paths are for Claude Code with the fullstack platform. **Edit?** say
 
 - **The agent says an edit is blocked.** The guard is working: check that the PR has `plan-approved` from an owner and that the path is listed in `design.md`. If the plan changed, update the plan first.
 - **`sdk check` shows `MISS placeholders`.** Commands or paths are still `<...>`. Run `/sdk:init` or `sdk fill KEY=VALUE`.
+- **`sdk check` shows `MISS decisions` or setup prints `file overlaps to settle`.** Setup found your own files doing the same job as kit files and kept yours. Run `/sdk:init` in the agent chat; it explains each overlap, asks you, and runs `sdk decide`. Without an agent: `bash scripts/sdk audit`, then `bash scripts/sdk decide <id>=keep-theirs|replace|keep-both`. The open list is `specs-driven/pending-decisions.json`.
 - **Labels were not created.** Run `gh auth login`, then setup again.
 - **`Unknown command: modules` from `bash scripts/sdk`.** `scripts/sdk` runs the kit version recorded at install, and that version predates modules. Re-run `npx --yes @orolab/specs-driven-kit@latest setup`.
 - **Git hooks do not run.** `sdk doctor` shows the hook state. If you chose `hooks=keep-theirs`, call `bash scripts/pre-commit.sh` and `bash scripts/ci-gates.sh test` from your own hooks.

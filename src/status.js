@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readConfig } from './config.js';
 import { WORKSPACE } from './constants.js';
+import { pendingOverlaps } from './overlaps.js';
 import { planApproval } from './workspace.js';
 
 function read(file) {
@@ -43,7 +45,16 @@ function needsInit(dir) {
   return /^(BUILD|TEST|LINT)_CMD=.*<[A-Z_]+>/m.test(env) || /<(BUILD_CMD|TEST_CMD|LINT_CMD|MODULE_PATH|WEB_ROOT|API_ROOT|DB_ROOT|MOBILE_ROOT)>/.test(agents);
 }
 
+function pendingLine(dir) {
+  const config = readConfig(dir);
+  if (!config) return '';
+  const pending = pendingOverlaps(dir, config.components || []);
+  return pending.length ? `${pending.length} file overlap(s) to settle (${pending.map((entry) => entry.id).join(', ')})\n` : '';
+}
+
 function idle(dir) {
+  const pending = pendingLine(dir);
+  if (pending) return `no open change\n${pending}→ next: /sdk:init (settles the overlaps${needsInit(dir) ? ' and fills placeholders' : ''})\n`;
   return needsInit(dir) ? 'no open change\n→ next: /sdk:init (placeholders remain)\n' : 'no open change\n→ next: /sdk:new <id>\n';
 }
 
@@ -57,6 +68,8 @@ export function renderStatus(dir) {
   if (ids.length === 0) return idle(dir);
   const stages = ids.map((id) => changeStage(dir, id));
   const lines = stages.map((item) => `${item.id}  stage=${item.stage}  risk=${item.risk}  tasks=${item.done}/${item.done + item.open}`);
+  const pending = pendingLine(dir);
+  if (pending) lines.push(pending.trimEnd(), '  settle them with /sdk:init');
   lines.push(nextLine(dir, stages));
   return `${lines.join('\n')}\n`;
 }

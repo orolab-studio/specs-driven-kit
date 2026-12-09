@@ -34,7 +34,7 @@ Paths are normalized (`..`, absolute, symlinks); anything outside the repo is re
 | Codex | `.codex/hooks.json` (trust once with `/hooks`); prompts in `.codex/prompts`, linked to `~/.codex/prompts` |
 | Kiro | `.kiro/hooks/guard.json` (schema v1, merged by name) |
 
-Skills live in `{{SKILLS_DIR}}/`. Other tools link each skill there. A same-name skill you wrote is kept and used. `/sdk:init` writes commands and module paths only through `bash scripts/sdk fill KEY=VALUE`, which fills blanks and rejects owner keys.
+Skills live in `{{SKILLS_DIR}}/`. Other tools link each skill there. A same-name skill you wrote is kept and used. `/sdk:init` writes commands and module paths only through `bash scripts/sdk fill KEY=VALUE`, which fills blanks and rejects owner keys. Before that it settles the file overlaps setup left in `specs-driven/pending-decisions.json` (setup keeps your files and never asks): it explains each one, asks the owner, and records the answer with `bash scripts/sdk decide <id>=<choice>`. `sdk check` shows `MISS decisions` while any are open.
 
 ## Gates
 

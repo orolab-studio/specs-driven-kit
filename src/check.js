@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig, selectedTools } from './config.js';
 import { readCanonical } from './prune.js';
+import { pendingOverlaps } from './overlaps.js';
 import { enabledModules, moduleChecks, moduleReadFiles } from './modules.js';
 import { CORE_SKILLS, DEFAULT_MODULES, LEGACY_SKILLS, MARKER, WORKSPACE } from './constants.js';
 import { featureMapDrift } from './feature-map.js';
@@ -106,12 +107,23 @@ function skillLinksMatch(dir, tools) {
 
 export function evaluate(dir) {
   const config = readConfig(dir);
-  const canonical = readCanonical(dir);
   const items = [];
   if (!config) {
     items.push(item('config', false, `${WORKSPACE}/config.yaml`, 'not initialized'));
     return { ok: false, tool: null, items };
   }
+  // Pending overlaps count as keep-theirs (what setup did) until /sdk:init settles them.
+  const pending = pendingOverlaps(dir, config.components || []);
+  const canonical = { ...readCanonical(dir) };
+  for (const entry of pending) canonical[entry.id] = { choice: 'keep-theirs', path: entry.existing[0] };
+  items.push(
+    item(
+      'decisions',
+      pending.length === 0,
+      pending.length ? `${WORKSPACE}/pending-decisions.json` : '',
+      pending.length ? `${pending.length} file overlap(s) to settle (${pending.map((entry) => entry.id).join(', ')}): run /sdk:init` : '',
+    ),
+  );
   const tools = selectedTools(config);
   const tool = tools[0] || config.tool;
   const instruction = 'AGENTS.md';
