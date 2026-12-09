@@ -2,6 +2,8 @@
 
 Adds a specs-driven AI workflow to any repo: plan → owner approves → failing tests → owner approves → code → review. Works with Claude Code, Cursor, Codex, and Kiro. Node 18+.
 
+**Guide: [GUIDE.md](GUIDE.md)** explains, with a diagram, what setup installs in your repo, what each file does, the commands, the optional modules, and typical workflows.
+
 ## Install
 
 ```bash
@@ -14,7 +16,9 @@ Pick tools and platforms (↑/↓, Space, Enter). Then type `/sdk:init` in the a
 
 Only the tool and platform you pick are installed. Re-run setup with a different choice and the kit removes the files of what you dropped, but only files it wrote that you have not edited (`specs-driven/manifest.json` records their hashes). Edited files stay and are listed as `kept`. The summary line shows `N removed`. Flags: `--exact` makes `--tool` the full list (drops other tools), `--no-prune` skips removal, `--dry-run` lists what would go.
 
-`.devcontainer/` is committed. setup fills the image and install command from your stack and writes `firewall-allow.txt` for your registry and agent. Machine-local state (`.worktrees/`, `.env*`, `.local/`, `.sdk/`, `.npm-cache/`, `.pnpm-store/`, `.claude/settings.local.json`) is added to `.gitignore` without touching your own lines. How to run the container and turn on the firewall: `specs-driven/PLAYBOOK.md`.
+Optional modules are off by default: `mcp` (read-only database MCP server) and `devcontainer` (sandbox with an opt-in firewall). Pick them in the setup prompt, or later: `bash scripts/sdk add devcontainer`, `bash scripts/sdk remove mcp`, `bash scripts/sdk modules` to list. Flags: `--mcp db|none`, `--devcontainer` / `--no-devcontainer`, `--with mcp,devcontainer`, `--without …`. Re-running setup keeps the modules you added (`components:` in `specs-driven/config.yaml`).
+
+With the devcontainer module, `.devcontainer/` is committed. setup fills the image and install command from your stack and writes `firewall-allow.txt` for your registry and agent. Machine-local state (`.worktrees/`, `.env*`, `.local/`, `.sdk/`, `.npm-cache/`, `.pnpm-store/`, `.claude/settings.local.json`) is added to `.gitignore` without touching your own lines. How to run the container and turn on the firewall: `specs-driven/PLAYBOOK.md`.
 
 ## Audit before it writes
 
@@ -68,6 +72,16 @@ Setup creates them when `gh` is logged in. An owner is the `owner` in `specs-dri
 | `hotfix` | Owner | Fast lane: skips mutation, boundary, Semgrep, build, typecheck |
 | `lint-config-approved` | Owner | Allows eslint, tsconfig, ruff, or lefthook changes |
 | `agent-ready` | Writer | On an issue: the CI agent implements it |
+
+## Docs
+
+| Doc | What it covers |
+| --- | --- |
+| [GUIDE.md](GUIDE.md) | **Guide**: how the kit works (diagram), every installed file and its purpose, commands, modules, workflows, FAQ |
+| [docs/diagrams/overview.drawio](docs/diagrams/overview.drawio) | Editable source of the guide diagram (diagrams.net) |
+| [PLAYBOOK](templates/PLAYBOOK.md) | Technical detail, installed as `specs-driven/PLAYBOOK.md` |
+| [GOVERNANCE](GOVERNANCE.md) | Ownership |
+| [RELEASING.md](RELEASING.md) | Release pipeline |
 
 Details: [PLAYBOOK](templates/PLAYBOOK.md). Ownership: [GOVERNANCE](GOVERNANCE.md). The plan/archive loop is inspired by OpenSpec ([NOTICE](NOTICE.md)).
 

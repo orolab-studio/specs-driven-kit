@@ -47,7 +47,7 @@ export async function auditRepo(dir, planOptions, planned = null) {
     if (verdict) items.push({ path: item.rel, ...verdict });
   }
   const summary = Object.fromEntries(STATUSES.map((status) => [status, items.filter((entry) => entry.status === status).length]));
-  const overlaps = detectOverlaps(dir);
+  const overlaps = detectOverlaps(dir, config.components || []);
   const undecided = overlaps.filter((entry) => entry.needsDecision && !entry.decision);
   return {
     kit: { tools: config.tools, platforms: config.platforms || [], areas: config.areas },

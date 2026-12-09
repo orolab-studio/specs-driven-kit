@@ -4,10 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseConfig, readConfig, writeConfig } from './config.js';
 import { AREA_SKILLS, AREAS, COMMANDS, CORE_SKILLS, MARKER, TOOLS, packageRoot } from './constants.js';
-import { detectDevcontainer, renderDevcontainer, renderFirewallAllow } from './devcontainer.js';
+import { detectDevcontainer } from './devcontainer.js';
+import { MODULE_IDS, moduleFiles } from './modules.js';
 import { renderFeatureMap } from './feature-map.js';
 import { readCanonical } from './prune.js';
-import { claudePointer, invocationHint, kiroPointer, mcpRel, ruleRel, skillPath, skillRoot, wrapInstruction, wrapRule } from './layout.js';
+import { claudePointer, invocationHint, kiroPointer, ruleRel, skillPath, skillRoot, wrapInstruction, wrapRule } from './layout.js';
 import { detectModules, detectStack, platformsFromAreas, renderCommandsEnv } from './stack.js';
 
 function readTemplate(rel) {
@@ -288,7 +289,7 @@ function mergeConfigText(existingText, incomingText) {
   if (!existingText) return { content: newline(incomingText) };
   const existing = parseConfig(existingText);
   const incoming = parseConfig(incomingText);
-  const reserved = new Set(['schema', 'tool', 'tools', 'platforms', 'owner', 'owners', 'areas', 'modules', 'level']);
+  const reserved = new Set(['schema', 'tool', 'tools', 'components', 'platforms', 'owner', 'owners', 'areas', 'modules', 'level']);
   for (const [key, value] of Object.entries(existing)) {
     if (reserved.has(key)) continue;
     if (typeof value === 'string' || typeof value === 'number') incoming[key] = value;
@@ -361,7 +362,9 @@ export function planInit(dir, options) {
   const owner = options.owner || existing?.owner || '<OWNER>';
   const sha = kitSha();
   const platforms = options.platforms || existing?.platforms || [];
-  const config = { tool: primary, tools, owner, ...(platforms.length ? { platforms } : {}), areas, modules, ...(sha ? { kit: sha } : {}) };
+  // Optional modules: kept from the last run unless the caller passes a new list.
+  const components = (options.components || existing?.components || []).filter((id) => MODULE_IDS.includes(id));
+  const config = { tool: primary, tools, components, owner, ...(platforms.length ? { platforms } : {}), areas, modules, ...(sha ? { kit: sha } : {}) };
   const plan = [];
   const skills = skillsFor(options.exactAreas ? areas : options.areas?.length ? options.areas : detected.areas);
   const commandsEnv = renderCommandsEnv(dir);
@@ -410,14 +413,10 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('specs-driven', 'changes', 'archive', '.gitkeep'), '\n');
   pushFile(plan, dir, 'GOVERNANCE.md', withOwner(fs.readFileSync(path.join(packageRoot, 'GOVERNANCE.md'), 'utf8'), owner));
   pushFile(plan, dir, 'REVIEW.md', readTemplate('REVIEW.md'), { keep: true });
-  pushFile(plan, dir, path.join('.devcontainer', 'devcontainer.json'), renderDevcontainer(sandbox, tools));
-  pushFile(plan, dir, path.join('.devcontainer', 'init-firewall.sh'), readTemplate('devcontainer/init-firewall.sh'), {
-    executable: true,
-  });
-  pushFile(plan, dir, path.join('.devcontainer', 'firewall-allow.txt'), renderFirewallAllow(sandbox));
+  for (const file of moduleFiles(components, { dir, tools, platforms: platformsForImage, areas, sandbox })) {
+    pushFile(plan, dir, file.rel, file.content, { executable: Boolean(file.executable) });
+  }
   for (const tool of tools) {
-    const mcp = mcpRel(tool);
-    if (mcp) pushFile(plan, dir, mcp, readTemplate('mcp/mcp.json'));
     for (const name of COMMANDS) {
       let body = readTemplate(path.join('commands', `${name}.md`))
         .replaceAll('{{SLASH}}', slashFor(tool, name))

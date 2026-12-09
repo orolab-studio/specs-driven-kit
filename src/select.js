@@ -1,7 +1,7 @@
 // Tiny arrow-key multi-select. Pure state functions plus a raw-mode runner.
 
-export function initialState(options, selected) {
-  return { options, cursor: 0, selected: new Set(selected), done: false, aborted: false, error: '' };
+export function initialState(options, selected, allowEmpty = false) {
+  return { options, cursor: 0, selected: new Set(selected), done: false, aborted: false, error: '', allowEmpty };
 }
 
 export function reduce(state, key) {
@@ -14,7 +14,7 @@ export function reduce(state, key) {
     if (next.selected.has(value)) next.selected.delete(value);
     else next.selected.add(value);
   } else if (key === 'enter') {
-    if (next.selected.size === 0) next.error = 'Select at least one (Space).';
+    if (next.selected.size === 0 && !state.allowEmpty) next.error = 'Select at least one (Space).';
     else next.done = true;
   } else if (key === 'abort') next.aborted = true;
   return next;
@@ -98,8 +98,8 @@ export class KeyReader {
 }
 
 // Returns the chosen values, or null when the user aborts.
-export async function multiSelect({ title, options, selected, keys, output }) {
-  let state = initialState(options, selected);
+export async function multiSelect({ title, options, selected, keys, output, allowEmpty = false }) {
+  let state = initialState(options, selected, allowEmpty);
   let drawn = 0;
   const draw = (lines) => {
     if (drawn) output.write(`\u001b[${drawn}A\u001b[0J`);
@@ -113,6 +113,6 @@ export async function multiSelect({ title, options, selected, keys, output }) {
   }
   if (state.aborted) return null;
   const picked = values(state);
-  draw([`✔ ${title}: ${options.filter((option) => picked.includes(option.value)).map((option) => option.label).join(', ')}`]);
+  draw([`✔ ${title}: ${options.filter((option) => picked.includes(option.value)).map((option) => option.label).join(', ') || 'none'}`]);
   return picked;
 }

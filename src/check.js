@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig, selectedTools } from './config.js';
 import { readCanonical } from './prune.js';
+import { enabledModules, moduleChecks, moduleReadFiles } from './modules.js';
 import { CORE_SKILLS, DEFAULT_MODULES, LEGACY_SKILLS, MARKER, WORKSPACE } from './constants.js';
 import { featureMapDrift } from './feature-map.js';
 import { mcpRel, ruleRel, skillPath, skillRoot } from './layout.js';
@@ -152,35 +153,12 @@ export function evaluate(dir) {
   if (tools.includes('kiro')) primaryOk = primaryOk && kiro.includes('AGENTS.md') && !kiro.includes('## Commands');
   items.push(item('one-agent', primaryOk, 'AGENTS.md'));
 
-  const devcontainer = read(dir, path.join('.devcontainer', 'devcontainer.json'));
-  const firewall = read(dir, path.join('.devcontainer', 'init-firewall.sh'));
-  const ownDev = theirs(canonical, 'devcontainer');
-  if (ownDev) {
-    const text = read(dir, ownDev);
-    items.push(item('devcontainer', /"image"|"build"|dockerComposeFile/.test(text), ownDev, 'yours (keep-theirs)'));
-  } else items.push(
-    item(
-      'devcontainer',
-      devcontainer.includes('"image"') &&
-        devcontainer.includes('workspaceFolder') &&
-        firewall.includes('SDK_FIREWALL') &&
-        firewall.includes('iptables') &&
-        (!devcontainer.includes('SSH_AUTH_SOCK') || config.sshAgent === 'opt-in' || devcontainer.includes('ssh-agent: opt-in')),
-      '.devcontainer/devcontainer.json',
-    ),
-  );
-  const firewallOn = /"SDK_FIREWALL"\s*:\s*"1"/.test(devcontainer);
-  items.push(item('firewall', true, '.devcontainer/devcontainer.json', firewallOn ? 'SDK_FIREWALL=1' : 'warn: firewall off (set SDK_FIREWALL=1)'));
-  const sshOn = devcontainer.includes('SSH_AUTH_SOCK');
-  items.push(item('ssh-agent', !sshOn || config.sshAgent === 'opt-in' || devcontainer.includes('ssh-agent: opt-in'), '.devcontainer/devcontainer.json', sshOn ? 'opt-in' : 'off'));
-  const mcpFiles = tools.map((name) => mcpRel(name)).filter(Boolean);
-  const mcpOk = tools.every((name) => {
-    const rel = mcpRel(name);
-    if (!rel) return playbook.includes('codex mcp');
-    return exists(dir, rel) && read(dir, rel).includes('mcpServers');
-  });
-  items.push(item('mcp', mcpOk, mcpFiles[0] || `${WORKSPACE}/PLAYBOOK.md`));
-  const secretBlob = [devcontainer, ...mcpFiles.map((rel) => read(dir, rel)), read(dir, path.join('.github', 'workflows', 'agent-ready.yml'))].join('\n');
+  // Optional modules (src/modules.js) bring their own checks; off modules report n/a.
+  const enabled = enabledModules(config);
+  const moduleCtx = { dir, tools, config, playbook, theirs: (id) => theirs(canonical, id) };
+  items.push(...moduleChecks(enabled, moduleCtx));
+  const moduleFiles = moduleReadFiles(enabled, moduleCtx);
+  const secretBlob = [...moduleFiles.map((rel) => read(dir, rel)), read(dir, path.join('.github', 'workflows', 'agent-ready.yml'))].join('\n');
   items.push(item('secrets', !SECRET.test(secretBlob), '', SECRET.test(secretBlob) ? 'secret pattern found' : ''));
 
   const pr =
@@ -276,9 +254,8 @@ export function evaluate(dir) {
     'GOVERNANCE.md',
     path.join(WORKSPACE, 'config.yaml'),
     path.join('.github', 'CODEOWNERS'),
-    path.join('.devcontainer', 'devcontainer.json'),
     'scripts/commands.env',
-    ...mcpFiles,
+    ...moduleFiles,
   ];
   const unfilled = [];
   for (const rel of placeholderFiles) {

@@ -1,20 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readConfig } from './config.js';
+import { enabledModules, moduleDoctorLines } from './modules.js';
 import { detectStack, mutationSuggestion } from './stack.js';
 
 function reportProject(dir, out) {
   if (!dir || !out) return;
-  const dev = path.join(dir, '.devcontainer', 'devcontainer.json');
-  let firewall = 'off';
-  let ssh = 'off';
-  if (fs.existsSync(dev)) {
-    const text = fs.readFileSync(dev, 'utf8');
-    if (/"SDK_FIREWALL"\s*:\s*"1"/.test(text)) firewall = 'on';
-    if (text.includes('SSH_AUTH_SOCK')) ssh = 'opt-in';
-  }
-  out.write(`firewall: ${firewall}\n`);
-  out.write(`ssh-agent: ${ssh}\n`);
+  for (const line of moduleDoctorLines(enabledModules(readConfig(dir)), { dir })) out.write(`${line}\n`);
   const envFile = path.join(dir, 'scripts', 'commands.env');
   if (!fs.existsSync(envFile)) return;
   const envText = fs.readFileSync(envFile, 'utf8');

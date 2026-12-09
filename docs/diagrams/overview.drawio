@@ -1,0 +1,22 @@
+<mxfile host="drawio" type="device">
+  <diagram id="overview" name="overview">
+    <mxGraphModel grid="1" gridSize="10" guides="1" connect="1" arrows="1" page="1" pageScale="1" pageWidth="1510" pageHeight="340" background="#ffffff" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="title" value="specs-driven-kit" style="text;html=0;align=left;verticalAlign=middle;fontSize=26;fontStyle=1;fontColor=#1a1a1a;" vertex="1" parent="1"><mxGeometry x="40" y="30" width="900" height="40" as="geometry"/></mxCell>
+        <mxCell id="b0" value="sdk setup" style="rounded=1;arcSize=14;html=0;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;fontColor=#1a1a1a;fontSize=20;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="40" y="110" width="180" height="100" as="geometry"/></mxCell>
+        <mxCell id="b1" value="Agent&#xa;writes plan" style="rounded=1;arcSize=14;html=0;fillColor=#e1d5e7;strokeColor=#9673a6;strokeWidth=2;fontColor=#1a1a1a;fontSize=20;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="290" y="110" width="180" height="100" as="geometry"/></mxCell>
+        <mxCell id="b2" value="Owner&#xa;approves" style="rounded=1;arcSize=14;html=0;fillColor=#ffe6cc;strokeColor=#d79b00;strokeWidth=2;fontColor=#1a1a1a;fontSize=20;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="540" y="110" width="180" height="100" as="geometry"/></mxCell>
+        <mxCell id="b3" value="Agent&#xa;tests + code" style="rounded=1;arcSize=14;html=0;fillColor=#e1d5e7;strokeColor=#9673a6;strokeWidth=2;fontColor=#1a1a1a;fontSize=20;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="790" y="110" width="180" height="100" as="geometry"/></mxCell>
+        <mxCell id="b4" value="Checks +&#xa;review" style="rounded=1;arcSize=14;html=0;fillColor=#ffe6cc;strokeColor=#d79b00;strokeWidth=2;fontColor=#1a1a1a;fontSize=20;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="1040" y="110" width="180" height="100" as="geometry"/></mxCell>
+        <mxCell id="b5" value="Merge" style="rounded=1;arcSize=14;html=0;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;fontColor=#1a1a1a;fontSize=20;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="1290" y="110" width="180" height="100" as="geometry"/></mxCell>
+        <mxCell id="e0" value="" style="endArrow=block;endFill=1;html=0;strokeColor=#555555;strokeWidth=3;" edge="1" parent="1" source="b0" target="b1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e1" value="" style="endArrow=block;endFill=1;html=0;strokeColor=#555555;strokeWidth=3;" edge="1" parent="1" source="b1" target="b2"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e2" value="" style="endArrow=block;endFill=1;html=0;strokeColor=#555555;strokeWidth=3;" edge="1" parent="1" source="b2" target="b3"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e3" value="" style="endArrow=block;endFill=1;html=0;strokeColor=#555555;strokeWidth=3;" edge="1" parent="1" source="b3" target="b4"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e4" value="" style="endArrow=block;endFill=1;html=0;strokeColor=#555555;strokeWidth=3;" edge="1" parent="1" source="b4" target="b5"><mxGeometry relative="1" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
