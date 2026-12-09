@@ -37,7 +37,7 @@ const ALIASES = {
 
 function helpText() {
   return [
-    'npx @orolab/specs-driven-kit [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--force] [--verbose]',
+    'npx @orolab/specs-driven-kit@latest [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--force] [--verbose]',
     '  Install or update the kit in this project.',
     'bash scripts/sdk check   Check the repo, the plan, and the gates.',
     'bash scripts/sdk fill KEY=VALUE ...   Fill blank values only (used by /sdk:init).',
