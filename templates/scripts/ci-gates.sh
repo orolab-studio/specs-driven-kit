@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI: lint/type/test when those commands are filled in. Secret scan is gitleaks-action.
+# CI: lint/type/test when those commands are filled in. Secret scan is the kit's composite action .github/actions/gitleaks (gitleaks CLI, cached).
 # Diff gates run against BASE_REF on a pull request, otherwise github.event.before
 # or the merge-base with main. They are not skipped just because the event is a push.
 # Optional MUTATION_CMD runs here, never in pre-commit.

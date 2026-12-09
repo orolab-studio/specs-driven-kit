@@ -50,7 +50,7 @@ function hookLayerOk(dir) {
 function ciReady(text) {
   return (
     text.includes('ci-gates.sh') &&
-    text.includes('gitleaks/gitleaks-action') &&
+    text.includes('./.github/actions/gitleaks') &&
     text.includes('semgrep ci') &&
     text.includes('p/default') &&
     text.includes('semgrep==1.188.0') &&
