@@ -8,6 +8,7 @@ import { detectDevcontainer } from './devcontainer.js';
 import { MODULE_IDS, moduleFiles } from './modules.js';
 import { renderFeatureMap } from './feature-map.js';
 import { readCanonical } from './prune.js';
+import { pendingOverlaps } from './overlaps.js';
 import { claudePointer, invocationHint, kiroPointer, ruleRel, skillPath, skillRoot, wrapInstruction, wrapRule } from './layout.js';
 import { detectModules, detectStack, platformsFromAreas, renderCommandsEnv } from './stack.js';
 
@@ -322,8 +323,11 @@ const OVERLAP_RELS = {
 
 // The user's recorded decisions (specs-driven/manifest.json) change the plan:
 // keep-theirs drops the kit file, replace overwrites it after a backup.
-function applyDecisions(dir, plan, prRel) {
-  const decisions = readCanonical(dir);
+// An overlap nobody decided yet counts as keep-theirs: setup never touches the user's
+// file or adds a rival one; /sdk:init settles it later.
+function applyDecisions(dir, plan, prRel, components) {
+  const decisions = { ...readCanonical(dir) };
+  for (const entry of pendingOverlaps(dir, components)) decisions[entry.id] = { choice: 'keep-theirs', path: entry.existing[0] };
   let next = plan;
   for (const [id, entry] of Object.entries(decisions)) {
     const rels = id === 'pr-template' ? [prRel.split(path.sep).join('/'), '.github/PULL_REQUEST_TEMPLATE.md'] : OVERLAP_RELS[id];
@@ -490,7 +494,7 @@ export function planInit(dir, options) {
     });
   }
   pushFile(plan, dir, '.gitignore', gitignoreLines(tools).join('\n'), { merge: 'gitignore' });
-  return { plan: applyDecisions(dir, plan, prRel), config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
+  return { plan: applyDecisions(dir, plan, prRel, components), config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
 }
 
 function keptSkill(name) {

@@ -17,7 +17,7 @@ import { applyPlan, installGitHooks, linkCodexPrompts, migrateRootSkills, parseA
 import { detectDevcontainer, fillDevcontainerPlaceholders } from './devcontainer.js';
 import { pruneUnselected, readCanonical, recordCanonical, recordManifest } from './prune.js';
 import { auditRepo, formatAudit, moveReplacedFiles, outdatedPaths } from './audit.js';
-import { CHOICES, decide, detectOverlaps } from './overlaps.js';
+import { clearPending, decide, effectiveChoice, pendingOverlaps, writePending } from './overlaps.js';
 import { detectPlatforms, detectTools, platformsFromAreas } from './stack.js';
 import { renderStatus } from './status.js';
 import { applyChange, archiveChange, createChange, listChangeIds, validateChange, validateWorkspace } from './workspace.js';
@@ -103,16 +103,6 @@ function resolveWorkdir(flags, rest, cwd) {
     }
   }
   return { dir: cwd, positionals };
-}
-
-async function ask(question) {
-  const readline = await import('node:readline/promises');
-  const rl = readline.createInterface({ input: stdin, output: process.stdout });
-  try {
-    return (await rl.question(question)).trim();
-  } finally {
-    rl.close();
-  }
 }
 
 function onlyChange(dir) {
@@ -213,22 +203,6 @@ function summarize(results, verbose) {
   return lines.join('\n');
 }
 
-// Interactive only: one question per undecided overlap, default is the proposal.
-async function askOverlapDecisions(dir, stdout, components) {
-  const pending = detectOverlaps(dir, components).filter((entry) => entry.needsDecision && !entry.decision);
-  const decisions = {};
-  for (const entry of pending) {
-    stdout.write(`\n${entry.purpose}: you already have ${entry.existing.join(', ')}\n  kit: ${entry.kit}\n  ${entry.reason}\n`);
-    const answer = (await ask(`  keep-theirs / replace / keep-both [${entry.recommend}]: `)) || entry.recommend;
-    if (!CHOICES.includes(answer)) {
-      stdout.write(`  Not a choice; leaving ${entry.id} undecided.\n`);
-      continue;
-    }
-    Object.assign(decisions, decide(dir, [`${entry.id}=${answer}`], components));
-  }
-  if (Object.keys(decisions).length) recordCanonical(dir, decisions);
-}
-
 async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
   const config = readConfig(dir);
   const savedTools = selectedTools(config);
@@ -316,7 +290,17 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     force: Boolean(flags.force),
     components: components || enabledModules(config),
   };
-  if (interactive && !dryRun) await askOverlapDecisions(dir, stdout, planOptions.components);
+  // Opt-in: settle overlaps at setup time (CI, scripts). Otherwise setup never asks; /sdk:init does.
+  if (flags.decide && !dryRun) {
+    const pairs = String(flags.decide).split(',').map((pair) => pair.trim()).filter(Boolean);
+    let decisions;
+    try {
+      decisions = decide(dir, pairs, planOptions.components);
+    } catch (error) {
+      throw new UsageError(error.message);
+    }
+    recordCanonical(dir, decisions);
+  }
   const planResult = planInit(dir, planOptions);
   const { plan, hint, config: planned } = planResult;
   // Outdated kit files that nobody edited are updated in place.
@@ -350,14 +334,21 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     fillDevcontainerPlaceholders(dir, detectDevcontainer(dir, { platforms: planned.platforms || platformsFromAreas(areas), tools: planned.tools }));
     recordManifest(dir, plan);
   }
-  const hookNote = readCanonical(dir).hooks?.choice === 'keep-theirs' ? 'Git hooks: yours are canonical (hooks=keep-theirs). Call scripts/pre-commit.sh and scripts/ci-gates.sh test from them.' : installGitHooks(dir, { dryRun });
+  const hookChoice = effectiveChoice(dir, 'hooks', planOptions.components);
+  const hookNote = hookChoice?.choice === 'keep-theirs'
+    ? hookChoice.pending
+      ? 'Git hooks: left yours alone (hooks decision pending; /sdk:init asks).'
+      : 'Git hooks: yours are canonical (hooks=keep-theirs). Call scripts/pre-commit.sh and scripts/ci-gates.sh test from them.'
+    : installGitHooks(dir, { dryRun });
+  const pending = pendingOverlaps(dir, planOptions.components);
+  if (!dryRun) writePending(dir, pending);
   if (flags.json) {
-    emit(stdout, flags, { ok: true, tool, hint, hooks: hookNote, results }, '');
+    emit(stdout, flags, { ok: true, tool, hint, hooks: hookNote, results, pending: pending.map((entry) => entry.id) }, '');
     return 0;
   }
   stdout.write(`${summarize(results, Boolean(flags.verbose))}\n${hookNote}\n`);
-  if (audited.undecided.length) {
-    stdout.write(`Overlap: ${audited.undecided.length} existing file group(s) do the same job as kit files (${audited.undecided.join(', ')}). Nothing of yours was changed. Review: bash scripts/sdk audit\n`);
+  if (pending.length) {
+    stdout.write(`${pending.length} file overlap${pending.length === 1 ? '' : 's'} to settle (${pending.map((entry) => entry.id).join(', ')}): run /sdk:init in your agent. Nothing of yours was overwritten.\n`);
   }
   if (dryRun) return 0;
   const selected = selectedTools(readConfig(dir));
@@ -451,6 +442,7 @@ export async function main(argv, io = {}) {
     if (normalized === 'decide') {
       const decisions = decide(dir, rest);
       recordCanonical(dir, decisions);
+      clearPending(dir, Object.keys(decisions));
       emit(stdout, flags, { ok: true, decisions }, Object.entries(decisions).map(([key, value]) => `${key}: ${value.choice} (${value.path})`).join('\n') || 'usage: bash scripts/sdk decide <id>=<keep-theirs|replace|keep-both> ...');
       return 0;
     }

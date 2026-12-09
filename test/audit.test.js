@@ -104,11 +104,15 @@ test('an existing CI workflow is found, and keep-theirs makes setup and check us
   assert.deepEqual(found.existing, ['.github/workflows/test.yml']);
   assert.equal(found.recommend, 'keep-theirs');
   const withoutDecision = sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend']);
-  assert.match(withoutDecision, /Overlap: .*ci/);
-  assert.ok(exists(dir, '.github/workflows/ci.yml'), 'without a decision the kit adds its own workflow');
-  fs.unlinkSync(path.join(dir, '.github/workflows/ci.yml'));
+  assert.match(withoutDecision, /1 file overlap to settle \(ci\): run \/sdk:init in your agent/);
+  assert.equal(exists(dir, '.github/workflows/ci.yml'), false, 'pending counts as keep-theirs: no rival workflow');
+  const pending = JSON.parse(read(dir, 'specs-driven/pending-decisions.json')).pending;
+  assert.deepEqual(pending.map((entry) => entry.id), ['ci']);
+  assert.deepEqual(pending[0].existing, ['.github/workflows/test.yml']);
+  assert.equal(pending[0].recommend, 'keep-theirs');
 
   sdk(dir, ['decide', 'ci=keep-theirs']);
+  assert.equal(exists(dir, 'specs-driven/pending-decisions.json'), false, 'decide clears the last pending entry');
   assert.equal(JSON.parse(read(dir, 'specs-driven/manifest.json')).canonical.ci.path, '.github/workflows/test.yml');
   sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend']);
   assert.equal(exists(dir, '.github/workflows/ci.yml'), false);
@@ -171,6 +175,72 @@ test('contributor docs, dev container, code owners and lint config are listed; i
   const markdown = sdk(dir, ['audit', '--tool', 'claude', '--platform', 'frontend']);
   assert.match(markdown, /## Files that do the same job/);
   assert.match(markdown, /bash scripts\/sdk decide /);
+});
+
+function ptySetup(dir) {
+  const command = `${process.execPath} ${bin} setup --dir ${dir}`;
+  return spawnSync('script', ['-qfec', command, '/dev/null'], {
+    input: '\r\r\r',
+    encoding: 'utf8',
+    timeout: 60000,
+    env: { ...process.env, SDK_SKIP_GH: '1', PATH: `${stubDir}:${process.env.PATH}` },
+  });
+}
+
+test('interactive setup asks no overlap questions: it keeps theirs and hands the decisions to /sdk:init', () => {
+  const dir = project({
+    'AGENTS.md': '# Agents\n',
+    '.cursorrules': 'x\n',
+    '.github/pull_request_template.md': 'Mine\n',
+    '.github/workflows/test.yml': 'on: [push]\njobs:\n  t:\n    runs-on: x\n    steps:\n      - run: npm test\n',
+  });
+  const result = ptySetup(dir);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout, /keep-theirs \/ replace|Overlap:/);
+  assert.match(result.stdout, /3 file overlaps to settle \(instructions, pr-template, ci\): run \/sdk:init in your agent/);
+  assert.equal(exists(dir, '.github/PULL_REQUEST_TEMPLATE.md'), false);
+  assert.equal(exists(dir, '.github/workflows/ci.yml'), false);
+  assert.equal(read(dir, '.github/pull_request_template.md'), 'Mine\n');
+  const pending = JSON.parse(read(dir, 'specs-driven/pending-decisions.json')).pending;
+  assert.deepEqual(pending.map((entry) => entry.id), ['instructions', 'pr-template', 'ci']);
+  for (const entry of pending) {
+    assert.deepEqual(entry.options.map((option) => option.choice), ['keep-theirs', 'replace', 'keep-both']);
+    assert.match(entry.decide, new RegExp(`scripts/sdk decide ${entry.id}=`));
+  }
+
+  const check = spawnSync(process.execPath, [bin, 'check', '--dir', dir], { encoding: 'utf8' }).stdout;
+  assert.match(check, /MISS decisions specs-driven\/pending-decisions\.json 3 file overlap\(s\) to settle .*run \/sdk:init/);
+  assert.match(check, /PASS pr-template \.github\/pull_request_template\.md yours/);
+  assert.match(sdk(dir, ['status']), /3 file overlap\(s\) to settle[\s\S]*\/sdk:init/);
+
+  sdk(dir, ['decide', 'pr-template=keep-both']);
+  assert.deepEqual(JSON.parse(read(dir, 'specs-driven/pending-decisions.json')).pending.map((entry) => entry.id), ['instructions', 'ci']);
+  sdk(dir, ['decide', 'instructions=keep-both', 'ci=keep-theirs']);
+  assert.equal(exists(dir, 'specs-driven/pending-decisions.json'), false);
+  assert.match(spawnSync(process.execPath, [bin, 'check', '--dir', dir], { encoding: 'utf8' }).stdout, /PASS decisions/);
+  assert.doesNotMatch(sdk(dir, ['status']), /overlap/);
+  // A later setup run does not bring the decided overlaps back.
+  const again = sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend']);
+  assert.doesNotMatch(again, /overlap/);
+  assert.ok(exists(dir, '.github/PULL_REQUEST_TEMPLATE.md'), 'keep-both adds the kit template next to yours');
+});
+
+test('--decide settles overlaps at setup time, only when asked', () => {
+  const dir = project({ '.husky/pre-commit': 'npx lint-staged\n', '.github/workflows/test.yml': 'on: [push]\njobs:\n  t:\n    steps:\n      - run: npm test\n' });
+  spawnSync('git', ['config', 'core.hooksPath', '.husky'], { cwd: dir });
+  const out = sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend', '--decide', 'ci=keep-theirs']);
+  assert.equal(JSON.parse(read(dir, 'specs-driven/manifest.json')).canonical.ci.choice, 'keep-theirs');
+  assert.match(out, /1 file overlap to settle \(hooks\)/);
+  assert.match(out, /hooks decision pending/);
+  assert.equal(spawnSync('git', ['config', 'core.hooksPath'], { cwd: dir, encoding: 'utf8' }).stdout.trim(), '.husky');
+  assert.equal(exists(dir, '.githooks/pre-commit'), false);
+  sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend', '--decide', 'hooks=maybe'], { code: 2 });
+});
+
+test('a dry run writes no pending file', () => {
+  const dir = project({ '.github/workflows/test.yml': 'on: [push]\njobs:\n  t:\n    steps:\n      - run: npm test\n' });
+  sdk(dir, ['setup', '--yes', '--dry-run', '--tool', 'claude', '--platform', 'frontend']);
+  assert.equal(exists(dir, 'specs-driven/pending-decisions.json'), false);
 });
 
 test('decide rejects unknown ids and choices', () => {
