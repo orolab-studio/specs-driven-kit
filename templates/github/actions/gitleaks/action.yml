@@ -1,0 +1,114 @@
+name: gitleaks
+description: >-
+  Scan git history for secrets with the gitleaks CLI. No license key is needed
+  (gitleaks-action v2+ needs GITLEAKS_LICENSE for organization repos). The binary is
+  cached per version, OS and arch, so only the first run downloads it.
+inputs:
+  version:
+    description: gitleaks release to use, without the leading v.
+    required: false
+    default: '8.30.1'
+  base-ref:
+    description: >-
+      Base branch of a pull request. When set, only origin/<base-ref>..HEAD is scanned
+      (fetch it first and check out with fetch-depth 0). Empty scans the whole history.
+    required: false
+    default: ''
+  config:
+    description: Path to a gitleaks config. Empty uses .gitleaks.toml when it exists, else the built-in rules.
+    required: false
+    default: ''
+  args:
+    description: Extra arguments appended to `gitleaks git`.
+    required: false
+    default: ''
+outputs:
+  cache-hit:
+    description: "'true' when the binary came from the cache."
+    value: ${{ steps.cache.outputs.cache-hit == 'true' }}
+runs:
+  using: composite
+  steps:
+    - name: resolve gitleaks platform
+      id: tool
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) platform=linux_x64 ;;
+          Linux-ARM64) platform=linux_arm64 ;;
+          macOS-X64) platform=darwin_x64 ;;
+          macOS-ARM64) platform=darwin_arm64 ;;
+          *) echo "::error::gitleaks action: unsupported runner $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::gitleaks action: version must look like 8.30.1, got '$VERSION'" >&2
+          exit 1
+        fi
+        echo "platform=$platform" >> "$GITHUB_OUTPUT"
+        echo "dir=${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/gitleaks/$VERSION/$platform" >> "$GITHUB_OUTPUT"
+    - name: restore gitleaks from cache
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.tool.outputs.dir }}
+        key: gitleaks-${{ inputs.version }}-${{ steps.tool.outputs.platform }}
+    - name: download gitleaks (cache miss)
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        PLATFORM: ${{ steps.tool.outputs.platform }}
+        DIR: ${{ steps.tool.outputs.dir }}
+      run: |
+        set -euo pipefail
+        base="https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}"
+        archive="gitleaks_${VERSION}_${PLATFORM}.tar.gz"
+        work="$(mktemp -d)"
+        curl -sSfL --retry 3 -o "$work/$archive" "$base/$archive"
+        curl -sSfL --retry 3 -o "$work/checksums.txt" "$base/gitleaks_${VERSION}_checksums.txt"
+        expected="$(awk -v f="$archive" '$2 == f { print $1 }' "$work/checksums.txt")"
+        if [ -z "$expected" ]; then echo "::error::no checksum for $archive" >&2; exit 1; fi
+        if command -v sha256sum >/dev/null 2>&1; then
+          actual="$(sha256sum "$work/$archive" | awk '{ print $1 }')"
+        else
+          actual="$(shasum -a 256 "$work/$archive" | awk '{ print $1 }')"
+        fi
+        if [ "$expected" != "$actual" ]; then echo "::error::checksum mismatch for $archive" >&2; exit 1; fi
+        mkdir -p "$DIR"
+        tar -xzf "$work/$archive" -C "$DIR" gitleaks
+        rm -rf "$work"
+        echo "gitleaks ${VERSION} downloaded and verified (sha256 ${actual})"
+    - name: add gitleaks to PATH
+      shell: bash
+      env:
+        DIR: ${{ steps.tool.outputs.dir }}
+        HIT: ${{ steps.cache.outputs.cache-hit }}
+      run: |
+        echo "$DIR" >> "$GITHUB_PATH"
+        echo "gitleaks $("$DIR/gitleaks" version) (cache-hit: ${HIT:-false})"
+    - name: scan commits
+      shell: bash
+      env:
+        BASE_REF: ${{ inputs.base-ref }}
+        CONFIG: ${{ inputs.config }}
+        ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+        cmd=(gitleaks git --ignore-gitleaks-allow --redact --no-banner --verbose)
+        if [ -n "$CONFIG" ]; then
+          cmd+=(--config "$CONFIG")
+        elif [ -f .gitleaks.toml ]; then
+          cmd+=(--config .gitleaks.toml)
+        fi
+        if [ -n "$BASE_REF" ]; then
+          base="${BASE_REF#origin/}"
+          cmd+=("--log-opts=origin/${base}..HEAD")
+        fi
+        if [ -n "$ARGS" ]; then
+          read -r -a extra <<< "$ARGS"
+          cmd+=("${extra[@]}")
+        fi
+        printf 'running:'; printf ' %q' "${cmd[@]}"; printf '\n'
+        "${cmd[@]}"
