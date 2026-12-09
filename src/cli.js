@@ -406,7 +406,19 @@ export async function main(argv, io = {}) {
     if (!normalized) {
       throw new UsageError(`Unknown command: ${command}\nDid you mean: sdk ${suggestCommand(command)}`);
     }
-    const { dir, positionals: rest } = resolveWorkdir(flags, positionals.slice(1), cwd);
+    const resolved = resolveWorkdir(flags, positionals.slice(1), cwd);
+    let { dir } = resolved;
+    const rest = resolved.positionals;
+    if (!fs.existsSync(dir)) throw new UsageError(`Directory not found: ${dir}`);
+    // From a subfolder of a repo, work on the repo root: .github and the kit files only count there.
+    if (!flags.dir && dir === cwd && !fs.existsSync(path.join(dir, 'specs-driven', 'config.yaml'))) {
+      const top = spawnSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+      const root = top.status === 0 ? top.stdout.trim() : '';
+      if (root && fs.realpathSync(root) !== fs.realpathSync(dir)) {
+        stderr.write(`Using the repo root ${root} (you are in ${path.relative(root, dir) || '.'}). Pass --dir . to install here instead.\n`);
+        dir = root;
+      }
+    }
     const id = rest[0];
 
     if (normalized === 'setup') return await setup({ flags, dir, stdout, stderr, isTTY, stdin: io.stdin || stdin });

@@ -52,7 +52,7 @@ function packageJson(dir) {
   }
 }
 
-const TEST_COMMAND = /\b(npm (run )?(test|ci|lint)|pnpm (run )?(test|lint|install)|yarn (test|lint)|bun test|pytest|go test|mvn|gradle|cargo test|flutter test|phpunit|rspec|dotnet test|make test|tox|ruff|eslint)\b/;
+const TEST_COMMAND = /\b(npm (run )?(test|ci|lint)|pnpm (run )?(test|lint|install)|yarn (test|lint)|bun test|pytest|go test|mvn|gradlew?|cargo test|flutter test|phpunit|rspec|dotnet test|make test|tox|ruff|eslint)\b/;
 
 function workflowFiles(dir) {
   return listDir(dir, '.github/workflows').filter((name) => /\.ya?ml$/.test(name)).map((name) => `.github/workflows/${name}`);
