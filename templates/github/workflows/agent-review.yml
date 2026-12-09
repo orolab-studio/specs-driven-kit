@@ -79,7 +79,7 @@ jobs:
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
             DEEP: ${{ steps.depth.outputs.deep }}
-            Read {{REVIEW_SKILL}} and follow it. When DEEP is 1, also review failure modes, auth, migrations, and the feature flag. Compare the diff to specs-driven/changes/. Do not edit files or push.
+            Read {{REVIEW_SKILL}} and follow it. If REVIEW.md exists at the repo root, read it and block on its rules too. When DEEP is 1, also review failure modes, auth, migrations, and the feature flag. Compare the diff to specs-driven/changes/. Do not edit files or push.
           claude_args: |
             --max-turns 20
             --max-budget-usd 5
@@ -122,7 +122,7 @@ jobs:
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
-            Read {{REVIEW_SKILL}} and follow it. Answer the @claude comment. Do not edit files or push.
+            Read {{REVIEW_SKILL}} and follow it. If REVIEW.md exists at the repo root, read it and block on its rules too. Answer the @claude comment. Do not edit files or push.
           claude_args: |
             --max-turns 20
             --max-budget-usd 5

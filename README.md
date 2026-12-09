@@ -42,9 +42,9 @@ An owner adds the GitHub label `plan-approved`. CI checks that the label actor i
 | --- | --- | --- |
 | L1 Spec | `/sdk:new`, EARS deltas, `sdk check` | `sdk check` |
 | L2 Sandbox | Devcontainer, firewall opt-in, SSH opt-in, monthly prune | `sdk check` reports firewall and ssh-agent. `sdk check --prune` |
-| L3 Guard | `scripts/guard.sh` blocks source until `plan-approved`. Design globs and directories count | Edit a file outside the plan |
+| L3 Guard | `scripts/guard.sh` blocks source until `plan-approved`, and after the test-writer step until `tests-approved` | Edit a file outside the plan |
 | L4 Worktree | `scripts/worktree-new.sh` copies `.env`, sets a browser profile, writes `.worktree.env` | `bash scripts/worktree-new.sh <branch>` |
-| L5 Tests | `test-writer`, then `tests-approved` | CI diff gates |
+| L5 Tests | `test-writer`, then an owner adds `tests-approved` | CI diff gates |
 | L6 Mutation and trace | `MUTATION_CMD` warning and stack suggestion. Trace skips untouched templates | `bash scripts/ci-gates.sh mutation` |
 | L7 Notify and status | `notify.sh` on guard blocks and on stop. `/sdk` prints status. Cursor uses the `stop` hook | `/sdk` |
 | L8 Agent CI | Per-tool `agent-ready` / `agent-review`, feature flags, `BOUNDARY_CMD`, feature map, risk, hotfix lane | `sdk check` |
@@ -54,6 +54,8 @@ An owner adds the GitHub label `plan-approved`. CI checks that the label actor i
 Tools: `.claude/` or `CLAUDE.md`, `.cursor/`, `.codex/` or `AGENTS.md`, `.kiro/`. Nothing detected defaults to Claude. `--tool claude,codex` overrides detection. The first name is primary.
 
 Stack: `package.json`, Python, Go, JVM, Flutter, Android, iOS. Stack recipes (`add-web-page`, `add-api-endpoint`, `add-db-migration`, `add-mobile-screen`) install only for the detected stack, or for `--areas`. Re-run setup to add a newly relevant skill. It does not delete files you already have.
+
+An existing skills directory is kept. Each kit skill is linked beside yours, and a same-name skill stays yours. `--force` refreshes only the kit block in `AGENTS.md`, `CLAUDE.md`, and the Kiro pointer. `REVIEW.md` is created when missing and is never overwritten. The reviewer blocks on it when it exists.
 
 `scripts/commands.env` is filled from the stack when the scripts exist. Empty `MUTATION_CMD` and `BOUNDARY_CMD` stay empty and `sdk check` warns with a suggestion (Stryker, mutmut, PIT, go-mutesting; dependency-cruiser, import-linter, deptrac, ArchUnit, go-arch-lint).
 
