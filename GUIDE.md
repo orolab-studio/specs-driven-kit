@@ -12,6 +12,8 @@ AI coding agents work faster than people can review. This kit makes them work fr
 
 *Editable source: [`docs/diagrams/overview.drawio`](docs/diagrams/overview.drawio) (open it in [diagrams.net](https://app.diagrams.net)).*
 
+The diagram is the main flow: setup, the agent writes a plan, the owner approves (once for the plan, once for the tests), the agent writes tests and then code, checks and review run, and the PR is merged. The steps below add the detail; every file is listed in [Files the kit installs](#files-the-kit-installs).
+
 1. **Setup.** `sdk setup` asks for your tools, platforms, and optional modules, then writes only the files for that choice. It records file hashes in `specs-driven/manifest.json`, so later runs update unedited kit files and remove files of choices you dropped, but keep anything you edited. It installs git hooks (Lefthook if available, else `.githooks`) and creates the GitHub labels when `gh` is logged in.
 2. **Init, once.** In the agent chat, `/sdk:init` audits the repo, fills build/test/lint commands and module paths, tunes the rules and `REVIEW.md`, and writes baseline specs for existing features.
 3. **Plan.** `/sdk:new <id> <goal>` writes a change under `specs-driven/changes/<id>/` and opens a draft PR. The owner adds `plan-approved`.
