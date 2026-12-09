@@ -12,6 +12,10 @@ npx @orolab/specs-driven-kit@latest
 
 Pick tools and platforms (↑/↓, Space, Enter). Then type `/sdk:init` in the agent chat. Re-run to update; your files are kept. Without npm: `npx github:orolab-studio/specs-driven-kit`.
 
+Only the tool and platform you pick are installed. Re-run setup with a different choice and the kit removes the files of what you dropped, but only files it wrote that you have not edited (`specs-driven/manifest.json` records their hashes). Edited files stay and are listed as `kept`. The summary line shows `N removed`. Flags: `--exact` makes `--tool` the full list (drops other tools), `--no-prune` skips removal, `--dry-run` lists what would go.
+
+`.devcontainer/` is committed. setup fills the image and install command from your stack and writes `firewall-allow.txt` for your registry and agent. Machine-local state (`.worktrees/`, `.env*`, `.local/`, `.sdk/`, `.npm-cache/`, `.pnpm-store/`, `.claude/settings.local.json`) is added to `.gitignore` without touching your own lines. How to run the container and turn on the firewall: `specs-driven/PLAYBOOK.md`.
+
 | Option | Use |
 | --- | --- |
 | `--tool claude,cursor,codex,kiro` | Skip the tool question (CI, scripts). The first is primary and holds the skills |
