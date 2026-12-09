@@ -56,3 +56,41 @@ test('markdown links resolve', () => {
   }
   assert.deepEqual(missing, []);
 });
+
+test('PR template asks for a ticket, backlog link, screenshots, and evidence', () => {
+  const pr = fs.readFileSync(path.join(root, 'templates/github/pull_request_template.md'), 'utf8');
+  const headings = pr.match(/^## .+$/gm);
+  assert.deepEqual(headings, [
+    '## Reference / Ticket',
+    '## Backlog link',
+    '## Change',
+    '## Screenshots / recordings (if any)',
+    '## Evidence artifacts (if any)',
+    '## Checklist',
+  ]);
+  const section = (name) => pr.split(`## ${name}`)[1].split('\n## ')[0];
+  assert.match(section('Reference / Ticket'), /<!-- Required\./);
+  assert.match(section('Backlog link'), /specs-driven\/specs\/<capability>\/spec\.md/);
+  assert.match(section('Change'), /specs-driven\/changes\/<id>\//);
+  assert.match(section('Screenshots / recordings (if any)'), /<!-- Optional\..*before and after/);
+  assert.match(section('Evidence artifacts (if any)'), /<!-- Optional\..*Playwright traces/);
+  const reviewer = fs.readFileSync(path.join(root, 'templates/skills/reviewer/SKILL.md'), 'utf8');
+  assert.match(reviewer, /empty `Reference \/ Ticket`/);
+  assert.match(reviewer, /never block because they are empty/);
+});
+
+test('sdk draft fills the kit PR template with the change id', async () => {
+  const { draftBody } = await import('../src/github.js');
+  const os = await import('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-draft-'));
+  assert.equal(draftBody(dir, 'add-login'), 'specs-driven/changes/add-login/');
+  fs.mkdirSync(path.join(dir, '.github'));
+  fs.writeFileSync(path.join(dir, '.github/PULL_REQUEST_TEMPLATE.md'), '# Ours\n');
+  assert.equal(draftBody(dir, 'add-login'), 'specs-driven/changes/add-login/');
+  fs.mkdirSync(path.join(dir, '.github/PULL_REQUEST_TEMPLATE'));
+  fs.copyFileSync(path.join(root, 'templates/github/pull_request_template.md'), path.join(dir, '.github/PULL_REQUEST_TEMPLATE/specs-driven.md'));
+  const body = draftBody(dir, 'add-login');
+  assert.match(body, /## Reference \/ Ticket/);
+  assert.match(body, /Plan: `specs-driven\/changes\/add-login\/`/);
+  assert.doesNotMatch(body, /<id>/);
+});
