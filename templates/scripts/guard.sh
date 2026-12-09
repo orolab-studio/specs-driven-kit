@@ -325,6 +325,20 @@ phase_is_ask() {
   [[ "$(tr -d '[:space:]' < .sdk/phase)" == ask ]]
 }
 
+phase_is_tests() {
+  [[ "${SDK_PHASE:-}" == tests ]] && return 0
+  [[ -f .sdk/phase ]] || return 1
+  [[ "$(tr -d '[:space:]' < .sdk/phase)" == tests ]]
+}
+
+tests_approved_now() {
+  load_pr_labels
+  has_label tests-approved || return 1
+  local actor
+  actor="$(label_actor tests-approved || true)"
+  human_login "$actor"
+}
+
 read_only_edit() {
   phase_is_ask || return 0
   case "$1" in
@@ -430,6 +444,16 @@ check_edit() {
   fi
   if is_migration_path "$path" && ! allow_migrations; then
     block "migration edit $path"
+  fi
+  if phase_is_tests && ! tests_approved_now; then
+    case "$path" in
+      specs-driven/changes/*) ;;
+      *)
+        if ! is_test_path "$path"; then
+          block "tests-approved required $path. Fix: an owner adds the tests-approved label"
+        fi
+        ;;
+    esac
   fi
   case "$path" in
     specs-driven/changes/*)
@@ -601,6 +625,9 @@ check_bash() {
       block "read-only command"
     fi
     block "not approved command. ${GH_APPROVAL_NOTE:-Fix: an owner adds the plan-approved label}"
+  fi
+  if phase_is_tests && ! tests_approved_now && ! bash_is_readonly "$command"; then
+    block "tests-approved required. Fix: an owner adds the tests-approved label"
   fi
 }
 

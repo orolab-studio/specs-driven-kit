@@ -278,6 +278,52 @@ test('untouched template deltas do not fail trace, and feature map drift does', 
   assert.match(drift.stderr, /feature map drift: REQ-001/);
 });
 
+test('tests-approved uses the commit at label time and fails when none resolves', () => {
+  const dir = repo();
+  fs.mkdirSync(path.join(dir, 'tests'));
+  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'it("ok")\n');
+  git(dir, ['add', 'tests/health.test.js']);
+  git(dir, ['commit', '-m', 'test']);
+  const approved = head(dir);
+  fs.writeFileSync(path.join(dir, 'tests/health.test.js'), 'it("changed")\n');
+  git(dir, ['add', 'tests/health.test.js']);
+  git(dir, ['commit', '-m', 'edit']);
+  const later = head(dir);
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-sha-'));
+  const gh = path.join(bin, 'gh');
+  fs.writeFileSync(
+    gh,
+    `#!/bin/sh
+case "$*" in
+  *created_at*) printf '%s\\n' '2026-01-01T00:00:00Z' ;;
+  *issues/*/events*) printf '%s\\n' 'tests-approved=shinz' ;;
+  *pulls/*/commits*)
+    printf '%s\\t%s\\n' '${approved}' '2026-01-01T00:00:00Z'
+    printf '%s\\t%s\\n' '${later}' '2026-02-01T00:00:00Z'
+    ;;
+  *commit_id*) printf '%s\\n' '${later}' ;;
+  *reviews*) printf '%s\\n' 'shinz' ;;
+esac
+`,
+  );
+  fs.chmodSync(gh, 0o755);
+  const env = {
+    GH_TOKEN: 'x',
+    PR_NUMBER: '7',
+    GITHUB_REPOSITORY: 'acme/app',
+    PR_LABELS: 'tests-approved',
+    PATH: `${bin}:${process.env.PATH}`,
+  };
+  const frozen = run(dir, env);
+  assert.equal(frozen.status, 1, `${frozen.stdout}\n${frozen.stderr}`);
+  assert.match(frozen.stderr, /edited test after tests-approved/);
+
+  fs.writeFileSync(gh, '#!/bin/sh\nexit 0\n');
+  const missing = run(dir, env);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /no commit could be resolved/);
+});
+
 test('boundary is skipped with a stack suggestion and hotfix skips mutation', () => {
   const dir = repo();
   fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"app"}\n');

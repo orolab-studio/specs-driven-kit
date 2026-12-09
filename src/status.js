@@ -26,9 +26,10 @@ export function changeStage(dir, id) {
   return { id, stage, risk: riskOf(proposal), open, done, approval };
 }
 
-function nextLine(stages) {
+function nextLine(dir, stages) {
   const waiting = stages.find((item) => item.stage === 'waiting');
   if (waiting) return `→ next: an owner adds the plan-approved label on ${waiting.id}`;
+  if (read(path.join(dir, '.sdk', 'phase')).trim() === 'tests') return '→ next: an owner adds tests-approved';
   const coding = stages.find((item) => item.stage === 'coding');
   if (coding) return `→ next: /sdk:code ${coding.id}`;
   const ready = stages.find((item) => item.stage === 'ready');
@@ -46,6 +47,6 @@ export function renderStatus(dir) {
   if (ids.length === 0) return 'no open change\n→ next: /sdk:new <id>\n';
   const stages = ids.map((id) => changeStage(dir, id));
   const lines = stages.map((item) => `${item.id}  stage=${item.stage}  risk=${item.risk}  tasks=${item.done}/${item.done + item.open}`);
-  lines.push(nextLine(stages));
+  lines.push(nextLine(dir, stages));
   return `${lines.join('\n')}\n`;
 }

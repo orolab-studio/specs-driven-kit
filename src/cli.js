@@ -276,10 +276,10 @@ export async function main(argv, io = {}) {
     if (normalized === 'phase') {
       const phase = id || '';
       const file = path.join(dir, '.sdk', 'phase');
-      if (phase === 'ask') {
+      if (phase === 'ask' || phase === 'tests') {
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, 'ask\n');
-        stdout.write('phase ask\n');
+        fs.writeFileSync(file, `${phase}\n`);
+        stdout.write(`phase ${phase}\n`);
         return 0;
       }
       if (fs.existsSync(file)) fs.rmSync(file);

@@ -145,13 +145,31 @@ load_review_state() {
     printf 'gh is required to verify plan approval\n' >&2
     exit 1
   fi
-  local events approver
+  local events approver when picked sha date
   events="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/events" --paginate --jq '.[] | select(.event=="labeled") | "\(.label.name)=\(.actor.login)"' || true)"
   LABEL_ACTORS="$(printf '%s\n' "$events" | awk -F= 'NF >= 2 { a[$1] = $2 } END { for (k in a) printf "%s=%s,", k, a[k] }')"
   export LABEL_ACTORS
   approver="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --jq '[.[] | select(.state=="APPROVED" and .user.type != "Bot" and (.user.login | endswith("[bot]") | not)) | .user.login] | last // ""' || true)"
-  if [[ -z "${TESTS_APPROVED_SHA:-}" ]]; then
-    TESTS_APPROVED_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --jq '[.[] | select(.state=="APPROVED") | .commit_id] | last // ""' || true)"
+  if [[ -z "${TESTS_APPROVED_SHA:-}" ]] && has_label tests-approved; then
+    picked=""
+    when="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/events" --paginate --jq '.[] | select(.event=="labeled" and .label.name=="tests-approved") | .created_at' 2>/dev/null | tail -n 1 || true)"
+    if [[ -n "$when" ]]; then
+      while IFS=$'\t' read -r sha date; do
+        [[ -n "$sha" && -n "$date" ]] || continue
+        if [[ "$date" == "$when" || "$date" < "$when" ]]; then
+          picked="$sha"
+        fi
+      done < <(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits" --paginate --jq '.[] | [.sha, .commit.committer.date] | @tsv' 2>/dev/null || true)
+    fi
+    if [[ -z "$picked" ]]; then
+      picked="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --jq '[.[] | select(.state=="APPROVED") | .commit_id] | last // ""' 2>/dev/null || true)"
+    fi
+    if [[ -z "$picked" ]]; then
+      printf 'tests-approved is set but no commit could be resolved\n' >&2
+      printf 'Fix: re-add the tests-approved label on the current head\n' >&2
+      exit 1
+    fi
+    TESTS_APPROVED_SHA="$picked"
     export TESTS_APPROVED_SHA
   fi
   PLAN_HUMAN_APPROVAL=0
