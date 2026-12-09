@@ -153,7 +153,7 @@ export function kitVersion() {
   return JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version;
 }
 
-function sdkWrapper(sha) {
+export function sdkWrapper(sha) {
   // A git checkout of the kit pins the exact commit from GitHub. A copy
   // installed from npm has no git history, so it pins the npm version instead.
   if (!sha) {
@@ -167,11 +167,14 @@ if ! command -v npx >/dev/null 2>&1; then
   printf 'npx is not installed. Fix: install Node.js 18+.\\n' >&2
   exit 1
 fi
-if ! npx --yes "@orolab/specs-driven-kit@\${KIT_VERSION}" "$@"; then
-  code=$?
-  printf 'Could not run @orolab/specs-driven-kit@%s (exit %s). Check network and npm registry access.\\n' "$KIT_VERSION" "$code" >&2
-  exit "$code"
-fi
+# Pass the kit's exit code through (0 ok, 1 check/validation failed, 2 usage, 130 aborted).
+npx --yes "@orolab/specs-driven-kit@\${KIT_VERSION}" "$@"
+code=$?
+case "$code" in
+  0 | 1 | 2 | 130) ;;
+  *) printf 'Could not run @orolab/specs-driven-kit@%s (exit %s). Check network and npm registry access.\\n' "$KIT_VERSION" "$code" >&2 ;;
+esac
+exit "$code"
 `;
   }
   return `#!/usr/bin/env bash
@@ -184,11 +187,14 @@ if ! command -v npx >/dev/null 2>&1; then
   printf 'npx is not installed. Fix: install Node.js 18+.\\n' >&2
   exit 1
 fi
-if ! npx --yes "github:orolab-studio/specs-driven-kit#\${KIT_SHA}" "$@"; then
-  code=$?
-  printf 'Could not run specs-driven-kit@%s (exit %s). Check GitHub read access.\\n' "$KIT_SHA" "$code" >&2
-  exit "$code"
-fi
+# Pass the kit's exit code through (0 ok, 1 check/validation failed, 2 usage, 130 aborted).
+npx --yes "github:orolab-studio/specs-driven-kit#\${KIT_SHA}" "$@"
+code=$?
+case "$code" in
+  0 | 1 | 2 | 130) ;;
+  *) printf 'Could not run specs-driven-kit@%s (exit %s). Check GitHub read access.\\n' "$KIT_SHA" "$code" >&2 ;;
+esac
+exit "$code"
 `;
 }
 
