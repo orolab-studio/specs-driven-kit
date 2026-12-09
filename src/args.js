@@ -25,6 +25,10 @@ export function parseArgs(argv) {
       flags.help = true;
       continue;
     }
+    if (token === '-v') {
+      flags.version = true;
+      continue;
+    }
     if (!token.startsWith('--')) {
       positionals.push(token);
       continue;

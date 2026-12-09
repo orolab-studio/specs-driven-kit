@@ -30,7 +30,12 @@ if [[ "$mine" -ge 3 ]]; then
 fi
 
 dest="$root/.worktrees/$name"
-git worktree add -b "$name" "$dest"
+if git show-ref --verify --quiet "refs/heads/$name"; then
+  # A leftover branch (failed install, squash-merged and kept): reuse it instead of failing.
+  git worktree add "$dest" "$name"
+else
+  git worktree add -b "$name" "$dest"
+fi
 
 shopt -s nullglob
 for envfile in "$root"/.env "$root"/.env.local "$root"/.env.*.local; do

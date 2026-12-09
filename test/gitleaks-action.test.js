@@ -99,8 +99,13 @@ test('gitleaks action: scan flags, PR range, config and extra args', () => {
   const full = scan({});
   assert.equal(full.status, 0, full.stderr);
   assert.deepEqual(full.args, ['git', '--ignore-gitleaks-allow', '--redact', '--no-banner', '--verbose']);
-  assert.ok(scan({ BASE_REF: 'develop' }).args.includes('--log-opts=origin/develop..HEAD'));
-  assert.ok(scan({ BASE_REF: 'origin/main' }).args.includes('--log-opts=origin/main..HEAD'));
+  const ranged = fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-glk-g-'));
+  const rgit = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: ranged });
+  rgit('init', '-q');
+  rgit('commit', '-q', '--allow-empty', '-m', 'base');
+  for (const name of ['develop', 'main']) rgit('update-ref', `refs/remotes/origin/${name}`, 'HEAD');
+  assert.ok(scan({ BASE_REF: 'develop' }, ranged).args.includes('--log-opts=origin/develop..HEAD'));
+  assert.ok(scan({ BASE_REF: 'origin/main' }, ranged).args.includes('--log-opts=origin/main..HEAD'));
   const withToml = fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-glk-c-'));
   fs.writeFileSync(path.join(withToml, '.gitleaks.toml'), '[extend]\nuseDefault = true\n');
   assert.deepEqual(scan({}, withToml).args.slice(-2), ['--config', '.gitleaks.toml']);

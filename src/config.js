@@ -137,5 +137,9 @@ export function selectedTools(config) {
 export function readConfig(dir) {
   const file = configPath(dir);
   if (!fs.existsSync(file)) return null;
-  return parseConfig(fs.readFileSync(file, 'utf8'));
+  const text = fs.readFileSync(file, 'utf8');
+  if (/^(<{7} |={7}$|>{7} )/m.test(text)) {
+    throw new Error(`${path.relative(dir, file)} has unresolved merge conflict markers. Resolve the conflict, then run setup again.`);
+  }
+  return parseConfig(text);
 }

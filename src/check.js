@@ -48,6 +48,18 @@ function hookLayerOk(dir) {
   return pre.includes('scripts/pre-commit.sh') && push.includes('ci-gates.sh') && /\btest\b/.test(push);
 }
 
+function ciMissingPieces(text) {
+  const pieces = [
+    ['scripts/ci-gates.sh', 'ci-gates.sh'],
+    ['uses: ./.github/actions/gitleaks', './.github/actions/gitleaks'],
+    ['semgrep ci --config p/default', 'semgrep ci'],
+    ['semgrep==1.188.0', 'semgrep==1.188.0'],
+    ['dependency-review-action', 'actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec'],
+    ['permissions:', 'permissions:'],
+  ];
+  return pieces.filter(([, needle]) => !text.includes(needle)).map(([label]) => label);
+}
+
 function ciReady(text) {
   return (
     text.includes('ci-gates.sh') &&
@@ -191,7 +203,8 @@ export function evaluate(dir) {
   else items.push(item('pre-commit', hookLayerOk(dir), 'lefthook.yml'));
   const ownCi = theirs(canonical, 'ci');
   const ciFile = ownCi ? { text: read(dir, ownCi), rel: ownCi } : ciWorkflow(dir);
-  items.push(item('ci', ownCi ? ciFile.text.includes('ci-gates.sh') : ciReady(ciFile.text), ciFile.rel, ownCi ? 'yours (keep-theirs): call scripts/ci-gates.sh' : ''));
+  const ciMissing = ownCi ? [] : ciMissingPieces(ciFile.text);
+  items.push(item('ci', ownCi ? ciFile.text.includes('ci-gates.sh') : ciReady(ciFile.text), ciFile.rel, ownCi ? 'yours (keep-theirs): call scripts/ci-gates.sh' : ciMissing.length ? `missing: ${ciMissing.join(', ')}. Fix: sdk setup --force, or add them to your workflow` : ''));
   items.push(item('gitleaks', read(dir, '.gitleaks.toml').includes('useDefault') && read(dir, 'scripts/guard.sh').includes('gitleaks git'), '.gitleaks.toml'));
   items.push(item('ci-gates', read(dir, 'scripts/ci-gates.sh').includes('eslint-disable'), 'scripts/ci-gates.sh'));
   if (!ownHooks) items.push(item('git-hooks', read(dir, '.githooks/pre-commit').includes('pre-commit.sh'), '.githooks/pre-commit'));
