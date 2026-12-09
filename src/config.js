@@ -31,6 +31,11 @@ export function parseConfig(text) {
       config.tools = [];
       continue;
     }
+    if (raw.trim() === 'platforms:') {
+      section = 'platforms';
+      config.platforms = [];
+      continue;
+    }
     if (raw.trim() === 'owners:') {
       section = 'owners';
       continue;
@@ -50,6 +55,10 @@ export function parseConfig(text) {
     }
     if (section === 'tools' && raw.trim().startsWith('- ')) {
       config.tools.push(unquote(raw.trim().slice(2)));
+      continue;
+    }
+    if (section === 'platforms' && raw.trim().startsWith('- ')) {
+      config.platforms.push(unquote(raw.trim().slice(2)));
       continue;
     }
     if (section === 'owners' && raw.trim().startsWith('- ')) {
@@ -80,7 +89,7 @@ export function parseConfig(text) {
   return config;
 }
 
-const CONFIG_RESERVED = new Set(['schema', 'tool', 'tools', 'owner', 'owners', 'areas', 'modules', 'level', 'review']);
+const CONFIG_RESERVED = new Set(['schema', 'tool', 'tools', 'platforms', 'owner', 'owners', 'areas', 'modules', 'level', 'review']);
 
 export function writeConfig(config) {
   const extras = Object.entries(config).filter(
@@ -94,6 +103,7 @@ export function writeConfig(config) {
     ...(config.tools || [config.tool]).map((name) => `  - ${name}`),
     `owner: ${JSON.stringify(config.owner)}`,
     ...(config.owners?.length ? ['owners:', ...config.owners.map((name) => `  - ${JSON.stringify(name)}`)] : []),
+    ...(config.platforms?.length ? ['platforms:', ...config.platforms.map((name) => `  - ${name}`)] : []),
     'areas:',
     ...config.areas.map((area) => `  - ${area}`),
     'modules:',

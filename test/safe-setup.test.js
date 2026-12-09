@@ -47,10 +47,10 @@ function assertKept(dir, result) {
   assert.equal(fs.readFileSync(path.join(dir, 'skills/reviewer/SKILL.md'), 'utf8'), 'user reviewer\n');
   assert.equal(fs.readFileSync(path.join(dir, 'REVIEW.md'), 'utf8'), 'USER RULE\n');
   assert.equal(fs.lstatSync(path.join(dir, '.claude/skills')).isSymbolicLink(), false);
-  assert.equal(fs.readlinkSync(path.join(dir, '.claude/skills/spec-change')), '../../skills/spec-change');
-  assert.equal(fs.readlinkSync(path.join(dir, '.claude/skills/test-writer')), '../../skills/test-writer');
-  assert.match(result.stdout, /user skill kept: reviewer/);
-  assert.match(result.stdout, /user skill kept: implementer/);
+  assert.match(fs.readFileSync(path.join(dir, '.claude/skills/spec-change/SKILL.md'), 'utf8'), /name: spec-change/);
+  assert.match(fs.readFileSync(path.join(dir, '.claude/skills/reviewer/SKILL.md'), 'utf8'), /name: reviewer/);
+  assert.match(result.stdout, /skip skills\/reviewer \(not a kit skill; left in place/);
+  assert.match(result.stdout, /skip \.claude\/skills\/implementer\/SKILL\.md \(user skill kept: implementer; the kit flow will use this version\)/);
   assert.match(result.stdout, /kit flow will use this version/);
   const claude = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8');
   const agents = fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8');
@@ -140,4 +140,30 @@ test('phase tests blocks source until a human tests-approved label', () => {
   for (const file of ['agent-review.yml', 'agent-review-codex.yml', 'agent-review-cursor.yml', 'agent-review-kiro.yml']) {
     assert.match(fs.readFileSync(path.join(root, 'templates/github/workflows', file), 'utf8'), /REVIEW.md exists at the repo root/);
   }
+});
+
+test('re-run moves kit skills from root skills/ into the primary tool folder', () => {
+  const dir = tmp();
+  const kit = fs.readFileSync(path.join(root, 'templates/skills/fix/SKILL.md'), 'utf8');
+  for (const name of ['fix', 'implementer', 'mine']) fs.mkdirSync(path.join(dir, 'skills', name), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'skills/fix/SKILL.md'), kit.replace('# fix', '# fix EDITED'));
+  fs.writeFileSync(path.join(dir, 'skills/implementer/SKILL.md'), fs.readFileSync(path.join(root, 'templates/skills/implementer/SKILL.md'), 'utf8'));
+  fs.writeFileSync(path.join(dir, 'skills/mine/SKILL.md'), 'mine\n');
+  fs.mkdirSync(path.join(dir, '.cursor'), { recursive: true });
+  fs.symlinkSync('../skills', path.join(dir, '.cursor/skills'));
+  const result = run(['setup', '--yes', '--tool', 'cursor', '--platform', 'backend', '--dir', dir]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.lstatSync(path.join(dir, '.cursor/skills')).isDirectory(), true);
+  assert.match(fs.readFileSync(path.join(dir, '.cursor/skills/fix/SKILL.md'), 'utf8'), /fix EDITED/);
+  assert.equal(fs.existsSync(path.join(dir, '.cursor/skills/implementer/SKILL.md')), true);
+  assert.equal(fs.readFileSync(path.join(dir, 'skills/mine/SKILL.md'), 'utf8'), 'mine\n');
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'skills')), ['mine']);
+  assert.match(result.stdout, /skills\/mine \(not a kit skill/);
+
+  const clean = tmp();
+  fs.mkdirSync(path.join(clean, 'skills/fix'), { recursive: true });
+  fs.writeFileSync(path.join(clean, 'skills/fix/SKILL.md'), kit);
+  assert.equal(run(['setup', '--yes', '--tool', 'claude', '--platform', 'frontend', '--dir', clean]).status, 0);
+  assert.equal(fs.existsSync(path.join(clean, 'skills')), false);
+  assert.equal(fs.existsSync(path.join(clean, '.claude/skills/fix/SKILL.md')), true);
 });

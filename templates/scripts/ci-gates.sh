@@ -243,19 +243,20 @@ suggest_boundary() {
 
 prune_report() {
   printf 'prune: report only\n'
-  local skills="$root/skills" name text
-  if [[ -d "$skills" ]]; then
+  local skills name text
+  text="$(cat "$root/AGENTS.md" "$root/specs-driven/PLAYBOOK.md" 2>/dev/null || true)"
+  for skills in "$root/skills" "$root/.claude/skills" "$root/.agents/skills" "$root/.cursor/skills" "$root/.kiro/skills"; do
+    [[ -d "$skills" && ! -L "$skills" ]] || continue
     for name in "$skills"/*; do
-      [[ -d "$name" ]] || continue
+      [[ -d "$name" && ! -L "$name" ]] || continue
       name="$(basename "$name")"
-      text="$(cat "$root/AGENTS.md" "$root/specs-driven/PLAYBOOK.md" 2>/dev/null || true)"
       if [[ "$name" == debug-fix || "$name" == hotfix || "$name" == pr-evidence ]]; then
         printf 'unused skill %s (replaced; safe to delete)\n' "$name"
       elif ! printf '%s\n' "$text" | grep -q "$name"; then
         printf 'unused skill %s\n' "$name"
       fi
     done
-  fi
+  done
   local mcp key
   for mcp in .mcp.json .kiro/settings/mcp.json .cursor/mcp.json; do
     [[ -f "$mcp" ]] || continue

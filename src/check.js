@@ -3,7 +3,7 @@ import path from 'node:path';
 import { readConfig, selectedTools } from './config.js';
 import { CORE_SKILLS, DEFAULT_MODULES, LEGACY_SKILLS, MARKER, WORKSPACE } from './constants.js';
 import { featureMapDrift } from './feature-map.js';
-import { mcpRel, ruleRel, skillRoot } from './layout.js';
+import { mcpRel, ruleRel, skillPath, skillRoot } from './layout.js';
 import { commandRel } from './scaffold.js';
 import { boundarySuggestion, detectStack, mutationSuggestion } from './stack.js';
 
@@ -75,35 +75,22 @@ function hookReady(dir, name) {
 }
 
 function skillLinksMatch(dir, tools) {
-  const sourceRoot = path.join(dir, 'skills');
-  if (!fs.existsSync(sourceRoot)) return false;
-  const names = fs.readdirSync(sourceRoot).filter((name) => fs.existsSync(path.join(sourceRoot, name, 'SKILL.md')));
+  const canonical = path.join(dir, skillRoot(tools[0]));
+  if (!fs.existsSync(canonical) || fs.lstatSync(canonical).isSymbolicLink()) return false;
+  const names = CORE_SKILLS.filter((name) => fs.existsSync(path.join(canonical, name, 'SKILL.md')));
   if (names.length === 0) return false;
-  for (const tool of tools) {
-    const link = path.join(dir, skillRoot(tool));
-    let stat;
-    try {
-      stat = fs.lstatSync(link);
-    } catch {
-      return false;
-    }
-    if (stat.isSymbolicLink()) {
-      const expected = path.relative(path.dirname(link), path.join(dir, 'skills'));
-      if (fs.readlinkSync(link) !== expected) return false;
-      continue;
-    }
-    if (!stat.isDirectory()) return false;
+  for (const tool of tools.slice(1)) {
+    const root = path.join(dir, skillRoot(tool));
+    if (root === canonical) continue;
     for (const name of names) {
-      const toolSkill = path.join(link, name);
-      let skillStat;
+      const entry = path.join(root, name);
+      let stat;
       try {
-        skillStat = fs.lstatSync(toolSkill);
+        stat = fs.lstatSync(entry);
       } catch {
         return false;
       }
-      if (!skillStat.isSymbolicLink()) continue;
-      const expected = path.relative(link, path.join(sourceRoot, name));
-      if (fs.readlinkSync(toolSkill) !== expected) return false;
+      if (stat.isSymbolicLink() && fs.readlinkSync(entry) !== path.relative(root, path.join(canonical, name))) return false;
     }
   }
   return true;
@@ -134,10 +121,10 @@ export function evaluate(dir) {
   }
 
   for (const name of CORE_SKILLS) {
-    const rel = path.join('skills', name, 'SKILL.md');
+    const rel = skillPath(tools[0] || tool, name);
     items.push(item(`skill:${name}`, read(dir, rel).includes(`name: ${name}`), rel));
   }
-  items.push(item('skill-links', skillLinksMatch(dir, tools), 'skills'));
+  items.push(item('skill-links', skillLinksMatch(dir, tools), skillRoot(tools[0] || tool)));
   items.push(item('playbook', playbook.includes('Approved-by') && playbook.includes('Tier'), `${WORKSPACE}/PLAYBOOK.md`));
   const governance = read(dir, 'GOVERNANCE.md');
   items.push(
@@ -229,7 +216,7 @@ export function evaluate(dir) {
   const review = read(dir, '.github/workflows/agent-review.yml');
   const reviewCommon =
     review.includes('contents: read') &&
-    review.includes('skills/reviewer/SKILL.md') &&
+    review.includes(skillPath(tool, 'reviewer')) &&
     review.includes('draft') &&
     !review.includes('**/reviewer');
   const reviewTool =
@@ -309,8 +296,8 @@ export function evaluate(dir) {
   const commandProblems = tools.filter((name) => !read(dir, commandRel(name, 'sdk')).includes('scripts/sdk status'));
   items.push(item('commands', commandProblems.length === 0, commandProblems[0] ? commandRel(commandProblems[0], 'sdk') : commandRel(tool, 'sdk')));
   for (const name of LEGACY_SKILLS) {
-    if (exists(dir, path.join('skills', name, 'SKILL.md'))) {
-      items.push(item(`cleanup:${name}`, true, path.join('skills', name, 'SKILL.md'), `warn: unused skill ${name}; safe to delete`));
+    for (const rel of [path.join('skills', name, 'SKILL.md'), skillPath(tool, name)]) {
+      if (exists(dir, rel)) items.push(item(`cleanup:${name}`, true, rel, `warn: unused skill ${name}; safe to delete`));
     }
   }
   const drift = featureMapDrift(dir);

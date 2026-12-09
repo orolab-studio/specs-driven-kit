@@ -1,23 +1,28 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import readline from 'node:readline/promises';
-import { stdin, stdout as processStdout } from 'node:process';
+import { stdin } from 'node:process';
 import { UsageError, parseArgs } from './args.js';
 import { evaluate } from './check.js';
 import { readConfig, selectedTools } from './config.js';
-import { packageRoot } from './constants.js';
+import { LABELS, PLATFORMS, TOOL_LABELS, packageRoot } from './constants.js';
+import { writeFeatureMap } from './feature-map.js';
+import { fillValues } from './fill.js';
+import { KeyReader, multiSelect } from './select.js';
 import { runDoctor } from './doctor.js';
 import { parseTools } from './layout.js';
 import { openDraft } from './github.js';
-import { applyPlan, installGitHooks, linkCodexPrompts, parseAreas, parseModulePaths, planInit } from './scaffold.js';
-import { detectTools } from './stack.js';
+import { applyPlan, installGitHooks, linkCodexPrompts, migrateRootSkills, parseAreas, parseModulePaths, planInit } from './scaffold.js';
+import { detectPlatforms, detectTools, platformsFromAreas } from './stack.js';
 import { renderStatus } from './status.js';
 import { applyChange, archiveChange, createChange, listChangeIds, validateChange, validateWorkspace } from './workspace.js';
 
 const ALIASES = {
   setup: 'setup',
   init: 'setup',
+  fill: 'fill',
+  map: 'map',
+  ruleset: 'ruleset',
   doctor: 'doctor',
   check: 'check',
   phase: 'phase',
@@ -31,7 +36,14 @@ const ALIASES = {
 };
 
 function helpText() {
-  return ['sdk setup   Install specs-driven-kit and check your tools', 'sdk check   Check the repo, the plan, and the gates', '', 'In the agent chat, type /sdk'].join('\n');
+  return [
+    'npx @orolab/specs-driven-kit [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--force] [--verbose]',
+    '  Install or update the kit in this project.',
+    'bash scripts/sdk check   Check the repo, the plan, and the gates.',
+    'bash scripts/sdk fill KEY=VALUE ...   Fill blank values only (used by /sdk:init).',
+    '',
+    'In the agent chat, type /sdk',
+  ].join('\n');
 }
 
 function distance(left, right) {
@@ -51,7 +63,7 @@ function distance(left, right) {
 function suggestCommand(command) {
   let best = 'check';
   let score = 99;
-  for (const name of ['setup', 'check']) {
+  for (const name of ['setup', 'check', 'fill']) {
     const next = distance(command, name);
     if (next < score) {
       score = next;
@@ -80,7 +92,8 @@ function resolveWorkdir(flags, rest, cwd) {
 }
 
 async function ask(question) {
-  const rl = readline.createInterface({ input: stdin, output: processStdout });
+  const readline = await import('node:readline/promises');
+  const rl = readline.createInterface({ input: stdin, output: process.stdout });
   try {
     return (await rl.question(question)).trim();
   } finally {
@@ -105,18 +118,24 @@ function formatCheck(result) {
   return lines.join('\n');
 }
 
-function ensureReviewLabel(dir, tool, { isTTY, stdout }) {
-  const name = `${tool}-review`;
+function ensureLabels(dir, tool, stdout) {
+  if (process.env.SDK_SKIP_GH === '1') return;
   const auth = spawnSync('gh', ['auth', 'status'], { cwd: dir, encoding: 'utf8', timeout: 5000 });
   if (auth.status !== 0) {
-    if (isTTY) stdout.write(`Create the ${name} label on GitHub, or run gh auth login and setup again.\n`);
+    stdout.write('Labels not created. Run gh auth login, then run setup again.\n');
     return;
   }
-  spawnSync(
-    'gh',
-    ['label', 'create', name, '--color', '5319E7', '--description', 'Run an extra agent review', '--force'],
-    { cwd: dir, encoding: 'utf8', timeout: 8000 },
-  );
+  const labels = [...LABELS, [`${tool}-review`, '5319E7', 'Run an extra agent review']];
+  let made = 0;
+  for (const [name, color, description] of labels) {
+    const result = spawnSync('gh', ['label', 'create', name, '--color', color, '--description', description, '--force'], {
+      cwd: dir,
+      encoding: 'utf8',
+      timeout: 8000,
+    });
+    if (result.status === 0) made += 1;
+  }
+  stdout.write(made === labels.length ? `Labels ready: ${labels.map(([name]) => name).join(', ')}\n` : `Labels: ${made}/${labels.length} created. Check gh access to this repo.\n`);
 }
 
 function detectOwner(dir) {
@@ -146,6 +165,140 @@ function applyRuleset(dir) {
   return 'Applied the GitHub ruleset.';
 }
 
+
+const TOOL_ORDER = ['claude', 'cursor', 'codex', 'kiro'];
+const CREATED = new Set(['create', 'link', 'copy', 'move', 'would-create', 'would-link', 'would-move']);
+const MERGED = new Set(['merge', 'append', 'update', 'overwrite', 'unlink', 'remove', 'would-append', 'would-update', 'would-overwrite', 'would-unlink']);
+
+export function parsePlatforms(value) {
+  const list = [...new Set(String(value || '').split(',').map((item) => item.trim()).filter(Boolean))];
+  if (!list.length) throw new UsageError('Missing --platform frontend|backend|fullstack|mobile');
+  for (const name of list) {
+    if (!PLATFORMS[name]) throw new UsageError(`Unsupported platform: ${name}. Choose frontend, backend, fullstack, or mobile.`);
+  }
+  return list;
+}
+
+export function areasFor(platforms) {
+  return [...new Set(platforms.flatMap((name) => PLATFORMS[name].areas))];
+}
+
+function summarize(results, verbose) {
+  const counts = { created: 0, merged: 0, skipped: 0 };
+  const lines = [];
+  for (const item of results) {
+    if (CREATED.has(item.action)) counts.created += 1;
+    else if (MERGED.has(item.action)) counts.merged += 1;
+    else counts.skipped += 1;
+    if (verbose || item.note) lines.push(`${item.action} ${item.path}${item.note ? ` (${item.note})` : ''}`);
+  }
+  lines.push(`${counts.created} created, ${counts.merged} merged, ${counts.skipped} skipped${verbose ? '' : ' (--verbose lists files)'}`);
+  return lines.join('\n');
+}
+
+async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
+  const config = readConfig(dir);
+  const savedTools = selectedTools(config);
+  const detectedTools = detectTools(dir);
+  let tools;
+  let platforms;
+  try {
+    tools = flags.tool ? parseTools(flags.tool) : null;
+  } catch (error) {
+    throw new UsageError(error.message);
+  }
+  platforms = flags.platform ? parsePlatforms(flags.platform) : null;
+  const defaultTools = savedTools.length ? savedTools : detectedTools.length ? detectedTools : ['claude'];
+  const defaultPlatforms = config?.platforms?.length
+    ? config.platforms
+    : config?.areas?.length
+      ? platformsFromAreas(config.areas)
+      : detectPlatforms(dir);
+  const interactive = isTTY && !flags.yes && !flags.json && (!tools || (!platforms && !flags.areas));
+  if (interactive) {
+    stdout.write('specs-driven-kit setup\n');
+    const keys = new KeyReader(input);
+    try {
+      if (!tools) {
+        const picked = await multiSelect({
+          title: 'Tool',
+          options: TOOL_ORDER.map((value) => ({ value, label: TOOL_LABELS[value] })),
+          selected: defaultTools,
+          keys,
+          output: stdout,
+        });
+        if (!picked) return abort(stderr);
+        const primary = [...savedTools, ...detectedTools].find((name) => picked.includes(name));
+        tools = primary ? [primary, ...picked.filter((name) => name !== primary)] : picked;
+      }
+      if (!platforms && !flags.areas) {
+        platforms = await multiSelect({
+          title: 'Platform',
+          options: Object.entries(PLATFORMS).map(([value, item]) => ({ value, label: item.label })),
+          selected: defaultPlatforms,
+          keys,
+          output: stdout,
+        });
+        if (!platforms) return abort(stderr);
+      }
+    } finally {
+      keys.close();
+    }
+  }
+  const exactTools = interactive;
+  tools = tools || defaultTools;
+  const areas = flags.areas && !platforms ? parseAreas(flags.areas) : areasFor(platforms || defaultPlatforms);
+  if (!platforms && !flags.areas) platforms = defaultPlatforms;
+  const tool = !exactTools && !flags.force && savedTools.length ? savedTools[0] : tools[0];
+  const dryRun = Boolean(flags['dry-run']);
+  const migrated = migrateRootSkills(dir, tool, { dryRun });
+  const { plan, hint } = planInit(dir, {
+    tool,
+    tools,
+    exactTools,
+    platforms: platforms || platformsFromAreas(areas),
+    areas,
+    exactAreas: true,
+    modules: parseModulePaths(flags['module-paths']),
+    owner: flags.owner || detectOwner(dir),
+    force: Boolean(flags.force),
+  });
+  const results = [...migrated, ...(await applyPlan(plan, { force: Boolean(flags.force), dryRun }))];
+  if (!dryRun) fillOwner(dir, readConfig(dir)?.owner);
+  const hookNote = installGitHooks(dir, { dryRun });
+  if (flags.json) {
+    emit(stdout, flags, { ok: true, tool, hint, hooks: hookNote, results }, '');
+    return 0;
+  }
+  stdout.write(`${summarize(results, Boolean(flags.verbose))}\n${hookNote}\n`);
+  if (dryRun) return 0;
+  const selected = selectedTools(readConfig(dir));
+  await runDoctor({ tool: selected[0], tools: selected, stdout, stderr, isTTY: false, env: process.env, dir });
+  if (selected.includes('codex') && isTTY && !flags.yes) {
+    const linked = linkCodexPrompts(dir);
+    if (linked.length) stdout.write(`Linked Codex prompts into ~/.codex/prompts: ${linked.join(', ')}\n`);
+  }
+  ensureLabels(dir, selected[0], stdout);
+  stdout.write('Next: in the agent chat, type /sdk:init\n');
+  return 0;
+}
+
+function fillOwner(dir, owner) {
+  if (!owner || String(owner).includes('<')) return;
+  for (const rel of ['.github/CODEOWNERS', 'GOVERNANCE.md', 'specs-driven/PLAYBOOK.md']) {
+    const file = path.join(dir, rel);
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    const next = text.replaceAll('<OWNER_GITHUB>', owner).replaceAll('<OWNER>', owner);
+    if (next !== text) fs.writeFileSync(file, next);
+  }
+}
+
+function abort(stderr) {
+  stderr.write('Aborted. Nothing was written.\n');
+  return 130;
+}
+
 export async function main(argv, io = {}) {
   const stdout = io.stdout || process.stdout;
   const stderr = io.stderr || process.stderr;
@@ -158,11 +311,11 @@ export async function main(argv, io = {}) {
       stdout.write(`${pkg.version}\n`);
       return 0;
     }
-    if (flags.help || positionals.length === 0 || positionals[0] === 'help') {
+    if (flags.help || positionals[0] === 'help') {
       stdout.write(`${helpText()}\n`);
       return 0;
     }
-    const command = positionals[0];
+    const command = positionals[0] || 'setup';
     const normalized = ALIASES[command];
     if (!normalized) {
       throw new UsageError(`Unknown command: ${command}\nDid you mean: sdk ${suggestCommand(command)}`);
@@ -170,85 +323,12 @@ export async function main(argv, io = {}) {
     const { dir, positionals: rest } = resolveWorkdir(flags, positionals.slice(1), cwd);
     const id = rest[0];
 
-    if (normalized === 'setup') {
-      let rawTool = flags.tool || null;
-      if (!rawTool) {
-        const configured = selectedTools(readConfig(dir));
-        if (configured.length) rawTool = configured.join(',');
-        else {
-          const detected = detectTools(dir);
-          rawTool = detected.length ? detected.join(',') : 'claude';
-        }
-      }
-      let tools;
-      try {
-        tools = parseTools(rawTool);
-      } catch (error) {
-        throw new UsageError(error.message);
-      }
-      const tool = tools[0];
-      const { plan, hint } = planInit(dir, {
-        tool,
-        tools,
-        areas: flags.areas ? parseAreas(flags.areas) : [],
-        areasExplicit: Boolean(flags.areas),
-        modules: parseModulePaths(flags['module-paths']),
-        owner: flags.owner || detectOwner(dir),
-        force: Boolean(flags.force),
-      });
-      const results = await applyPlan(plan, {
-        force: Boolean(flags.force),
-        dryRun: Boolean(flags['dry-run']),
-        yes: Boolean(flags.yes),
-        confirm:
-          isTTY && !flags.yes
-            ? async () => /^y(es)?$/i.test(await ask('Overwrite existing files? [y/N] '))
-            : undefined,
-      });
-      const pending = ['AGENTS.md', 'scripts/commands.env', 'GOVERNANCE.md', path.join('.github', 'CODEOWNERS')]
-        .map((rel) => (fs.existsSync(path.join(dir, rel)) ? fs.readFileSync(path.join(dir, rel), 'utf8') : ''))
-        .join('\n');
-      const steps = flags['dry-run']
-        ? ''
-        : [
-            'Next:',
-            /<(BUILD_CMD|TEST_CMD|LINT_CMD)>/.test(pending) ? 'Fill <BUILD_CMD>, <TEST_CMD>, and <LINT_CMD> if they are still placeholders.' : '',
-            /<OWNER>|<OWNER_GITHUB>/.test(pending) ? 'Set <OWNER> in GOVERNANCE.md and specs-driven/config.yaml.' : '',
-            hint,
-            'In the agent chat, type /sdk',
-            'bash scripts/sdk check',
-          ]
-            .filter(Boolean)
-            .join('\n');
-      const hookNote = installGitHooks(dir, { dryRun: Boolean(flags['dry-run']) });
-      const listed = results.map((item) => `${item.action} ${item.path}${item.note ? ` (${item.note})` : ''}`).join('\n');
-      emit(stdout, flags, { ok: true, tool, hint, hooks: hookNote, results }, `${listed}\n${hookNote}${steps ? `\n${steps}` : ''}`);
-      if (!flags['dry-run']) {
-        await runDoctor({
-          tool,
-          tools,
-          stdout,
-          stderr,
-          isTTY,
-          yes: Boolean(flags.yes),
-          env: process.env,
-          ask: isTTY && !flags.yes ? ask : undefined,
-          dir,
-        });
-        if (tools.includes('codex') && isTTY && !flags.yes) {
-          const answer = await ask('Link .codex/prompts into ~/.codex/prompts? [y/N] ');
-          if (/^y(es)?$/i.test(answer)) {
-            const linked = linkCodexPrompts(dir);
-            stdout.write(linked.length ? `Linked ${linked.join(', ')}.\n` : 'Codex prompts were already linked.\n');
-          }
-        }
-        if (isTTY && !flags.yes) {
-          const answer = await ask('Apply the GitHub ruleset now? [y/N] ');
-          if (/^y(es)?$/i.test(answer)) stdout.write(`${applyRuleset(dir)}\n`);
-        }
-        ensureReviewLabel(dir, tool, { isTTY, stdout });
-      }
-      return 0;
+    if (normalized === 'setup') return await setup({ flags, dir, stdout, stderr, isTTY, stdin: io.stdin || stdin });
+
+    if (normalized === 'fill') {
+      const result = fillValues(dir, rest);
+      stdout.write(`${result.lines.join('\n')}\n`);
+      return result.ok ? 0 : 1;
     }
 
     if (normalized === 'doctor') {
@@ -271,6 +351,17 @@ export async function main(argv, io = {}) {
         ask: isTTY && !flags.yes ? ask : undefined,
         dir,
       });
+    }
+
+    if (normalized === 'map') {
+      writeFeatureMap(dir);
+      stdout.write('updated specs-driven/feature-map.md\n');
+      return 0;
+    }
+
+    if (normalized === 'ruleset') {
+      stdout.write(`${applyRuleset(dir)}\n`);
+      return 0;
     }
 
     if (normalized === 'phase') {

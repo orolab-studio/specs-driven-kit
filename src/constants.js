@@ -27,6 +27,7 @@ export const CORE_SKILLS = [
   'reviewer',
   'fix',
   'parallel-batch',
+  'init',
 ];
 
 export const LEGACY_SKILLS = ['debug-fix', 'hotfix', 'pr-evidence'];
@@ -38,7 +39,24 @@ export const AREA_SKILLS = {
   mobile: ['add-mobile-screen'],
 };
 
-export const COMMANDS = ['sdk', 'ask', 'new', 'code', 'check', 'done'];
+export const COMMANDS = ['sdk', 'init', 'ask', 'new', 'code', 'check', 'done'];
+
+export const PLATFORMS = {
+  frontend: { label: 'Frontend web', areas: ['web'] },
+  backend: { label: 'Backend', areas: ['backend', 'db'] },
+  fullstack: { label: 'Fullstack web', areas: ['web', 'backend', 'db'] },
+  mobile: { label: 'Mobile', areas: ['mobile'] },
+};
+
+export const TOOL_LABELS = { claude: 'Claude Code', cursor: 'Cursor', codex: 'Codex', kiro: 'Kiro' };
+
+export const LABELS = [
+  ['plan-approved', '0E8A16', 'Owner approved the plan'],
+  ['tests-approved', '1D76DB', 'Owner approved the failing tests'],
+  ['hotfix', 'D93F0B', 'Hotfix path'],
+  ['lint-config-approved', 'FBCA04', 'Owner approved a lint config change'],
+  ['agent-ready', '5319E7', 'Agent may work on this issue'],
+];
 
 export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PLACEHOLDER = /<[A-Z][A-Z0-9_]*>/;

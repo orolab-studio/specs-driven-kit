@@ -78,7 +78,7 @@ jobs:
           prompt: |
             DEEP: ${{ steps.depth.outputs.deep }}
             PR NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
-            Read skills/reviewer/SKILL.md and follow it. If REVIEW.md exists at the repo root, read it and block on its rules too. When DEEP is 1, also review failure modes, auth, migrations, and the feature flag. Compare the diff to specs-driven/changes/. Do not edit files or push.
+            Read {{REVIEW_SKILL}} and follow it. If REVIEW.md exists at the repo root, read it and block on its rules too. When DEEP is 1, also review failure modes, auth, migrations, and the feature flag. Compare the diff to specs-driven/changes/. Do not edit files or push.
       - name: record automatic run
         if: steps.gate.outputs.run == 'true' && steps.gate.outputs.mode == 'auto'
         env:
@@ -113,4 +113,4 @@ jobs:
           safety-strategy: drop-sudo
           permission-profile: :read-only
           prompt: |
-            Read skills/reviewer/SKILL.md and follow it. If REVIEW.md exists at the repo root, read it and block on its rules too. Answer the @codex comment. Do not edit files or push.
+            Read {{REVIEW_SKILL}} and follow it. If REVIEW.md exists at the repo root, read it and block on its rules too. Answer the @codex comment. Do not edit files or push.

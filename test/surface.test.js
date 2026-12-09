@@ -25,10 +25,10 @@ function tmp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-surface-'));
 }
 
-test('no args points at the slash command and an unknown command suggests one', () => {
-  const help = run([]);
+test('help points at the install and slash commands, and an unknown command suggests one', () => {
+  const help = run(['--help']);
   assert.equal(help.status, 0);
-  assert.match(help.stdout, /sdk setup/);
+  assert.match(help.stdout, /npx @orolab\/specs-driven-kit/);
   assert.match(help.stdout, /sdk check/);
   assert.match(help.stdout, /\/sdk/);
   assert.doesNotMatch(help.stdout, /archive/);
@@ -51,11 +51,11 @@ test('setup detects the tool and stack, writes commands, and keeps edited comman
   assert.match(config, /- web/);
   assert.match(config, /- backend/);
   assert.doesNotMatch(config, /- mobile/);
-  assert.equal(fs.existsSync(path.join(dir, 'skills/add-web-page/SKILL.md')), true);
-  assert.equal(fs.existsSync(path.join(dir, 'skills/add-api-endpoint/SKILL.md')), true);
-  assert.equal(fs.existsSync(path.join(dir, 'skills/add-mobile-screen/SKILL.md')), false);
-  assert.equal(fs.existsSync(path.join(dir, 'skills/fix/SKILL.md')), true);
-  assert.equal(fs.existsSync(path.join(dir, 'skills/pr-evidence/SKILL.md')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.cursor/skills/add-web-page/SKILL.md')), true);
+  assert.equal(fs.existsSync(path.join(dir, '.cursor/skills/add-api-endpoint/SKILL.md')), true);
+  assert.equal(fs.existsSync(path.join(dir, '.cursor/skills/add-mobile-screen/SKILL.md')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.cursor/skills/fix/SKILL.md')), true);
+  assert.equal(fs.existsSync(path.join(dir, '.cursor/skills/pr-evidence/SKILL.md')), false);
   const env = fs.readFileSync(path.join(dir, 'scripts/commands.env'), 'utf8');
   assert.match(env, /TEST_CMD=npm test/);
   assert.match(env, /LINT_CMD=npm run lint/);
@@ -88,12 +88,18 @@ test('status names the next slash command', () => {
   assert.equal(run(['init', '--yes', '--tool', 'claude', '--areas', 'backend', '--dir', dir]).status, 0);
   let status = run(['status', '--dir', dir]);
   assert.match(status.stdout, /no open change/);
+  assert.match(status.stdout, /\/sdk:init/);
+  fs.writeFileSync(path.join(dir, 'scripts/commands.env'), 'BUILD_CMD=make\nTEST_CMD=make test\nLINT_CMD=make lint\n');
+  fs.writeFileSync(path.join(dir, 'AGENTS.md'), '<!-- specs-driven-kit:managed -->\n## Commands\n');
+  status = run(['status', '--dir', dir]);
   assert.match(status.stdout, /\/sdk:new/);
   assert.equal(run(['change', 'add-login', '--capability', 'login', '--dir', dir]).status, 0);
   status = run(['status', '--dir', dir]);
   assert.match(status.stdout, /add-login/);
   assert.match(status.stdout, /plan-approved/);
 });
+
+const skillDir = { claude: '.claude/skills', codex: '.agents/skills', kiro: '.kiro/skills', cursor: '.cursor/skills' };
 
 test('each tool gets slash commands and a workflow without placeholders', () => {
   for (const tool of ['claude', 'codex', 'kiro', 'cursor']) {
@@ -103,7 +109,7 @@ test('each tool gets slash commands and a workflow without placeholders', () => 
     const ready = fs.readFileSync(path.join(dir, '.github/workflows/agent-ready.yml'), 'utf8');
     assert.doesNotMatch(review, /<(KIRO_CMD|CURSOR_AGENT_CMD)>/);
     assert.doesNotMatch(ready, /<(KIRO_CMD|CURSOR_AGENT_CMD)>/);
-    assert.match(review, /skills\/reviewer\/SKILL.md/);
+    assert.match(review, /(\.claude|\.agents|\.kiro|\.cursor)\/skills\/reviewer\/SKILL.md/);
     if (tool === 'claude') assert.match(review, /CLAUDE_CODE_OAUTH_TOKEN/);
     if (tool === 'codex') assert.match(review, /openai\/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114/);
     if (tool === 'kiro') {
@@ -112,6 +118,7 @@ test('each tool gets slash commands and a workflow without placeholders', () => 
     }
     if (tool === 'cursor') assert.match(fs.readFileSync(path.join(dir, '.cursor/hooks.json'), 'utf8'), /notify\.sh agent-stop/);
     assert.match(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), /add-web-page/);
-    assert.equal(fs.existsSync(path.join(dir, 'skills/add-web-page/SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(dir, skillDir[tool], 'add-web-page/SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(dir, 'skills')), false);
   }
 });

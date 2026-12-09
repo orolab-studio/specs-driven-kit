@@ -37,14 +37,24 @@ function nextLine(dir, stages) {
   return '→ next: /sdk:new <id>';
 }
 
+function needsInit(dir) {
+  const env = read(path.join(dir, 'scripts', 'commands.env'));
+  const agents = read(path.join(dir, 'AGENTS.md'));
+  return /^(BUILD|TEST|LINT)_CMD=.*<[A-Z_]+>/m.test(env) || /<(BUILD_CMD|TEST_CMD|LINT_CMD|MODULE_PATH|WEB_ROOT|API_ROOT|DB_ROOT|MOBILE_ROOT)>/.test(agents);
+}
+
+function idle(dir) {
+  return needsInit(dir) ? 'no open change\n→ next: /sdk:init (placeholders remain)\n' : 'no open change\n→ next: /sdk:new <id>\n';
+}
+
 export function renderStatus(dir) {
   const root = path.join(dir, WORKSPACE, 'changes');
-  if (!fs.existsSync(root)) return 'no open change\n→ next: /sdk:new <id>\n';
+  if (!fs.existsSync(root)) return idle(dir);
   const ids = fs
     .readdirSync(root)
     .filter((name) => name !== 'archive' && fs.existsSync(path.join(root, name, 'proposal.md')))
     .sort();
-  if (ids.length === 0) return 'no open change\n→ next: /sdk:new <id>\n';
+  if (ids.length === 0) return idle(dir);
   const stages = ids.map((id) => changeStage(dir, id));
   const lines = stages.map((item) => `${item.id}  stage=${item.stage}  risk=${item.risk}  tasks=${item.done}/${item.done + item.open}`);
   lines.push(nextLine(dir, stages));

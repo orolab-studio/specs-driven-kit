@@ -32,10 +32,15 @@ export function instructionRel(tool) {
 
 export function skillRoot(tool) {
   assertTool(tool);
-  if (tool === 'claude') return path.join('.claude', 'skills');
-  if (tool === 'codex') return path.join('.agents', 'skills');
-  if (tool === 'kiro') return path.join('.kiro', 'skills');
-  return path.join('.cursor', 'skills');
+  if (tool === 'claude') return '.claude/skills';
+  if (tool === 'codex') return '.agents/skills';
+  if (tool === 'kiro') return '.kiro/skills';
+  return '.cursor/skills';
+}
+
+// The primary tool's skill folder holds the real skill files. Other tools link to it.
+export function skillPath(tool, name, file = 'SKILL.md') {
+  return [skillRoot(tool), name, file].filter(Boolean).join('/');
 }
 
 export function ruleRel(tool, area, modules) {

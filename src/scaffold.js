@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseConfig, readConfig, writeConfig } from './config.js';
-import { AREA_SKILLS, AREAS, COMMANDS, CORE_SKILLS, MARKER, packageRoot } from './constants.js';
+import { AREA_SKILLS, AREAS, COMMANDS, CORE_SKILLS, MARKER, TOOLS, packageRoot } from './constants.js';
 import { renderFeatureMap } from './feature-map.js';
-import { claudePointer, invocationHint, kiroPointer, mcpRel, ruleRel, skillRoot, wrapInstruction, wrapRule } from './layout.js';
+import { claudePointer, invocationHint, kiroPointer, mcpRel, ruleRel, skillPath, skillRoot, wrapInstruction, wrapRule } from './layout.js';
 import { detectModules, detectStack, renderCommandsEnv } from './stack.js';
 
 function readTemplate(rel) {
@@ -62,6 +62,7 @@ function pushFile(plan, dir, rel, content, extra = {}) {
     merge: extra.merge || '',
     executable: Boolean(extra.executable),
     keep: Boolean(extra.keep),
+    skill: extra.skill || '',
   });
 }
 
@@ -274,7 +275,7 @@ function mergeConfigText(existingText, incomingText) {
   if (!existingText) return { content: newline(incomingText) };
   const existing = parseConfig(existingText);
   const incoming = parseConfig(incomingText);
-  const reserved = new Set(['schema', 'tool', 'tools', 'owner', 'owners', 'areas', 'modules', 'level']);
+  const reserved = new Set(['schema', 'tool', 'tools', 'platforms', 'owner', 'owners', 'areas', 'modules', 'level']);
   for (const [key, value] of Object.entries(existing)) {
     if (reserved.has(key)) continue;
     if (typeof value === 'string' || typeof value === 'number') incoming[key] = value;
@@ -297,32 +298,28 @@ function ciWorkflowRel(dir) {
   return alt;
 }
 
-function skillLinkTarget(tool) {
-  return path.relative(path.dirname(skillRoot(tool)), 'skills');
-}
-
 export function planInit(dir, options) {
   const existing = readConfig(dir);
   const requested = options.tools || [options.tool];
   const previous = existing?.tools?.length ? existing.tools : existing?.tool ? [existing.tool] : [];
-  const tools = !previous.length || options.force ? requested : [...new Set([...previous, ...requested])];
+  const tools = !previous.length || options.force || options.exactTools ? requested : [...new Set([...previous, ...requested])];
   const primary = tools[0];
   const detected = detectStack(dir);
-  const incomingAreas = options.areasExplicit
-    ? options.areas
-    : detected.areas.length
-      ? detected.areas
-      : Object.keys(AREAS);
-  const areas = [...new Set([...(existing?.areas || []), ...incomingAreas])];
+  const incomingAreas = options.areas?.length ? options.areas : detected.areas.length ? detected.areas : Object.keys(AREAS);
+  const areas = options.exactAreas ? incomingAreas : [...new Set([...(existing?.areas || []), ...incomingAreas])];
   const modules = { ...detectModules(dir), ...(existing?.modules || {}), ...(options.modules || {}) };
   const owner = options.owner || existing?.owner || '<OWNER>';
   const sha = kitSha();
-  const config = { tool: primary, tools, owner, areas, modules, ...(sha ? { kit: sha } : {}) };
+  const platforms = options.platforms || existing?.platforms || [];
+  const config = { tool: primary, tools, owner, ...(platforms.length ? { platforms } : {}), areas, modules, ...(sha ? { kit: sha } : {}) };
   const plan = [];
-  const recipeAreas = options.areasExplicit ? options.areas : detected.areas;
-  const skills = skillsFor(recipeAreas);
+  const skills = skillsFor(options.exactAreas ? areas : options.areas?.length ? options.areas : detected.areas);
   const commandsEnv = renderCommandsEnv(dir);
-  const instruction = fillCommands(readTemplate('instruction.md').replaceAll('{{SKILLS}}', skills.join(', ')), commandsEnv);
+  const skillsDir = skillRoot(primary);
+  const instruction = fillCommands(
+    readTemplate('instruction.md').replaceAll('{{SKILLS}}', skills.join(', ')).replaceAll('{{SKILLS_DIR}}', skillsDir),
+    commandsEnv,
+  );
   pushFile(plan, dir, 'AGENTS.md', wrapInstruction('codex', instruction), { merge: 'instruction' });
   if (tools.includes('claude')) {
     pushFile(plan, dir, 'CLAUDE.md', claudePointer(), { merge: 'instruction' });
@@ -344,18 +341,14 @@ export function planInit(dir, options) {
   for (const skill of skills) {
     const content = readTemplate(path.join('skills', skill, 'SKILL.md'));
     skillFiles.push({ name: skill, content: newline(content) });
-    pushFile(plan, dir, path.join('skills', skill, 'SKILL.md'), content);
+    pushFile(plan, dir, skillPath(primary, skill), content, { skill });
   }
-  for (const tool of tools) {
-    plan.push({
-      rel: skillRoot(tool).split(path.sep).join('/'),
-      dest: path.join(dir, skillRoot(tool)),
-      symlink: skillLinkTarget(tool),
-      skillFiles,
-    });
+  for (const tool of tools.slice(1)) {
+    if (skillRoot(tool) === skillRoot(primary)) continue;
+    plan.push({ rel: skillRoot(tool), dest: path.join(dir, skillRoot(tool)), linkTo: skillRoot(primary), skillFiles });
   }
   pushFile(plan, dir, path.join('specs-driven', 'config.yaml'), writeConfig(config), { merge: 'config' });
-  pushFile(plan, dir, path.join('specs-driven', 'PLAYBOOK.md'), withOwner(readTemplate('PLAYBOOK.md'), owner));
+  pushFile(plan, dir, path.join('specs-driven', 'PLAYBOOK.md'), withOwner(readTemplate('PLAYBOOK.md'), owner).replaceAll('{{SKILLS_DIR}}', skillsDir));
   pushFile(plan, dir, path.join('specs-driven', 'specs', '.gitkeep'), '\n');
   pushFile(plan, dir, path.join('specs-driven', 'changes', 'archive', '.gitkeep'), '\n');
   pushFile(plan, dir, 'GOVERNANCE.md', withOwner(fs.readFileSync(path.join(packageRoot, 'GOVERNANCE.md'), 'utf8'), owner));
@@ -369,7 +362,9 @@ export function planInit(dir, options) {
     const mcp = mcpRel(tool);
     if (mcp) pushFile(plan, dir, mcp, readTemplate('mcp/mcp.json'));
     for (const name of COMMANDS) {
-      let body = readTemplate(path.join('commands', `${name}.md`)).replaceAll('{{SLASH}}', slashFor(tool, name));
+      let body = readTemplate(path.join('commands', `${name}.md`))
+        .replaceAll('{{SLASH}}', slashFor(tool, name))
+        .replaceAll('{{SKILLS_DIR}}', skillsDir);
       if (tool === 'codex') {
         body += '\nCodex reads prompts from ~/.codex/prompts, not from the repo. setup links these files there when you answer yes.\n';
       }
@@ -405,16 +400,17 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('scripts', 'commands.env'), commandsEnv);
   pushFile(plan, dir, ciWorkflowRel(dir), readTemplate(path.join('github', 'workflows', 'ci.yml')));
   const reviewName = primary === 'claude' ? 'agent-review.yml' : `agent-review-${primary}.yml`;
-  const review = readTemplate(path.join('github', 'workflows', reviewName)).replaceAll('{{REVIEW_SKILL}}', 'skills/reviewer/SKILL.md');
+  const review = readTemplate(path.join('github', 'workflows', reviewName)).replaceAll('{{REVIEW_SKILL}}', skillPath(primary, 'reviewer'));
   pushFile(plan, dir, path.join('.github', 'workflows', 'agent-review.yml'), review);
   const agentRun = agentStep(primary);
   const idToken = primary === 'claude' || primary === 'codex' ? '  id-token: write' : '  # This tool has no OIDC login.';
   const workflow = readTemplate(path.join('github', 'workflows', 'agent-ready.yml'))
+    .replaceAll('{{SKILLS_DIR}}', skillsDir)
     .replace('{{ID_TOKEN}}', idToken)
     .replace(/[ \t]*# \{\{AGENT_RUN\}\}/, agentRun.trimEnd());
   pushFile(plan, dir, path.join('.github', 'workflows', 'agent-ready.yml'), workflow);
   pushFile(plan, dir, path.join('specs-driven', 'feature-map.md'), renderFeatureMap(dir));
-  pushFile(plan, dir, path.join('specs-driven', 'agent-prompt.md'), readTemplate('agent-prompt.md'));
+  pushFile(plan, dir, path.join('specs-driven', 'agent-prompt.md'), readTemplate('agent-prompt.md').replaceAll('{{SKILLS_DIR}}', skillsDir));
   pushFile(plan, dir, path.join('specs-driven', 'ruleset.json'), readTemplate('ruleset.json'));
   pushFile(plan, dir, path.join('.github', 'CODEOWNERS'), withOwner(readTemplate('github/CODEOWNERS'), owner));
   if (tools.includes('claude')) {
@@ -445,74 +441,115 @@ function keptSkill(name) {
   return `user skill kept: ${name}; the kit flow will use this version`;
 }
 
-function linkOneSkill(item, skill, results, { dryRun }) {
-  const dest = path.join(item.dest, skill.name);
-  const root = path.resolve(item.dest, '..', '..');
-  const target = path.relative(item.dest, path.join(root, 'skills', skill.name));
-  let current = null;
+function lstat(file) {
   try {
-    current = fs.lstatSync(dest);
+    return fs.lstatSync(file);
   } catch {
-    current = null;
-  }
-  if (current?.isSymbolicLink() && fs.readlinkSync(dest) === target) {
-    results.push({ path: `${item.rel}/${skill.name}`, action: 'skip' });
-    return;
-  }
-  if (current) {
-    results.push({ path: `${item.rel}/${skill.name}`, action: 'skip', note: keptSkill(skill.name) });
-    return;
-  }
-  if (dryRun) {
-    results.push({ path: `${item.rel}/${skill.name}`, action: 'would-link' });
-    return;
-  }
-  try {
-    fs.symlinkSync(target, dest);
-    results.push({ path: `${item.rel}/${skill.name}`, action: 'link' });
-  } catch {
-    const file = path.join(dest, 'SKILL.md');
-    fs.mkdirSync(dest, { recursive: true });
-    fs.writeFileSync(file, `<!-- generated, edit source: skills/${skill.name}/SKILL.md -->\n${skill.content}`);
-    results.push({ path: `${item.rel}/${skill.name}/SKILL.md`, action: 'create' });
+    return null;
   }
 }
 
+function generatedCopy(content, source) {
+  const header = `<!-- generated, edit source: ${source} -->\n`;
+  const match = content.match(/^---\n[\s\S]*?\n---\n/);
+  return match ? `${match[0]}${header}${content.slice(match[0].length)}` : `${header}${content}`;
+}
+
+// Link each kit skill from an extra tool's folder to the primary tool's folder.
 function linkSkills(item, results, { dryRun }) {
-  let current = null;
-  try {
-    current = fs.lstatSync(item.dest);
-  } catch {
-    current = null;
-  }
-  if (current?.isSymbolicLink() && fs.readlinkSync(item.dest) === item.symlink) {
-    results.push({ path: item.rel, action: dryRun ? 'would-skip' : 'skip' });
-    return;
-  }
-  if (current?.isDirectory()) {
-    for (const skill of item.skillFiles || []) linkOneSkill(item, skill, results, { dryRun });
-    return;
-  }
-  if (current) {
+  const root = lstat(item.dest);
+  if (root && !root.isDirectory()) {
     results.push({ path: item.rel, action: 'skip', note: 'skills path left unchanged' });
     return;
   }
-  if (dryRun) {
-    results.push({ path: item.rel, action: 'would-link' });
-    return;
-  }
-  fs.mkdirSync(path.dirname(item.dest), { recursive: true });
-  try {
-    fs.symlinkSync(item.symlink, item.dest);
-    results.push({ path: item.rel, action: 'link' });
-  } catch {
-    for (const skill of item.skillFiles || []) {
-      const dest = path.join(item.dest, skill.name, 'SKILL.md');
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, `<!-- generated, edit source: skills/${skill.name}/SKILL.md -->\n${skill.content}`);
+  const projectRoot = item.dest.slice(0, item.dest.length - item.rel.length);
+  for (const skill of item.skillFiles || []) {
+    const rel = `${item.rel}/${skill.name}`;
+    const dest = path.join(item.dest, skill.name);
+    const target = path.relative(item.dest, path.join(projectRoot, item.linkTo, skill.name));
+    const current = lstat(dest);
+    if (current?.isSymbolicLink() && fs.readlinkSync(dest) === target) {
+      results.push({ path: rel, action: 'skip' });
+      continue;
     }
-    results.push({ path: item.rel, action: 'copy' });
+    if (current) {
+      results.push({ path: rel, action: 'skip', note: keptSkill(skill.name) });
+      continue;
+    }
+    if (dryRun) {
+      results.push({ path: rel, action: 'would-link' });
+      continue;
+    }
+    fs.mkdirSync(item.dest, { recursive: true });
+    try {
+      fs.symlinkSync(target, dest);
+      results.push({ path: rel, action: 'link' });
+    } catch {
+      fs.mkdirSync(dest, { recursive: true });
+      fs.writeFileSync(path.join(dest, 'SKILL.md'), generatedCopy(skill.content, `${item.linkTo}/${skill.name}/SKILL.md`));
+      results.push({ path: `${rel}/SKILL.md`, action: 'create' });
+    }
   }
+}
+
+// Older kits kept skills in a root skills/ folder and linked tool folders to it.
+// Move kit skills into the primary tool's folder. Never touch user skills.
+export function migrateRootSkills(dir, primary, { dryRun = false } = {}) {
+  const results = [];
+  const rootSkills = path.join(dir, 'skills');
+  for (const tool of TOOLS) {
+    const link = path.join(dir, skillRoot(tool));
+    const stat = lstat(link);
+    if (stat?.isSymbolicLink() && path.resolve(path.dirname(link), fs.readlinkSync(link)) === rootSkills) {
+      if (!dryRun) fs.unlinkSync(link);
+      results.push({ path: skillRoot(tool), action: dryRun ? 'would-unlink' : 'unlink', note: 'old link to skills/' });
+    }
+  }
+  const rootStat = lstat(rootSkills);
+  if (!rootStat?.isDirectory()) return results;
+  const canonical = skillRoot(primary);
+  const userSkills = [];
+  for (const name of fs.readdirSync(rootSkills).sort()) {
+    const file = path.join(rootSkills, name, 'SKILL.md');
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    if (!text.includes(MARKER)) {
+      userSkills.push(name);
+      continue;
+    }
+    const destDir = path.join(dir, canonical, name);
+    const destStat = lstat(destDir);
+    const oldLink = destStat?.isSymbolicLink() && path.resolve(path.dirname(destDir), fs.readlinkSync(destDir)) === path.join(rootSkills, name);
+    if (oldLink && !dryRun) fs.unlinkSync(destDir);
+    if (destStat && !oldLink) {
+      results.push({ path: `skills/${name}`, action: 'skip', note: `${canonical}/${name} already exists; root copy left in place` });
+      continue;
+    }
+    if (!dryRun) {
+      fs.mkdirSync(path.dirname(destDir), { recursive: true });
+      fs.renameSync(path.join(rootSkills, name), destDir);
+    }
+    results.push({ path: `${canonical}/${name}`, action: dryRun ? 'would-move' : 'move', note: `from skills/${name}` });
+  }
+  for (const tool of TOOLS) {
+    if (tool === primary) continue;
+    const toolRoot = path.join(dir, skillRoot(tool));
+    if (!lstat(toolRoot)?.isDirectory()) continue;
+    for (const name of fs.readdirSync(toolRoot)) {
+      const entry = path.join(toolRoot, name);
+      if (!lstat(entry)?.isSymbolicLink()) continue;
+      if (path.resolve(toolRoot, fs.readlinkSync(entry)) !== path.join(rootSkills, name)) continue;
+      if (fs.existsSync(entry)) continue;
+      if (!dryRun) fs.unlinkSync(entry);
+    }
+  }
+  if (!dryRun && fs.readdirSync(rootSkills).length === 0) {
+    fs.rmdirSync(rootSkills);
+    results.push({ path: 'skills', action: 'remove', note: 'empty after move' });
+  }
+  for (const name of userSkills) {
+    results.push({ path: `skills/${name}`, action: 'skip', note: `not a kit skill; left in place. Move it to ${canonical}/${name} if a tool should load it` });
+  }
+  return results;
 }
 
 function agentStep(tool) {
@@ -531,7 +568,7 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
   if (existing.length && !force && !dryRun && !yes && confirm) overwrite = Boolean(await confirm(existing));
   const results = [];
   for (const item of plan) {
-    if (item.symlink) {
+    if (item.linkTo) {
       linkSkills(item, results, { dryRun });
       continue;
     }
@@ -541,11 +578,10 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
       results.push({ path: item.rel, action: 'skip' });
       continue;
     }
-    if (exists && item.rel.startsWith('skills/') && item.rel.endsWith('/SKILL.md')) {
+    if (exists && item.skill) {
       const current = fs.readFileSync(item.dest, 'utf8');
-      const name = item.rel.split('/')[1];
       if (current !== item.content) {
-        results.push({ path: item.rel, action: 'skip', note: keptSkill(name) });
+        results.push({ path: item.rel, action: 'skip', note: keptSkill(item.skill) });
       } else {
         results.push({ path: item.rel, action: 'unchanged' });
       }

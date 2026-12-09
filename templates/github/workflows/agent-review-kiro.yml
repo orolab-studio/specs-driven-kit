@@ -78,7 +78,7 @@ jobs:
           curl -fsSL https://cli.kiro.dev/install -o "$install"
           bash "$install"
           export PATH="${HOME}/.local/bin:${PATH}"
-          kiro-cli chat --v3 --no-interactive --trust-tools=read_file,grep_search "DEEP: ${DEEP}. Read skills/reviewer/SKILL.md and follow it. If REVIEW.md exists at the repo root, read it and block on its rules too. When DEEP is 1, also review failure modes, auth, migrations, and the feature flag. Do not edit files or push."
+          kiro-cli chat --v3 --no-interactive --trust-tools=read_file,grep_search "DEEP: ${DEEP}. Read {{REVIEW_SKILL}} and follow it. If REVIEW.md exists at the repo root, read it and block on its rules too. When DEEP is 1, also review failure modes, auth, migrations, and the feature flag. Do not edit files or push."
       - name: record automatic run
         if: steps.gate.outputs.run == 'true' && steps.gate.outputs.mode == 'auto'
         env:
@@ -115,4 +115,4 @@ jobs:
           curl -fsSL https://cli.kiro.dev/install -o "$install"
           bash "$install"
           export PATH="${HOME}/.local/bin:${PATH}"
-          kiro-cli chat --v3 --no-interactive --trust-tools=read_file,grep_search "Read skills/reviewer/SKILL.md and follow it. If REVIEW.md exists at the repo root, read it and block on its rules too. Answer the comment. Do not edit files or push."
+          kiro-cli chat --v3 --no-interactive --trust-tools=read_file,grep_search "Read {{REVIEW_SKILL}} and follow it. If REVIEW.md exists at the repo root, read it and block on its rules too. Answer the comment. Do not edit files or push."

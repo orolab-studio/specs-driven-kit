@@ -25,7 +25,7 @@ export function detectTools(dir) {
   const tools = [];
   if (has(dir, '.claude') || has(dir, 'CLAUDE.md')) tools.push('claude');
   if (has(dir, '.cursor')) tools.push('cursor');
-  if (has(dir, '.codex') || has(dir, 'AGENTS.md')) tools.push('codex');
+  if (has(dir, '.codex') || has(dir, '.agents')) tools.push('codex');
   if (has(dir, '.kiro')) tools.push('kiro');
   return tools;
 }
@@ -54,6 +54,21 @@ export function detectStack(dir) {
     areas.push('mobile');
   }
   return { kinds, areas, scripts: pkg.scripts || {}, deps };
+}
+
+export function platformsFromAreas(areas) {
+  const set = new Set(areas);
+  const platforms = [];
+  if (set.has('web') && (set.has('backend') || set.has('db'))) platforms.push('fullstack');
+  else if (set.has('web')) platforms.push('frontend');
+  else if (set.has('backend') || set.has('db')) platforms.push('backend');
+  if (set.has('mobile')) platforms.push('mobile');
+  return platforms;
+}
+
+export function detectPlatforms(dir) {
+  const platforms = platformsFromAreas(detectStack(dir).areas);
+  return platforms.length ? platforms : ['fullstack'];
 }
 
 export function mutationSuggestion(stack) {
