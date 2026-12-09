@@ -1,6 +1,6 @@
 import { MODULES } from './modules.js';
 
-const BOOLEAN_FLAGS = new Set(['yes', 'force', 'dry-run', 'help', 'version', 'json', 'trace', 'prune', 'verbose', 'no-prune', 'exact']);
+const BOOLEAN_FLAGS = new Set(['yes', 'force', 'dry-run', 'help', 'version', 'json', 'trace', 'prune', 'verbose', 'no-prune', 'exact', 'hotfix']);
 
 // Each optional module gets --<id> and --no-<id>; a module with its own value flag (--mcp db|none) gets that instead of --<id>.
 for (const entry of MODULES) {
@@ -8,7 +8,7 @@ for (const entry of MODULES) {
   BOOLEAN_FLAGS.add(`no-${entry.id}`);
 }
 
-const VALUE_FLAGS = new Set(['tool', 'platform', 'with', 'without', 'decide', ...MODULES.filter((entry) => entry.flag).map((entry) => entry.flag.name), 'areas', 'dir', 'capability', 'module-paths', 'owner']);
+const VALUE_FLAGS = new Set(['tool', 'platform', 'with', 'without', 'decide', ...MODULES.filter((entry) => entry.flag).map((entry) => entry.flag.name), 'areas', 'dir', 'capability', 'module-paths', 'owner', 'files', 'req']);
 
 const MULTI_FLAGS = new Set(['capability']);
 

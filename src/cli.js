@@ -9,6 +9,7 @@ import { AREAS, LABELS, PLATFORMS, TOOLS, TOOL_LABELS, packageRoot } from './con
 import { MODULES, MODULE_IDS, applyModuleChange, enabledModules, moduleById, moduleFlags } from './modules.js';
 import { writeFeatureMap } from './feature-map.js';
 import { fillValues } from './fill.js';
+import { createFix, formatFix } from './fix.js';
 import { KeyReader, multiSelect } from './select.js';
 import { runDoctor } from './doctor.js';
 import { parseTools } from './layout.js';
@@ -38,6 +39,7 @@ const ALIASES = {
   phase: 'phase',
   draft: 'draft',
   change: 'change',
+  fix: 'fix',
   validate: 'validate',
   apply: 'apply',
   archive: 'archive',
@@ -54,6 +56,7 @@ function helpText() {
     'bash scripts/sdk modules | add <id> | remove <id>   List, add, or remove optional modules (mcp, devcontainer). Off by default.',
     'bash scripts/sdk audit [--json]   List what the repo has against what the kit adds, and files that do the same job.',
     'bash scripts/sdk decide ID=keep-theirs|replace|keep-both ...   Record the owner\'s choice for an overlap.',
+    'bash scripts/sdk fix "<bug>" [--files a,b] [--req REQ-x] [--hotfix]   Find the requirement a bug came from and open a tier-0 fix change.',
     'bash scripts/sdk fill KEY=VALUE ...   Fill blank values only (used by /sdk:init).',
     '',
     'In the agent chat, type /sdk',
@@ -406,7 +409,9 @@ export async function main(argv, io = {}) {
     if (!normalized) {
       throw new UsageError(`Unknown command: ${command}\nDid you mean: sdk ${suggestCommand(command)}`);
     }
-    const { dir, positionals: rest } = resolveWorkdir(flags, positionals.slice(1), cwd);
+    // A bug description may contain "/" or start with "."; it is never a directory.
+    const { dir, positionals: rest } =
+      normalized === 'fix' ? { dir: path.resolve(cwd, flags.dir || '.'), positionals: positionals.slice(1) } : resolveWorkdir(flags, positionals.slice(1), cwd);
     const id = rest[0];
 
     if (normalized === 'setup') return await setup({ flags, dir, stdout, stderr, isTTY, stdin: io.stdin || stdin });
@@ -557,6 +562,17 @@ export async function main(argv, io = {}) {
       if (!id) throw new UsageError('Missing id. Example: specs-driven-kit change add-health --capability health');
       const created = createChange(dir, id, flags.capability || []);
       emit(stdout, flags, created, `created ${created.id}`);
+      return 0;
+    }
+
+    if (normalized === 'fix') {
+      const result = createFix(dir, rest.join(' '), {
+        req: flags.req,
+        files: flags.files ? flags.files.split(',').map((file) => file.trim()) : [],
+        hotfix: Boolean(flags.hotfix),
+        dryRun: Boolean(flags['dry-run']),
+      });
+      emit(stdout, flags, { ok: true, ...result, lines: undefined }, formatFix(result));
       return 0;
     }
 

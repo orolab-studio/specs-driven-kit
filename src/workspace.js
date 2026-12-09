@@ -159,7 +159,7 @@ function riskOf(proposal) {
   return match ? match[1] : '';
 }
 
-function isTestFile(rel) {
+export function isTestFile(rel) {
   const norm = rel.split(path.sep).join('/');
   return (
     /(^|\/)(tests?|__tests__)(\/|$)/.test(norm) ||
@@ -170,7 +170,7 @@ function isTestFile(rel) {
   );
 }
 
-function walkTestFiles(dir, found = [], root = dir) {
+export function walkTestFiles(dir, found = [], root = dir) {
   if (!fs.existsSync(dir)) return found;
   for (const name of fs.readdirSync(dir)) {
     if (name === '.git' || name === 'node_modules' || name === '.worktrees' || name === WORKSPACE) continue;

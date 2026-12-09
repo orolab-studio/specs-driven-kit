@@ -41,6 +41,7 @@ With the devcontainer module, `.devcontainer/` is committed. setup fills the ima
 | `/sdk:new <id> <goal>` | Write the plan, open a draft PR, stop |
 | `/sdk:code` | Write failing tests and stop; after `tests-approved`, implement |
 | `/sdk:check` | Gates (lint, test, secrets, AC↔test trace) and local review; update the PR |
+| `/sdk:fix <bug>` | Bug in a shipped feature: finds the origin requirement (top 3, one line each), opens a tier-0 fix change, then a failing repro test and a minimal fix |
 | `/sdk:done` | After merge: archive the change, update specs and the feature map |
 | `bash scripts/sdk check` | The same checks from a terminal |
 

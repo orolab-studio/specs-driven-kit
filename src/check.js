@@ -6,6 +6,7 @@ import { pendingOverlaps } from './overlaps.js';
 import { enabledModules, moduleChecks, moduleReadFiles } from './modules.js';
 import { CORE_SKILLS, DEFAULT_MODULES, LEGACY_SKILLS, MARKER, WORKSPACE } from './constants.js';
 import { featureMapDrift } from './feature-map.js';
+import { staleHotfixes } from './fix.js';
 import { mcpRel, ruleRel, skillPath, skillRoot } from './layout.js';
 import { commandRel } from './scaffold.js';
 import { boundarySuggestion, detectStack, mutationSuggestion } from './stack.js';
@@ -310,6 +311,9 @@ export function evaluate(dir) {
   const drift = featureMapDrift(dir);
   items.push(item('feature-map-drift', drift.length === 0, `${WORKSPACE}/feature-map.md`, drift[0] ? `missing ${drift[0]}` : ''));
 
+  for (const stale of staleHotfixes(dir)) {
+    items.push(item('hotfix-followup', true, `${WORKSPACE}/changes/${stale.id}/proposal.md`, `warn: hotfix ${stale.id} is over 1 day old with no follow-up spec. Set "Follow-up: <change-id>" in its proposal.`));
+  }
   const ok = items.every((entry) => entry.ok);
   return { ok, tool, items };
 }
