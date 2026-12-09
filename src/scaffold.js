@@ -134,7 +134,7 @@ if ! command -v npx >/dev/null 2>&1; then
   printf 'npx is not installed. Fix: install Node.js 18+.\\n' >&2
   exit 1
 fi
-if ! npx --yes "github:thiendev2109/specs-driven-kit#\${KIT_SHA}" "$@"; then
+if ! npx --yes "github:orolab-studio/specs-driven-kit#\${KIT_SHA}" "$@"; then
   code=$?
   printf 'Could not run specs-driven-kit@%s (exit %s). Check GitHub read access.\\n' "$KIT_SHA" "$code" >&2
   exit "$code"

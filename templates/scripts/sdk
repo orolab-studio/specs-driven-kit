@@ -1,3 +1,3 @@
 #!/usr/bin/env bash
 # Thin wrapper so `sdk` works in any repo after setup. Node 18+ is required.
-exec npx --yes github:thiendev2109/specs-driven-kit "$@"
+exec npx --yes github:orolab-studio/specs-driven-kit "$@"

@@ -144,14 +144,14 @@ test('owner, module dirs, commands.env, gitignore, and a pinned sdk wrapper', ()
   fs.writeFileSync(path.join(dir, 'src/index.ts'), 'export {}\n');
   fs.writeFileSync(path.join(dir, 'pyproject.toml'), '[project]\nname = "app"\n');
   fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n');
-  const setup = run(['init', '--yes', '--owner', 'thiendev2109', '--tool', 'codex', '--dir', dir], {
+  const setup = run(['init', '--yes', '--owner', 'orolab-studio', '--tool', 'codex', '--dir', dir], {
     env: { PATH: '/usr/bin:/bin' },
   });
   assert.equal(setup.status, 0, setup.stderr);
-  assert.match(fs.readFileSync(path.join(dir, '.github/CODEOWNERS'), 'utf8'), /@thiendev2109/);
+  assert.match(fs.readFileSync(path.join(dir, '.github/CODEOWNERS'), 'utf8'), /@orolab-studio/);
   assert.doesNotMatch(fs.readFileSync(path.join(dir, '.github/CODEOWNERS'), 'utf8'), /<OWNER_GITHUB>/);
-  assert.match(fs.readFileSync(path.join(dir, 'GOVERNANCE.md'), 'utf8'), /thiendev2109/);
-  assert.match(fs.readFileSync(path.join(dir, 'specs-driven/PLAYBOOK.md'), 'utf8'), /thiendev2109/);
+  assert.match(fs.readFileSync(path.join(dir, 'GOVERNANCE.md'), 'utf8'), /orolab-studio/);
+  assert.match(fs.readFileSync(path.join(dir, 'specs-driven/PLAYBOOK.md'), 'utf8'), /orolab-studio/);
   assert.match(fs.readFileSync(path.join(dir, 'specs-driven/config.yaml'), 'utf8'), /src/);
   assert.equal(fs.existsSync(path.join(dir, 'src/AGENTS.md')), true);
   assert.equal(fs.existsSync(path.join(dir, 'apps/web/AGENTS.md')), false);
@@ -165,7 +165,7 @@ test('owner, module dirs, commands.env, gitignore, and a pinned sdk wrapper', ()
   }
   const wrapper = fs.readFileSync(path.join(dir, 'scripts/sdk'), 'utf8');
   assert.match(wrapper, /KIT_SHA=[0-9a-f]{7,}/);
-  assert.match(wrapper, /github:thiendev2109\/specs-driven-kit#/);
+  assert.match(wrapper, /github:orolab-studio\/specs-driven-kit#/);
   assert.match(wrapper, /Could not run specs-driven-kit/);
   assert.match(fs.readFileSync(path.join(dir, '.codex/prompts/sdk-ask.md'), 'utf8'), /\/prompts:sdk-ask/);
   assert.match(fs.readFileSync(path.join(dir, '.codex/prompts/sdk-ask.md'), 'utf8'), /~\/\.codex\/prompts/);
