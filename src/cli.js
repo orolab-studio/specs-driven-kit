@@ -203,6 +203,10 @@ function summarize(results, verbose) {
   return lines.join('\n');
 }
 
+function kitVersion() {
+  return JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version;
+}
+
 async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
   const config = readConfig(dir);
   const savedTools = selectedTools(config);
@@ -228,9 +232,13 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     : config?.areas?.length
       ? platformsFromAreas(config.areas)
       : detectPlatforms(dir);
-  const interactive = isTTY && !flags.yes && !flags.json && (!tools || (!platforms && !flags.areas));
+  // On a terminal, ask whatever the flags did not answer. The modules question is asked even
+  // when --tool and --platform are given (saved modules are preselected); only a module flag
+  // (--mcp, --devcontainer, --with, --without, --no-<id>) or --yes/--json skips it.
+  const interactive = isTTY && !flags.yes && !flags.json && (!tools || (!platforms && !flags.areas) || !components);
+  const askedTools = interactive && !tools;
   if (interactive) {
-    stdout.write('specs-driven-kit setup\n');
+    stdout.write(`specs-driven-kit ${kitVersion()} setup\n`);
     const keys = new KeyReader(input);
     try {
       if (!tools) {
@@ -271,7 +279,7 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
       keys.close();
     }
   }
-  const exactTools = interactive || Boolean(flags.exact);
+  const exactTools = askedTools || Boolean(flags.exact);
   tools = tools || defaultTools;
   const areas = flags.areas && !platforms ? parseAreas(flags.areas) : areasFor(platforms || defaultPlatforms);
   if (!platforms && !flags.areas) platforms = defaultPlatforms;
@@ -386,8 +394,7 @@ export async function main(argv, io = {}) {
   try {
     const { flags, positionals } = parseArgs(argv);
     if (flags.version) {
-      const pkg = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
-      stdout.write(`${pkg.version}\n`);
+      stdout.write(`${kitVersion()}\n`);
       return 0;
     }
     if (flags.help || positionals[0] === 'help') {
