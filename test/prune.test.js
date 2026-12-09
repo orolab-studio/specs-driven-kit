@@ -167,7 +167,7 @@ test('.gitignore gets the machine-local entries once, keeps user lines, and foll
 
 test('devcontainer: image, install command, firewall hosts, and Claude Code come from the selection', () => {
   const dir = project({ 'package.json': '{"name":"web-app","dependencies":{"react":"18.0.0"}}\n', 'pnpm-lock.yaml': 'lockfileVersion: 9\n' });
-  sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend']);
+  sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend', '--devcontainer']);
   const dev = JSON.parse(read(dir, '.devcontainer/devcontainer.json'));
   assert.equal(dev.image, 'mcr.microsoft.com/devcontainers/javascript-node:22');
   assert.match(dev.postCreateCommand, /pnpm install/);
@@ -181,7 +181,7 @@ test('devcontainer: image, install command, firewall hosts, and Claude Code come
   assert.doesNotMatch(read(dir, 'specs-driven/PLAYBOOK.md'), /<CI_IMAGE>/);
 
   const npmProject = project();
-  sdk(npmProject, ['setup', '--yes', '--tool', 'cursor', '--platform', 'frontend']);
+  sdk(npmProject, ['setup', '--yes', '--tool', 'cursor', '--platform', 'frontend', '--devcontainer']);
   const npmDev = JSON.parse(read(npmProject, '.devcontainer/devcontainer.json'));
   assert.equal(npmDev.postCreateCommand, 'npm ci');
   assert.equal(npmDev.features, undefined);
@@ -190,7 +190,7 @@ test('devcontainer: image, install command, firewall hosts, and Claude Code come
 
 test('devcontainer: a Python project gets the Python image and registry, and unknown stacks keep placeholders for /sdk:init', () => {
   const py = project({ 'pyproject.toml': '[project]\nname = "api"\n', 'requirements.txt': 'flask\n' });
-  sdk(py, ['setup', '--yes', '--tool', 'codex', '--platform', 'backend']);
+  sdk(py, ['setup', '--yes', '--tool', 'codex', '--platform', 'backend', '--devcontainer']);
   const dev = JSON.parse(read(py, '.devcontainer/devcontainer.json'));
   assert.match(dev.image, /devcontainers\/python/);
   assert.equal(dev.postCreateCommand, 'pip install -r requirements.txt');
@@ -199,7 +199,7 @@ test('devcontainer: a Python project gets the Python image and registry, and unk
   assert.doesNotMatch(hosts, /registry\.npmjs\.org/);
 
   const empty = project({});
-  sdk(empty, ['setup', '--yes', '--tool', 'codex', '--platform', 'backend']);
+  sdk(empty, ['setup', '--yes', '--tool', 'codex', '--platform', 'backend', '--devcontainer']);
   assert.match(read(empty, '.devcontainer/devcontainer.json'), /<CI_IMAGE>/);
   const filled = spawnSync(process.execPath, [bin, 'fill', 'CI_IMAGE=mcr.microsoft.com/devcontainers/base:ubuntu', 'INSTALL_CMD=make setup', '--dir', empty], { encoding: 'utf8' });
   assert.equal(filled.status, 0, filled.stdout + filled.stderr);
@@ -208,9 +208,9 @@ test('devcontainer: a Python project gets the Python image and registry, and unk
 
 test('setup fills devcontainer placeholders left by an older kit without touching other text', () => {
   const dir = project();
-  sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend']);
+  sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend', '--devcontainer']);
   const file = path.join(dir, '.devcontainer/devcontainer.json');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('mcr.microsoft.com/devcontainers/javascript-node:22', '<CI_IMAGE>'));
-  sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend']);
+  sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend', '--devcontainer']);
   assert.match(fs.readFileSync(file, 'utf8'), /javascript-node:22/);
 });

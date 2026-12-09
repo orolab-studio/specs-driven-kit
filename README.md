@@ -14,7 +14,9 @@ Pick tools and platforms (↑/↓, Space, Enter). Then type `/sdk:init` in the a
 
 Only the tool and platform you pick are installed. Re-run setup with a different choice and the kit removes the files of what you dropped, but only files it wrote that you have not edited (`specs-driven/manifest.json` records their hashes). Edited files stay and are listed as `kept`. The summary line shows `N removed`. Flags: `--exact` makes `--tool` the full list (drops other tools), `--no-prune` skips removal, `--dry-run` lists what would go.
 
-`.devcontainer/` is committed. setup fills the image and install command from your stack and writes `firewall-allow.txt` for your registry and agent. Machine-local state (`.worktrees/`, `.env*`, `.local/`, `.sdk/`, `.npm-cache/`, `.pnpm-store/`, `.claude/settings.local.json`) is added to `.gitignore` without touching your own lines. How to run the container and turn on the firewall: `specs-driven/PLAYBOOK.md`.
+Optional modules are off by default: `mcp` (read-only database MCP server) and `devcontainer` (sandbox with an opt-in firewall). Pick them in the setup prompt, or later: `bash scripts/sdk add devcontainer`, `bash scripts/sdk remove mcp`, `bash scripts/sdk modules` to list. Flags: `--mcp db|none`, `--devcontainer` / `--no-devcontainer`, `--with mcp,devcontainer`, `--without …`. Re-running setup keeps the modules you added (`components:` in `specs-driven/config.yaml`).
+
+With the devcontainer module, `.devcontainer/` is committed. setup fills the image and install command from your stack and writes `firewall-allow.txt` for your registry and agent. Machine-local state (`.worktrees/`, `.env*`, `.local/`, `.sdk/`, `.npm-cache/`, `.pnpm-store/`, `.claude/settings.local.json`) is added to `.gitignore` without touching your own lines. How to run the container and turn on the firewall: `specs-driven/PLAYBOOK.md`.
 
 ## Audit before it writes
 

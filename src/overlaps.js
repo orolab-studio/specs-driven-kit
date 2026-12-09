@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MARKER } from './constants.js';
+import { readConfig } from './config.js';
 import { readCanonical } from './prune.js';
 
 // Things the repo may already have that do the same job as a kit file.
@@ -162,6 +163,7 @@ function overlapList(dir, decided) {
   if (dev.length) {
     add({
       id: 'devcontainer',
+      module: 'devcontainer',
       purpose: 'Dev container',
       kit: '.devcontainer/devcontainer.json',
       existing: dev,
@@ -202,9 +204,10 @@ function overlapList(dir, decided) {
   return list;
 }
 
-export function detectOverlaps(dir) {
+// Overlaps of an optional module only matter when that module is on.
+export function detectOverlaps(dir, components = readConfig(dir)?.components || []) {
   const decided = readCanonical(dir);
-  return overlapList(dir, decided).map((entry) => ({ ...entry, decision: decided[entry.id]?.choice || '' }));
+  return overlapList(dir, decided).filter((entry) => !entry.module || components.includes(entry.module)).map((entry) => ({ ...entry, decision: decided[entry.id]?.choice || '' }));
 }
 
 // Decided overlaps whose choice changes what setup writes or checks.
@@ -213,8 +216,8 @@ export function canonicalChoice(dir, id) {
   return entry && CHOICES.includes(entry.choice) ? entry : null;
 }
 
-export function decide(dir, pairs) {
-  const overlaps = new Map(detectOverlaps(dir).map((entry) => [entry.id, entry]));
+export function decide(dir, pairs, components) {
+  const overlaps = new Map(detectOverlaps(dir, components).map((entry) => [entry.id, entry]));
   const decisions = {};
   for (const pair of pairs) {
     const at = pair.indexOf('=');

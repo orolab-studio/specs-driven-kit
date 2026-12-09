@@ -6,6 +6,7 @@ import { UsageError, parseArgs } from './args.js';
 import { evaluate } from './check.js';
 import { readConfig, selectedTools } from './config.js';
 import { AREAS, LABELS, PLATFORMS, TOOLS, TOOL_LABELS, packageRoot } from './constants.js';
+import { MODULES, MODULE_IDS, applyModuleChange, enabledModules, moduleById, moduleFlags } from './modules.js';
 import { writeFeatureMap } from './feature-map.js';
 import { fillValues } from './fill.js';
 import { KeyReader, multiSelect } from './select.js';
@@ -24,6 +25,9 @@ import { applyChange, archiveChange, createChange, listChangeIds, validateChange
 const ALIASES = {
   setup: 'setup',
   audit: 'audit',
+  add: 'add',
+  remove: 'remove',
+  modules: 'modules',
   decide: 'decide',
   init: 'setup',
   fill: 'fill',
@@ -43,10 +47,11 @@ const ALIASES = {
 
 function helpText() {
   return [
-    'npx @orolab/specs-driven-kit@latest [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--force] [--verbose]',
+    'npx @orolab/specs-driven-kit@latest [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--mcp none|db] [--devcontainer|--no-devcontainer] [--with ids] [--without ids] [--force] [--verbose]',
     '  Install or update the kit in this project. Files of tools and platforms you did not select are removed when unedited.',
     '  --exact: use exactly the --tool list (drop other tools). --no-prune: keep files of unselected tools and platforms.',
     'bash scripts/sdk check   Check the repo, the plan, and the gates.',
+    'bash scripts/sdk modules | add <id> | remove <id>   List, add, or remove optional modules (mcp, devcontainer). Off by default.',
     'bash scripts/sdk audit [--json]   List what the repo has against what the kit adds, and files that do the same job.',
     'bash scripts/sdk decide ID=keep-theirs|replace|keep-both ...   Record the owner\'s choice for an overlap.',
     'bash scripts/sdk fill KEY=VALUE ...   Fill blank values only (used by /sdk:init).',
@@ -209,8 +214,8 @@ function summarize(results, verbose) {
 }
 
 // Interactive only: one question per undecided overlap, default is the proposal.
-async function askOverlapDecisions(dir, stdout) {
-  const pending = detectOverlaps(dir).filter((entry) => entry.needsDecision && !entry.decision);
+async function askOverlapDecisions(dir, stdout, components) {
+  const pending = detectOverlaps(dir, components).filter((entry) => entry.needsDecision && !entry.decision);
   const decisions = {};
   for (const entry of pending) {
     stdout.write(`\n${entry.purpose}: you already have ${entry.existing.join(', ')}\n  kit: ${entry.kit}\n  ${entry.reason}\n`);
@@ -219,7 +224,7 @@ async function askOverlapDecisions(dir, stdout) {
       stdout.write(`  Not a choice; leaving ${entry.id} undecided.\n`);
       continue;
     }
-    Object.assign(decisions, decide(dir, [`${entry.id}=${answer}`]));
+    Object.assign(decisions, decide(dir, [`${entry.id}=${answer}`], components));
   }
   if (Object.keys(decisions).length) recordCanonical(dir, decisions);
 }
@@ -236,6 +241,13 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     throw new UsageError(error.message);
   }
   platforms = flags.platform ? parsePlatforms(flags.platform) : null;
+  let change;
+  try {
+    change = moduleFlags(flags);
+  } catch (error) {
+    throw new UsageError(error.message);
+  }
+  let components = change.given ? applyModuleChange(enabledModules(config), change) : null;
   const defaultTools = savedTools.length ? savedTools : detectedTools.length ? detectedTools : ['claude'];
   const defaultPlatforms = config?.platforms?.length
     ? config.platforms
@@ -269,6 +281,18 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
         });
         if (!platforms) return abort(stderr);
       }
+      if (!components) {
+        // Optional modules: nothing is selected by default. Enter with none picked is fine.
+        components = await multiSelect({
+          title: 'Optional modules (none by default)',
+          options: MODULES.map((entry) => ({ value: entry.id, label: entry.label })),
+          selected: enabledModules(config),
+          keys,
+          output: stdout,
+          allowEmpty: true,
+        });
+        if (!components) return abort(stderr);
+      }
     } finally {
       keys.close();
     }
@@ -290,8 +314,9 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     modules: parseModulePaths(flags['module-paths']),
     owner: flags.owner || detectOwner(dir),
     force: Boolean(flags.force),
+    components: components || enabledModules(config),
   };
-  if (interactive && !dryRun) await askOverlapDecisions(dir, stdout);
+  if (interactive && !dryRun) await askOverlapDecisions(dir, stdout, planOptions.components);
   const planResult = planInit(dir, planOptions);
   const { plan, hint, config: planned } = planResult;
   // Outdated kit files that nobody edited are updated in place.
@@ -311,6 +336,7 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
             tools: [primary, ...TOOLS.filter((name) => name !== primary)],
             exactTools: true,
             areas: Object.keys(AREAS),
+            components: MODULE_IDS,
             platforms: planned.platforms || [],
             modules: planned.modules,
             owner: planned.owner,
@@ -387,6 +413,22 @@ export async function main(argv, io = {}) {
 
     if (normalized === 'setup') return await setup({ flags, dir, stdout, stderr, isTTY, stdin: io.stdin || stdin });
 
+    if (normalized === 'add' || normalized === 'remove') {
+      if (!rest.length) throw new UsageError(`usage: sdk ${normalized} <${MODULE_IDS.join('|')}> ...`);
+      for (const name of rest) if (!moduleById(name)) throw new UsageError(`Unknown module: ${name}. Available: ${MODULE_IDS.join(', ')}. List: sdk modules`);
+      if (!readConfig(dir)) throw new UsageError('No specs-driven/config.yaml. Run setup first.');
+      // Same path as setup, with the saved selection plus or minus these modules. remove keeps edited files.
+      const key = normalized === 'add' ? 'with' : 'without';
+      return await setup({ flags: { ...flags, yes: true, [key]: rest.join(',') }, dir, stdout, stderr, isTTY: false, stdin: io.stdin || stdin });
+    }
+
+    if (normalized === 'modules') {
+      const enabled = enabledModules(readConfig(dir));
+      const list = MODULES.map((entry) => ({ id: entry.id, on: enabled.includes(entry.id), label: entry.label, description: entry.description, files: entry.touches }));
+      emit(stdout, flags, { ok: true, modules: list }, list.map((entry) => `${entry.on ? '[on] ' : '[off]'} ${entry.id}  ${entry.label}\n      ${entry.description}\n      files: ${entry.files.join(', ')}\n      ${entry.on ? `remove: bash scripts/sdk remove ${entry.id}` : `add: bash scripts/sdk add ${entry.id}`}`).join('\n'));
+      return 0;
+    }
+
     if (normalized === 'audit') {
       const config = readConfig(dir);
       const tools = flags.tool ? parseTools(flags.tool) : selectedTools(config).length ? selectedTools(config) : detectTools(dir).length ? detectTools(dir) : ['claude'];
@@ -399,6 +441,7 @@ export async function main(argv, io = {}) {
         areas: areasFor(platforms),
         exactAreas: true,
         owner: config?.owner || '<OWNER>',
+        components: applyModuleChange(enabledModules(config), moduleFlags(flags)),
       });
       if (flags.json) stdout.write(`${JSON.stringify(report, null, 2)}\n`);
       else stdout.write(formatAudit(report));
