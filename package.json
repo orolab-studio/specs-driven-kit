@@ -1,8 +1,7 @@
 {
-  "name": "specs-driven-kit",
+  "name": "@orolab/specs-driven-kit",
   "version": "0.1.0",
-  "private": true,
-  "description": "Stack-agnostic specs-driven starter kit for AI-driven development levels 1-8. Not published to npm.",
+  "description": "Stack-agnostic specs-driven starter kit for AI-driven development levels 1-8.",
   "type": "module",
   "bin": {
     "specs-driven-kit": "./bin/specs-driven-kit.js",
@@ -24,7 +23,14 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/orolab-studio/specs-driven-kit.git"
+    "url": "git+https://github.com/orolab-studio/specs-driven-kit.git"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "homepage": "https://github.com/orolab-studio/specs-driven-kit#readme",
+  "bugs": {
+    "url": "https://github.com/orolab-studio/specs-driven-kit/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
 }

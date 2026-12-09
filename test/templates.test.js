@@ -22,10 +22,11 @@ test('tool files are generated from one instruction body', () => {
   assert.equal(fs.existsSync(path.join(root, 'templates/docs')), false);
 });
 
-test('package is specs-driven-kit and is not published', () => {
+test('package is @orolab/specs-driven-kit and publishes publicly', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.name, 'specs-driven-kit');
-  assert.equal(pkg.private, true);
+  assert.equal(pkg.name, '@orolab/specs-driven-kit');
+  assert.notEqual(pkg.private, true);
+  assert.equal(pkg.publishConfig.access, 'public');
   assert.equal(pkg.bin['specs-driven-kit'], './bin/specs-driven-kit.js');
   assert.equal(pkg.bin.sdk, './bin/specs-driven-kit.js');
   assert.deepEqual(pkg.dependencies, undefined);

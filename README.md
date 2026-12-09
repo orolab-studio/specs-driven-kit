@@ -2,13 +2,15 @@
 
 Stack-agnostic kit for web, API, database, and mobile. One `setup` installs levels L1–L8. Drive the work from the agent chat.
 
-Not published to npm. Node 18+, no dependencies. The machine needs git and network access to GitHub to fetch the kit.
+Node 18+, no dependencies. Installing from npm does not need git access to GitHub.
 
 ```bash
-npx --yes github:orolab-studio/specs-driven-kit setup --yes
+npx --yes @orolab/specs-driven-kit setup --yes
 ```
 
-After that, `bash scripts/sdk` is the same CLI, pinned to the kit SHA recorded at setup. Optional: `alias sdk='bash scripts/sdk'`.
+From GitHub instead: `npx --yes github:orolab-studio/specs-driven-kit setup --yes`.
+
+After that, `bash scripts/sdk` is the same CLI. It is pinned to the kit commit recorded at setup when setup ran from a git checkout, or to the npm version when setup ran from the npm package. Optional: `alias sdk='bash scripts/sdk'`.
 
 ## Slash commands
 

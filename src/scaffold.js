@@ -119,11 +119,45 @@ function fillCommands(text, envText) {
 }
 
 export function kitSha() {
+  // Only trust git when the kit folder is itself the repository root. An npm
+  // install sits in node_modules or the npx cache, which may be inside the
+  // user's own repository, and that repository's HEAD is not a kit commit.
+  const top = spawnSync('git', ['-C', packageRoot, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  if (top.status !== 0) return '';
+  try {
+    if (fs.realpathSync(top.stdout.trim()) !== fs.realpathSync(packageRoot)) return '';
+  } catch {
+    return '';
+  }
   const result = spawnSync('git', ['-C', packageRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
   return result.status === 0 ? result.stdout.trim() : '';
 }
 
+export function kitVersion() {
+  return JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version;
+}
+
 function sdkWrapper(sha) {
+  // A git checkout of the kit pins the exact commit from GitHub. A copy
+  // installed from npm has no git history, so it pins the npm version instead.
+  if (!sha) {
+    return `#!/usr/bin/env bash
+KIT_VERSION=${kitVersion()}
+if [[ -z "$KIT_VERSION" ]]; then
+  printf 'specs-driven-kit version is not recorded. Fix: sdk setup\\n' >&2
+  exit 1
+fi
+if ! command -v npx >/dev/null 2>&1; then
+  printf 'npx is not installed. Fix: install Node.js 18+.\\n' >&2
+  exit 1
+fi
+if ! npx --yes "@orolab/specs-driven-kit@\${KIT_VERSION}" "$@"; then
+  code=$?
+  printf 'Could not run @orolab/specs-driven-kit@%s (exit %s). Check network and npm registry access.\\n' "$KIT_VERSION" "$code" >&2
+  exit "$code"
+fi
+`;
+  }
   return `#!/usr/bin/env bash
 KIT_SHA=${sha}
 if [[ -z "$KIT_SHA" ]]; then
