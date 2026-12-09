@@ -100,6 +100,8 @@ Generated for the primary tool. Actions are pinned to commit SHAs.
 
 `agent-ready` permissions: `contents: write` so the agent can push its own branch, `pull-requests: write`, `issues: write`. Claude and Codex also get `id-token: write` for the OIDC exchange. Review jobs are read-only except `pull-requests: write`.
 
+Automatic review runs on each non-draft open, update, and ready event, at most `review.maxAutoRuns` times (default 3). Re-run with the `<tool>-review` label (`claude-review` for Claude), `@claude review` from a writer, or Actions → agent-review → Run workflow (`pr_number`). Setup creates that label when `gh` is logged in.
+
 Codex prompts live in `.codex/prompts`. If the project does not load them, copy them to `~/.codex/prompts`. Kiro reads `.kiro/prompts` and `.kiro/steering/sdk.md`.
 
 ## Sandbox

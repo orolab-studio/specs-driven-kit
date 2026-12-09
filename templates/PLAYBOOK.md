@@ -80,7 +80,7 @@ Open the PR as a draft from the first commit. Review in batches, not line by lin
 
 Labeling an issue `agent-ready` starts `.github/workflows/agent-ready.yml`. A pull request label does the same. The sender must have write or admin (`GET /repos/{owner}/{repo}/collaborators/{username}/permission`); bots are refused. At most 5 open PRs may carry that label [estimate]. Claude uses `--max-turns 20` and `--max-budget-usd 5`, and the job retries twice (`MAX_RETRIES=2`). `contents: write` stays so checkout can persist credentials and the agent can push its own branch. Logs stay on the job. The agent does not merge.
 
-`.github/workflows/agent-review.yml` reviews every non-draft PR before a human does. It follows `reviewer/SKILL.md` and does not edit or push. Setup writes the workflow for the primary tool.
+`.github/workflows/agent-review.yml` reviews every non-draft PR on open, update, and ready, up to `review.maxAutoRuns` (default 3). Each automatic run posts `<!-- sdk-review-run -->`. After the cap, re-run with the `<tool>-review` label, `@<tool> review` from a writer, or Actions → agent-review → Run workflow (`pr_number`). Those do not count. Setup creates the label when `gh` is logged in.
 
 Claude uses `anthropics/claude-code-action` pinned to a commit SHA and `CLAUDE_CODE_OAUTH_TOKEN`. OIDC uses `anthropic_federation_rule_id`, `anthropic_organization_id`, and `anthropic_service_account_id` instead of that token. Codex uses `openai/codex-action` pinned to a SHA and `OPENAI_API_KEY`, or `github-oidc: true` with `identity-provider-id` and `service-account-id`. Cursor runs `agent -p` with `CURSOR_API_KEY` (`cursor-agent` on older installs) and has no OIDC. Kiro runs `kiro-cli chat --v3 --no-interactive` with `KIRO_API_KEY` and has no OIDC.
 

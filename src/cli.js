@@ -105,6 +105,20 @@ function formatCheck(result) {
   return lines.join('\n');
 }
 
+function ensureReviewLabel(dir, tool, { isTTY, stdout }) {
+  const name = `${tool}-review`;
+  const auth = spawnSync('gh', ['auth', 'status'], { cwd: dir, encoding: 'utf8', timeout: 5000 });
+  if (auth.status !== 0) {
+    if (isTTY) stdout.write(`Create the ${name} label on GitHub, or run gh auth login and setup again.\n`);
+    return;
+  }
+  spawnSync(
+    'gh',
+    ['label', 'create', name, '--color', '5319E7', '--description', 'Run an extra agent review', '--force'],
+    { cwd: dir, encoding: 'utf8', timeout: 8000 },
+  );
+}
+
 function detectOwner(dir) {
   const gh = spawnSync('gh', ['api', 'user', '--jq', '.login'], { cwd: dir, encoding: 'utf8', timeout: 4000 });
   const login = (gh.stdout || '').trim();
@@ -232,6 +246,7 @@ export async function main(argv, io = {}) {
           const answer = await ask('Apply the GitHub ruleset now? [y/N] ');
           if (/^y(es)?$/i.test(answer)) stdout.write(`${applyRuleset(dir)}\n`);
         }
+        ensureReviewLabel(dir, tool, { isTTY, stdout });
       }
       return 0;
     }

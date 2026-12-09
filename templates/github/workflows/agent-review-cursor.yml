@@ -1,29 +1,66 @@
 # Read-only PR review for Cursor. The CLI binary is `agent` (cursor-agent on older installs).
 # Secret: CURSOR_API_KEY. Cursor has no headless OIDC, so this job does not request an OIDC token.
+# issues: read counts <!-- sdk-review-run --> comments.
 name: agent-review
 on:
   pull_request:
-    types: [opened, synchronize, ready_for_review]
+    types: [opened, synchronize, ready_for_review, labeled]
   issue_comment:
     types: [created]
   pull_request_review_comment:
     types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number
+        required: true
+        type: string
 concurrency:
-  group: agent-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: agent-review-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
   cancel-in-progress: true
 jobs:
   review:
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    if: >-
+      (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.pull_request.draft == false) ||
+      (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'cursor-review') ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@cursor review')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@cursor review')) ||
+      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
+      issues: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 1
+      - name: review gate
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          LABEL_NAME: ${{ github.event.label.name }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          SENDER: ${{ github.event.comment.user.login || github.event.sender.login }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+          REVIEW_LABEL: cursor-review
+          MENTION: cursor
+        run: bash scripts/review-cap.sh
+      - name: checkout pull request
+        if: steps.gate.outputs.run == 'true' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+        run: |
+          sha="$(gh pr view "$PR" --json headRefOid --jq .headRefOid)"
+          git fetch --depth 1 origin "$sha"
+          git checkout "$sha"
       - name: review depth
         id: depth
+        if: steps.gate.outputs.run == 'true'
         run: |
           deep=0
           if grep -R -h -E '^Risk:[[:space:]]*high' specs-driven/changes --exclude-dir=archive >/dev/null 2>&1; then
@@ -31,6 +68,7 @@ jobs:
           fi
           echo "deep=$deep" >> "$GITHUB_OUTPUT"
       - name: cursor review
+        if: steps.gate.outputs.run == 'true'
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           DEEP: ${{ steps.depth.outputs.deep }}
@@ -45,10 +83,25 @@ jobs:
             cli=cursor-agent
           fi
           "$cli" -p --output-format text "DEEP: ${DEEP}. Read skills/reviewer/SKILL.md and follow it. When DEEP is 1, also review failure modes, auth, migrations, and the feature flag. Do not edit files or push."
+      - name: record automatic run
+        if: steps.gate.outputs.run == 'true' && steps.gate.outputs.mode == 'auto'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: pull_request
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+          REVIEW_LABEL: cursor-review
+          MENTION: cursor
+        run: bash scripts/review-cap.sh record
+      - name: remove cursor-review label
+        if: always() && github.event.action == 'labeled' && github.event.label.name == 'cursor-review'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr edit "$PR" --remove-label cursor-review
   mention:
     if: >-
-      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@cursor')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@cursor'))
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@cursor') && !contains(github.event.comment.body, '@cursor review')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@cursor') && !contains(github.event.comment.body, '@cursor review'))
     runs-on: ubuntu-latest
     permissions:
       contents: read

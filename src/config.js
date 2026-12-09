@@ -39,6 +39,11 @@ export function parseConfig(text) {
       section = 'modules';
       continue;
     }
+    if (raw.trim() === 'review:') {
+      section = 'review';
+      config.review = {};
+      continue;
+    }
     if (section === 'areas' && raw.trim().startsWith('- ')) {
       config.areas.push(unquote(raw.trim().slice(2)));
       continue;
@@ -56,6 +61,14 @@ export function parseConfig(text) {
       if (match) config.modules[match[1]] = unquote(match[2]);
       continue;
     }
+    if (section === 'review' && raw.startsWith('  ') && !raw.trim().startsWith('- ')) {
+      const match = raw.trim().match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+      if (match) {
+        const value = unquote(match[2]);
+        config.review[match[1]] = /^[0-9]+$/.test(value) ? Number(value) : value;
+      }
+      continue;
+    }
     section = null;
     const match = raw.trim().match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
     if (!match) continue;
@@ -67,12 +80,13 @@ export function parseConfig(text) {
   return config;
 }
 
-const CONFIG_RESERVED = new Set(['schema', 'tool', 'tools', 'owner', 'owners', 'areas', 'modules', 'level']);
+const CONFIG_RESERVED = new Set(['schema', 'tool', 'tools', 'owner', 'owners', 'areas', 'modules', 'level', 'review']);
 
 export function writeConfig(config) {
   const extras = Object.entries(config).filter(
     ([key, value]) => !CONFIG_RESERVED.has(key) && (typeof value === 'string' || typeof value === 'number'),
   );
+  const maxAutoRuns = Number.isInteger(config.review?.maxAutoRuns) ? config.review.maxAutoRuns : 3;
   const lines = [
     'schema: level-up',
     `tool: ${config.tool}`,
@@ -84,6 +98,8 @@ export function writeConfig(config) {
     ...config.areas.map((area) => `  - ${area}`),
     'modules:',
     ...Object.entries(config.modules || {}).map(([key, value]) => `  ${key}: ${JSON.stringify(value)}`),
+    'review:',
+    `  maxAutoRuns: ${maxAutoRuns}`,
     ...extras.map(([key, value]) => `${key}: ${JSON.stringify(value)}`),
     '',
   ];

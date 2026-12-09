@@ -227,6 +227,7 @@ function mergeConfigText(existingText, incomingText) {
     if (typeof value === 'string' || typeof value === 'number') incoming[key] = value;
   }
   incoming.modules = { ...(existing.modules || {}), ...(incoming.modules || {}) };
+  if (Number.isInteger(existing.review?.maxAutoRuns)) incoming.review = { maxAutoRuns: existing.review.maxAutoRuns };
   if (existing.owner && !String(existing.owner).includes('<')) incoming.owner = existing.owner;
   const content = writeConfig(incoming);
   const same = newline(existingText) === newline(content);
@@ -335,7 +336,7 @@ export function planInit(dir, options) {
     ? path.join('.github', 'PULL_REQUEST_TEMPLATE', 'specs-driven.md')
     : prDefault;
   pushFile(plan, dir, prRel, readTemplate('github/pull_request_template.md'));
-  for (const script of ['guard.sh', 'ci-gates.sh', 'pre-commit.sh', 'notify.sh', 'worktree-new.sh', 'worktree-prune.sh']) {
+  for (const script of ['guard.sh', 'ci-gates.sh', 'pre-commit.sh', 'notify.sh', 'review-cap.sh', 'worktree-new.sh', 'worktree-prune.sh']) {
     pushFile(plan, dir, path.join('scripts', script), readTemplate(path.join('scripts', script)));
   }
   pushFile(plan, dir, path.join('scripts', 'sdk'), sdkWrapper(sha), { executable: true });
