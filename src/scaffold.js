@@ -6,6 +6,7 @@ import { parseConfig, readConfig, writeConfig } from './config.js';
 import { AREA_SKILLS, AREAS, COMMANDS, CORE_SKILLS, MARKER, TOOLS, packageRoot } from './constants.js';
 import { detectDevcontainer, renderDevcontainer, renderFirewallAllow } from './devcontainer.js';
 import { renderFeatureMap } from './feature-map.js';
+import { readCanonical } from './prune.js';
 import { claudePointer, invocationHint, kiroPointer, mcpRel, ruleRel, skillPath, skillRoot, wrapInstruction, wrapRule } from './layout.js';
 import { detectModules, detectStack, platformsFromAreas, renderCommandsEnv } from './stack.js';
 
@@ -64,6 +65,8 @@ function pushFile(plan, dir, rel, content, extra = {}) {
     executable: Boolean(extra.executable),
     keep: Boolean(extra.keep),
     skill: extra.skill || '',
+    refresh: false,
+    backup: false,
   });
 }
 
@@ -308,6 +311,43 @@ function ciWorkflowRel(dir) {
   return alt;
 }
 
+// Files that stand in for each overlap id in the plan.
+const OVERLAP_RELS = {
+  ci: ['.github/workflows/ci.yml', '.github/workflows/specs-driven-ci.yml'],
+  hooks: ['.githooks/pre-commit', '.githooks/pre-push', 'lefthook.yml'],
+  devcontainer: ['.devcontainer/devcontainer.json'],
+  codeowners: ['.github/CODEOWNERS'],
+};
+
+// The user's recorded decisions (specs-driven/manifest.json) change the plan:
+// keep-theirs drops the kit file, replace overwrites it after a backup.
+function applyDecisions(dir, plan, prRel) {
+  const decisions = readCanonical(dir);
+  let next = plan;
+  for (const [id, entry] of Object.entries(decisions)) {
+    const rels = id === 'pr-template' ? [prRel.split(path.sep).join('/'), '.github/PULL_REQUEST_TEMPLATE.md'] : OVERLAP_RELS[id];
+    if (!rels) continue;
+    if (entry.choice === 'keep-theirs') {
+      next = next.filter((item) => !rels.includes(item.rel));
+    } else if (entry.choice === 'replace') {
+      for (const item of next) {
+        if (!rels.includes(item.rel)) continue;
+        item.refresh = true;
+        item.backup = true;
+        if (id === 'ci') {
+          item.rel = '.github/workflows/ci.yml';
+          item.dest = path.join(dir, item.rel);
+        }
+        if (id === 'pr-template') {
+          item.rel = '.github/PULL_REQUEST_TEMPLATE.md';
+          item.dest = path.join(dir, item.rel);
+        }
+      }
+    }
+  }
+  return next;
+}
+
 export function planInit(dir, options) {
   const existing = readConfig(dir);
   const requested = options.tools || [options.tool];
@@ -451,7 +491,7 @@ export function planInit(dir, options) {
     });
   }
   pushFile(plan, dir, '.gitignore', gitignoreLines(tools).join('\n'), { merge: 'gitignore' });
-  return { plan, config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
+  return { plan: applyDecisions(dir, plan, prRel), config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
 }
 
 function keptSkill(name) {
@@ -590,7 +630,23 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
       continue;
     }
     const exists = fs.existsSync(item.dest);
-    const writeOver = overwrite || item.always;
+    const writeOver = overwrite || item.always || item.refresh;
+    if (item.refresh && !item.merge && !item.keep && exists) {
+      const current = fs.readFileSync(item.dest, 'utf8');
+      if (current === item.content) {
+        results.push({ path: item.rel, action: 'unchanged' });
+        continue;
+      }
+      if (dryRun) {
+        results.push({ path: item.rel, action: 'would-update', note: item.backup ? 'replaces yours; backup kept' : 'kit file updated in place' });
+        continue;
+      }
+      if (item.backup) fs.writeFileSync(`${item.dest}.sdk-backup`, current);
+      fs.writeFileSync(item.dest, item.content);
+      if (item.dest.endsWith('.sh') || item.executable) fs.chmodSync(item.dest, 0o755);
+      results.push({ path: item.rel, action: 'update', note: item.backup ? `replaced yours; backup at ${item.rel}.sdk-backup` : 'outdated kit file updated in place' });
+      continue;
+    }
     if (item.keep && exists) {
       results.push({ path: item.rel, action: 'skip' });
       continue;

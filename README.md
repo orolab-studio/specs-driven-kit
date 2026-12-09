@@ -16,6 +16,10 @@ Only the tool and platform you pick are installed. Re-run setup with a different
 
 `.devcontainer/` is committed. setup fills the image and install command from your stack and writes `firewall-allow.txt` for your registry and agent. Machine-local state (`.worktrees/`, `.env*`, `.local/`, `.sdk/`, `.npm-cache/`, `.pnpm-store/`, `.claude/settings.local.json`) is added to `.gitignore` without touching your own lines. How to run the container and turn on the firewall: `specs-driven/PLAYBOOK.md`.
 
+## Audit before it writes
+
+`bash scripts/sdk audit` (or `npx @orolab/specs-driven-kit@latest audit`, add `--json` for machines) is read-only. It lists every kit file as present, missing, outdated (written by an older kit and not edited: setup updates it in place), partial (edited or merged), or conflicting (your own file at a kit path), and finds files in your repo that do the same job as a kit file: `CLAUDE.md` / `AGENTS.md` / `.cursorrules`, the PR template, an existing CI workflow, husky / lefthook / pre-commit versus `.githooks`, `CONTRIBUTING.md`, `.devcontainer`, `CODEOWNERS`, lint config. Each gets a proposal (`keep-theirs`, `replace` or `keep-both`) with a one-line reason. Nothing changes until the owner confirms: `bash scripts/sdk decide ci=keep-theirs hooks=keep-theirs`. The choice is stored in `specs-driven/manifest.json`; later setup runs skip the kit file and `sdk check` checks your file instead. `replace` keeps a `.sdk-backup` copy. `/sdk:init` runs the audit first and shows you the plan.
+
 | Option | Use |
 | --- | --- |
 | `--tool claude,cursor,codex,kiro` | Skip the tool question (CI, scripts). The first is primary and holds the skills |

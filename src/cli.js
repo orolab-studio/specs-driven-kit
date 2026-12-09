@@ -14,13 +14,17 @@ import { parseTools } from './layout.js';
 import { openDraft } from './github.js';
 import { applyPlan, installGitHooks, linkCodexPrompts, migrateRootSkills, parseAreas, parseModulePaths, planInit } from './scaffold.js';
 import { detectDevcontainer, fillDevcontainerPlaceholders } from './devcontainer.js';
-import { pruneUnselected, recordManifest } from './prune.js';
+import { pruneUnselected, readCanonical, recordCanonical, recordManifest } from './prune.js';
+import { auditRepo, formatAudit, moveReplacedFiles, outdatedPaths } from './audit.js';
+import { CHOICES, decide, detectOverlaps } from './overlaps.js';
 import { detectPlatforms, detectTools, platformsFromAreas } from './stack.js';
 import { renderStatus } from './status.js';
 import { applyChange, archiveChange, createChange, listChangeIds, validateChange, validateWorkspace } from './workspace.js';
 
 const ALIASES = {
   setup: 'setup',
+  audit: 'audit',
+  decide: 'decide',
   init: 'setup',
   fill: 'fill',
   map: 'map',
@@ -43,6 +47,8 @@ function helpText() {
     '  Install or update the kit in this project. Files of tools and platforms you did not select are removed when unedited.',
     '  --exact: use exactly the --tool list (drop other tools). --no-prune: keep files of unselected tools and platforms.',
     'bash scripts/sdk check   Check the repo, the plan, and the gates.',
+    'bash scripts/sdk audit [--json]   List what the repo has against what the kit adds, and files that do the same job.',
+    'bash scripts/sdk decide ID=keep-theirs|replace|keep-both ...   Record the owner\'s choice for an overlap.',
     'bash scripts/sdk fill KEY=VALUE ...   Fill blank values only (used by /sdk:init).',
     '',
     'In the agent chat, type /sdk',
@@ -202,6 +208,22 @@ function summarize(results, verbose) {
   return lines.join('\n');
 }
 
+// Interactive only: one question per undecided overlap, default is the proposal.
+async function askOverlapDecisions(dir, stdout) {
+  const pending = detectOverlaps(dir).filter((entry) => entry.needsDecision && !entry.decision);
+  const decisions = {};
+  for (const entry of pending) {
+    stdout.write(`\n${entry.purpose}: you already have ${entry.existing.join(', ')}\n  kit: ${entry.kit}\n  ${entry.reason}\n`);
+    const answer = (await ask(`  keep-theirs / replace / keep-both [${entry.recommend}]: `)) || entry.recommend;
+    if (!CHOICES.includes(answer)) {
+      stdout.write(`  Not a choice; leaving ${entry.id} undecided.\n`);
+      continue;
+    }
+    Object.assign(decisions, decide(dir, [`${entry.id}=${answer}`]));
+  }
+  if (Object.keys(decisions).length) recordCanonical(dir, decisions);
+}
+
 async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
   const config = readConfig(dir);
   const savedTools = selectedTools(config);
@@ -269,7 +291,13 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     owner: flags.owner || detectOwner(dir),
     force: Boolean(flags.force),
   };
-  const { plan, hint, config: planned } = planInit(dir, planOptions);
+  if (interactive && !dryRun) await askOverlapDecisions(dir, stdout);
+  const planResult = planInit(dir, planOptions);
+  const { plan, hint, config: planned } = planResult;
+  // Outdated kit files that nobody edited are updated in place.
+  const audited = await auditRepo(dir, planOptions, planResult);
+  const outdated = outdatedPaths(audited);
+  for (const item of plan) if (outdated.has(item.rel)) item.refresh = true;
   // The selection is final here: drop kit files of tools and platforms that are not in it.
   const pruned = flags['no-prune']
     ? []
@@ -289,18 +317,22 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
           }).plan,
         { dryRun },
       );
-  const results = [...migrated, ...pruned, ...(await applyPlan(plan, { force: Boolean(flags.force), dryRun }))];
+  const replaced = moveReplacedFiles(dir, readCanonical(dir), { dryRun });
+  const results = [...migrated, ...pruned, ...replaced, ...(await applyPlan(plan, { force: Boolean(flags.force), dryRun }))];
   if (!dryRun) {
     fillOwner(dir, readConfig(dir)?.owner);
     fillDevcontainerPlaceholders(dir, detectDevcontainer(dir, { platforms: planned.platforms || platformsFromAreas(areas), tools: planned.tools }));
     recordManifest(dir, plan);
   }
-  const hookNote = installGitHooks(dir, { dryRun });
+  const hookNote = readCanonical(dir).hooks?.choice === 'keep-theirs' ? 'Git hooks: yours are canonical (hooks=keep-theirs). Call scripts/pre-commit.sh and scripts/ci-gates.sh test from them.' : installGitHooks(dir, { dryRun });
   if (flags.json) {
     emit(stdout, flags, { ok: true, tool, hint, hooks: hookNote, results }, '');
     return 0;
   }
   stdout.write(`${summarize(results, Boolean(flags.verbose))}\n${hookNote}\n`);
+  if (audited.undecided.length) {
+    stdout.write(`Overlap: ${audited.undecided.length} existing file group(s) do the same job as kit files (${audited.undecided.join(', ')}). Nothing of yours was changed. Review: bash scripts/sdk audit\n`);
+  }
   if (dryRun) return 0;
   const selected = selectedTools(readConfig(dir));
   await runDoctor({ tool: selected[0], tools: selected, stdout, stderr, isTTY: false, env: process.env, dir });
@@ -354,6 +386,31 @@ export async function main(argv, io = {}) {
     const id = rest[0];
 
     if (normalized === 'setup') return await setup({ flags, dir, stdout, stderr, isTTY, stdin: io.stdin || stdin });
+
+    if (normalized === 'audit') {
+      const config = readConfig(dir);
+      const tools = flags.tool ? parseTools(flags.tool) : selectedTools(config).length ? selectedTools(config) : detectTools(dir).length ? detectTools(dir) : ['claude'];
+      const platforms = flags.platform ? parsePlatforms(flags.platform) : config?.platforms?.length ? config.platforms : config?.areas?.length ? platformsFromAreas(config.areas) : detectPlatforms(dir);
+      const report = await auditRepo(dir, {
+        tool: tools[0],
+        tools,
+        exactTools: Boolean(flags.tool),
+        platforms,
+        areas: areasFor(platforms),
+        exactAreas: true,
+        owner: config?.owner || '<OWNER>',
+      });
+      if (flags.json) stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+      else stdout.write(formatAudit(report));
+      return 0;
+    }
+
+    if (normalized === 'decide') {
+      const decisions = decide(dir, rest);
+      recordCanonical(dir, decisions);
+      emit(stdout, flags, { ok: true, decisions }, Object.entries(decisions).map(([key, value]) => `${key}: ${value.choice} (${value.path})`).join('\n') || 'usage: bash scripts/sdk decide <id>=<keep-theirs|replace|keep-both> ...');
+      return 0;
+    }
 
     if (normalized === 'fill') {
       const result = fillValues(dir, rest);
