@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { MARKER } from './constants.js';
 
 const CACHE = ['.sdk', 'label-cache.json'];
 const TTL_MS = 30_000;
@@ -62,6 +63,24 @@ export function readApproval(dir, env = process.env) {
   return result;
 }
 
+const PR_TEMPLATES = [
+  path.join('.github', 'PULL_REQUEST_TEMPLATE.md'),
+  path.join('.github', 'PULL_REQUEST_TEMPLATE', 'specs-driven.md'),
+];
+
+// Body for the draft PR: the kit's PR template with the change id filled in,
+// so Reference / Ticket and the other sections are there to fill. Falls back
+// to the plan path when the repo keeps its own template.
+export function draftBody(dir, id) {
+  for (const rel of PR_TEMPLATES) {
+    const file = path.join(dir, rel);
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    if (text.includes(MARKER)) return text.replaceAll('<id>', id);
+  }
+  return `specs-driven/changes/${id}/`;
+}
+
 export function openDraft(dir, id) {
   const git = (args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
   const folder = path.join('specs-driven', 'changes', id);
@@ -80,7 +99,7 @@ export function openDraft(dir, id) {
   if (pushed.status !== 0) {
     return { ok: false, message: `Could not push the plan.\n${(pushed.stderr || '').trim()}\nFix: git remote add origin <url>` };
   }
-  const created = run(dir, ['pr', 'create', '--draft', '--title', `plan ${id}`, '--body', `specs-driven/changes/${id}/`]);
+  const created = run(dir, ['pr', 'create', '--draft', '--title', `plan ${id}`, '--body', draftBody(dir, id)]);
   if (created.error?.code === 'ENOENT') {
     return { ok: false, message: 'gh is not installed. Fix: install the GitHub CLI and run gh auth login' };
   }

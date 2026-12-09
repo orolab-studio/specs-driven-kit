@@ -57,7 +57,8 @@ Commands come from `scripts/commands.env`. Empty commands skip with a notice. `h
 ## Review
 
 - `/sdk:check` runs the `reviewer` skill locally; `agent-review.yml` runs the same skill on non-draft PRs.
-- Blocks only for: file outside the plan, edited existing test, missing `AC-`, secret, new suppression, med/high risk without code owner review, or a rule in `REVIEW.md`.
+- Blocks only for: empty `Reference / Ticket` in the PR body, file outside the plan, edited existing test, missing `AC-`, secret, new suppression, med/high risk without code owner review, or a rule in `REVIEW.md`.
+- PR template sections: `Reference / Ticket` (required: link, ID, or `none` with a reason), `Backlog link` (spec, backlog item), `Change` (plan), `Screenshots / recordings (if any)`, `Evidence artifacts (if any)` (test reports, logs, CI runs, coverage, Playwright traces). `sdk draft` opens the PR with this template.
 - `REVIEW.md` at the repo root holds project rules. Setup writes a sample only when missing.
 - Automatic runs stop after `review.maxAutoRuns` (default 3, marked `<!-- sdk-review-run -->`). Label, comment, and manual dispatch re-runs do not count.
 
