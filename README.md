@@ -66,3 +66,4 @@ Details: [PLAYBOOK](templates/PLAYBOOK.md). Ownership: [GOVERNANCE](GOVERNANCE.m
 - Work on `develop`; merging `develop` into `main` releases to npm (`fix:` patch, `feat:` minor, `!`/`BREAKING CHANGE` major; `docs:`/`chore:` alone release nothing).
 - Repo secret `NPM_TOKEN`: an npm granular token with read and write on the `@orolab` scope.
 - Protect `main` and `develop` (PR + `test` check); let GitHub Actions push to both so the release commit and back-merge go through.
+- Full release steps, manual fallback, rollback, and token rotation: [RELEASING.md](RELEASING.md).

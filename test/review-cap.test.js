@@ -54,6 +54,8 @@ function runCap(dir, env) {
     encoding: 'utf8',
     env: {
       ...process.env,
+      // Actions sets GITHUB_OUTPUT; clear it so review-cap.sh prints to stdout.
+      GITHUB_OUTPUT: '',
       PATH: `${dir}/bin:${process.env.PATH}`,
       GH_COMMENTS: path.join(dir, 'comments.txt'),
       GH_LOG: path.join(dir, 'gh.log'),
@@ -123,6 +125,8 @@ test('a lower maxAutoRuns is read from config and record posts the marker only f
     encoding: 'utf8',
     env: {
       ...process.env,
+      // Actions sets GITHUB_OUTPUT; clear it so review-cap.sh prints to stdout.
+      GITHUB_OUTPUT: '',
       PATH: `${dir}/bin:${process.env.PATH}`,
       GH_COMMENTS: path.join(dir, 'comments.txt'),
       GH_LOG: path.join(dir, 'gh.log'),
