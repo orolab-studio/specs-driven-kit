@@ -2,6 +2,8 @@
 
 Adds a specs-driven AI workflow to any repo: plan → owner approves → failing tests → owner approves → code → review. Works with Claude Code, Cursor, Codex, and Kiro. Node 18+.
 
+**Guide: [GUIDE.md](GUIDE.md)** explains, with a diagram, what setup installs in your repo, what each file does, the commands, the optional modules, and typical workflows.
+
 ## Install
 
 ```bash
@@ -70,6 +72,16 @@ Setup creates them when `gh` is logged in. An owner is the `owner` in `specs-dri
 | `hotfix` | Owner | Fast lane: skips mutation, boundary, Semgrep, build, typecheck |
 | `lint-config-approved` | Owner | Allows eslint, tsconfig, ruff, or lefthook changes |
 | `agent-ready` | Writer | On an issue: the CI agent implements it |
+
+## Docs
+
+| Doc | What it covers |
+| --- | --- |
+| [GUIDE.md](GUIDE.md) | **Guide**: how the kit works (diagram), every installed file and its purpose, commands, modules, workflows, FAQ |
+| [docs/diagrams/overview.drawio](docs/diagrams/overview.drawio) | Editable source of the guide diagram (diagrams.net) |
+| [PLAYBOOK](templates/PLAYBOOK.md) | Technical detail, installed as `specs-driven/PLAYBOOK.md` |
+| [GOVERNANCE](GOVERNANCE.md) | Ownership |
+| [RELEASING.md](RELEASING.md) | Release pipeline |
 
 Details: [PLAYBOOK](templates/PLAYBOOK.md). Ownership: [GOVERNANCE](GOVERNANCE.md). The plan/archive loop is inspired by OpenSpec ([NOTICE](NOTICE.md)).
 
