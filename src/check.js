@@ -92,12 +92,18 @@ function skillLinksMatch(dir, tools) {
       if (fs.readlinkSync(link) !== expected) return false;
       continue;
     }
+    if (!stat.isDirectory()) return false;
     for (const name of names) {
-      const source = fs.readFileSync(path.join(sourceRoot, name, 'SKILL.md'), 'utf8');
-      const copyPath = path.join(link, name, 'SKILL.md');
-      if (!fs.existsSync(copyPath)) return false;
-      const copy = fs.readFileSync(copyPath, 'utf8').replace(/^<!-- generated, edit source:.*?-->\n/, '');
-      if (copy !== source) return false;
+      const toolSkill = path.join(link, name);
+      let skillStat;
+      try {
+        skillStat = fs.lstatSync(toolSkill);
+      } catch {
+        return false;
+      }
+      if (!skillStat.isSymbolicLink()) continue;
+      const expected = path.relative(link, path.join(sourceRoot, name));
+      if (fs.readlinkSync(toolSkill) !== expected) return false;
     }
   }
   return true;

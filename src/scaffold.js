@@ -61,6 +61,7 @@ function pushFile(plan, dir, rel, content, extra = {}) {
     always: Boolean(extra.always),
     merge: extra.merge || '',
     executable: Boolean(extra.executable),
+    keep: Boolean(extra.keep),
   });
 }
 
@@ -181,6 +182,24 @@ function appendManaged(existingText, incomingText) {
   const base = existingText.endsWith('\n') ? existingText : `${existingText}\n`;
   const incoming = incomingText.endsWith('\n') ? incomingText : `${incomingText}\n`;
   return { content: `${base}\n${incoming}` };
+}
+
+function replaceManaged(existingText, incomingText) {
+  const start = incomingText.indexOf(MARKER);
+  const block = start === -1 ? incomingText : incomingText.slice(start);
+  const normalized = block.endsWith('\n') ? block : `${block}\n`;
+  const at = existingText.indexOf(MARKER);
+  const pre = existingText.slice(0, at);
+  const after = existingText.slice(at);
+  const known = new Set(normalized.split('\n').map((line) => line.trim()).filter(Boolean));
+  const lines = after.split('\n');
+  let index = 0;
+  for (; index < lines.length; index += 1) {
+    const trimmed = lines[index].trim();
+    if (!trimmed || known.has(trimmed)) continue;
+    break;
+  }
+  return `${pre}${normalized}${lines.slice(index).join('\n')}`;
 }
 
 function mergeKiroHooks(existingText, incomingText) {
@@ -306,6 +325,7 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('specs-driven', 'specs', '.gitkeep'), '\n');
   pushFile(plan, dir, path.join('specs-driven', 'changes', 'archive', '.gitkeep'), '\n');
   pushFile(plan, dir, 'GOVERNANCE.md', withOwner(fs.readFileSync(path.join(packageRoot, 'GOVERNANCE.md'), 'utf8'), owner));
+  pushFile(plan, dir, 'REVIEW.md', readTemplate('REVIEW.md'), { keep: true });
   pushFile(plan, dir, path.join('.devcontainer', 'devcontainer.json'), readTemplate('devcontainer/devcontainer.json'));
   pushFile(plan, dir, path.join('.devcontainer', 'init-firewall.sh'), readTemplate('devcontainer/init-firewall.sh'), {
     executable: true,
@@ -387,7 +407,44 @@ export function planInit(dir, options) {
   return { plan, config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
 }
 
-function linkSkills(item, results, { dryRun, force }) {
+function keptSkill(name) {
+  return `user skill kept: ${name}; the kit flow will use this version`;
+}
+
+function linkOneSkill(item, skill, results, { dryRun }) {
+  const dest = path.join(item.dest, skill.name);
+  const root = path.resolve(item.dest, '..', '..');
+  const target = path.relative(item.dest, path.join(root, 'skills', skill.name));
+  let current = null;
+  try {
+    current = fs.lstatSync(dest);
+  } catch {
+    current = null;
+  }
+  if (current?.isSymbolicLink() && fs.readlinkSync(dest) === target) {
+    results.push({ path: `${item.rel}/${skill.name}`, action: 'skip' });
+    return;
+  }
+  if (current) {
+    results.push({ path: `${item.rel}/${skill.name}`, action: 'skip', note: keptSkill(skill.name) });
+    return;
+  }
+  if (dryRun) {
+    results.push({ path: `${item.rel}/${skill.name}`, action: 'would-link' });
+    return;
+  }
+  try {
+    fs.symlinkSync(target, dest);
+    results.push({ path: `${item.rel}/${skill.name}`, action: 'link' });
+  } catch {
+    const file = path.join(dest, 'SKILL.md');
+    fs.mkdirSync(dest, { recursive: true });
+    fs.writeFileSync(file, `<!-- generated, edit source: skills/${skill.name}/SKILL.md -->\n${skill.content}`);
+    results.push({ path: `${item.rel}/${skill.name}/SKILL.md`, action: 'create' });
+  }
+}
+
+function linkSkills(item, results, { dryRun }) {
   let current = null;
   try {
     current = fs.lstatSync(item.dest);
@@ -398,8 +455,12 @@ function linkSkills(item, results, { dryRun, force }) {
     results.push({ path: item.rel, action: dryRun ? 'would-skip' : 'skip' });
     return;
   }
-  if (current && !force) {
-    results.push({ path: item.rel, action: 'skip', note: 'skills path exists' });
+  if (current?.isDirectory()) {
+    for (const skill of item.skillFiles || []) linkOneSkill(item, skill, results, { dryRun });
+    return;
+  }
+  if (current) {
+    results.push({ path: item.rel, action: 'skip', note: 'skills path left unchanged' });
     return;
   }
   if (dryRun) {
@@ -407,7 +468,6 @@ function linkSkills(item, results, { dryRun, force }) {
     return;
   }
   fs.mkdirSync(path.dirname(item.dest), { recursive: true });
-  if (current) fs.rmSync(item.dest, { recursive: true, force: true });
   try {
     fs.symlinkSync(item.symlink, item.dest);
     results.push({ path: item.rel, action: 'link' });
@@ -438,22 +498,62 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
   const results = [];
   for (const item of plan) {
     if (item.symlink) {
-      linkSkills(item, results, { dryRun, force: overwrite });
+      linkSkills(item, results, { dryRun });
       continue;
     }
     const exists = fs.existsSync(item.dest);
     const writeOver = overwrite || item.always;
-    if (item.merge === 'instruction' && writeOver && exists) {
-      if (dryRun) {
-        results.push({ path: item.rel, action: 'would-overwrite' });
-        continue;
-      }
-      fs.mkdirSync(path.dirname(item.dest), { recursive: true });
-      fs.writeFileSync(item.dest, item.content);
-      results.push({ path: item.rel, action: 'overwrite' });
+    if (item.keep && exists) {
+      results.push({ path: item.rel, action: 'skip' });
       continue;
     }
-    if (item.merge === 'gitignore' || item.merge === 'instruction') {
+    if (exists && item.rel.startsWith('skills/') && item.rel.endsWith('/SKILL.md')) {
+      const current = fs.readFileSync(item.dest, 'utf8');
+      const name = item.rel.split('/')[1];
+      if (current !== item.content) {
+        results.push({ path: item.rel, action: 'skip', note: keptSkill(name) });
+      } else {
+        results.push({ path: item.rel, action: 'unchanged' });
+      }
+      continue;
+    }
+    if (item.merge === 'instruction') {
+      if (!exists) {
+        if (dryRun) {
+          results.push({ path: item.rel, action: 'would-create' });
+          continue;
+        }
+        fs.mkdirSync(path.dirname(item.dest), { recursive: true });
+        fs.writeFileSync(item.dest, item.content);
+        results.push({ path: item.rel, action: 'create' });
+        continue;
+      }
+      const current = fs.readFileSync(item.dest, 'utf8');
+      if (!writeOver || !current.includes(MARKER)) {
+        const merged = appendManaged(current, item.content);
+        if (merged.unchanged) {
+          results.push({ path: item.rel, action: 'skip' });
+          continue;
+        }
+        if (dryRun) {
+          results.push({ path: item.rel, action: 'would-append' });
+          continue;
+        }
+        fs.mkdirSync(path.dirname(item.dest), { recursive: true });
+        fs.writeFileSync(item.dest, merged.content);
+        results.push({ path: item.rel, action: 'append' });
+        continue;
+      }
+      const merged = replaceManaged(current, item.content);
+      if (dryRun) {
+        results.push({ path: item.rel, action: merged === current ? 'would-skip' : 'would-update' });
+        continue;
+      }
+      if (merged !== current) fs.writeFileSync(item.dest, merged);
+      results.push({ path: item.rel, action: merged === current ? 'unchanged' : 'update' });
+      continue;
+    }
+    if (item.merge === 'gitignore') {
       const mergeFn = item.merge === 'gitignore' ? appendGitignore : appendManaged;
       if (dryRun) {
         results.push({ path: item.rel, action: exists ? 'would-append' : 'would-create' });

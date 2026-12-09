@@ -173,7 +173,9 @@ test('does not overwrite without --force', () => {
   assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
   assert.match(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), /USER EDIT/);
   assert.equal(run(['init', '--yes', '--tool', 'claude', '--force', '--dir', dir]).status, 0);
-  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), /USER EDIT/);
+  const claude = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8');
+  assert.match(claude, /USER EDIT/);
+  assert.match(claude, /@AGENTS.md/);
 });
 
 test('adding a tool keeps the primary and shares one skills directory', () => {
