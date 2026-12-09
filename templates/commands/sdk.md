@@ -7,4 +7,4 @@ Slash: {{SLASH}}
 
 Run `bash scripts/sdk status` and follow the line that starts with `→`. Do not skip ahead.
 
-Manual steps, when you need one of them: /sdk:ask, /sdk:new, /sdk:code, /sdk:check, /sdk:done.
+Manual steps: /sdk:init, /sdk:ask, /sdk:new, /sdk:code, /sdk:check, /sdk:done.

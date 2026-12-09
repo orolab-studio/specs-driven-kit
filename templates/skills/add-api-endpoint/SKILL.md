@@ -6,10 +6,10 @@ description: Add one HTTP endpoint (route, input validation, error status, contr
 
 # add-api-endpoint
 
-1. For several files, follow `skills/spec-change/SKILL.md` first.
+1. For several files, follow the `spec-change` skill first.
 2. Add the route under `<API_ROOT>`. Validate input. Return a clear error for bad input or missing permission.
 3. Do not log a body that contains a secret.
-4. Follow `skills/test-writer/SKILL.md` for the one route test.
+4. Follow the `test-writer` skill for the one route test.
 
 Examples, only if the repo already uses that stack:
 
