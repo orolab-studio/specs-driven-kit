@@ -150,6 +150,36 @@ test('commit scan fails closed without gitleaks unless SDK_SKIP_GITLEAKS=1', () 
   assert.match(skipped.stderr, /secret in commit/);
 });
 
+test('worktree-prune survives a squash merge and worktree-new reuses a leftover branch', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-squash-'));
+  const git = (args) => {
+    const result = spawnSync('git', ['-c', 'user.email=dev@example.com', '-c', 'user.name=Dev', ...args], { cwd: dir, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  git(['init', '-b', 'main']);
+  git(['config', 'user.email', 'dev@example.com']);
+  git(['config', 'user.name', 'Dev']);
+  fs.writeFileSync(path.join(dir, 'README.md'), 'hi\n');
+  git(['add', 'README.md']);
+  git(['commit', '-m', 'init']);
+  assert.equal(bash(newer, ['squashy'], { cwd: dir }).status, 0);
+  const wt = path.join(dir, '.worktrees/squashy');
+  fs.writeFileSync(path.join(wt, 'f.txt'), 'x\n');
+  spawnSync('git', ['-c', 'user.email=dev@example.com', '-c', 'user.name=Dev', 'add', 'f.txt'], { cwd: wt });
+  spawnSync('git', ['-c', 'user.email=dev@example.com', '-c', 'user.name=Dev', 'commit', '-m', 'feat'], { cwd: wt });
+  git(['merge', '--squash', 'squashy']);
+  git(['commit', '-m', 'feat (#1)']);
+  const pruned = bash(prune, ['squashy'], { cwd: dir });
+  assert.equal(pruned.status, 0, pruned.stderr);
+  assert.match(pruned.stdout, /kept the branch/);
+  assert.match(pruned.stdout, /git branch -D squashy/);
+  assert.equal(fs.existsSync(wt), false, 'worktree removed');
+  const again = bash(newer, ['squashy'], { cwd: dir });
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(fs.existsSync(path.join(dir, '.worktrees/squashy/.worktree.env')), true);
+});
+
 test('worktree-new assigns isolation env and prune removes a merged branch', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-'));
   const git = (args) => {
