@@ -5,7 +5,7 @@ import { stdin } from 'node:process';
 import { UsageError, parseArgs } from './args.js';
 import { evaluate } from './check.js';
 import { readConfig, selectedTools } from './config.js';
-import { LABELS, PLATFORMS, TOOL_LABELS, packageRoot } from './constants.js';
+import { AREAS, LABELS, PLATFORMS, TOOLS, TOOL_LABELS, packageRoot } from './constants.js';
 import { writeFeatureMap } from './feature-map.js';
 import { fillValues } from './fill.js';
 import { KeyReader, multiSelect } from './select.js';
@@ -13,6 +13,8 @@ import { runDoctor } from './doctor.js';
 import { parseTools } from './layout.js';
 import { openDraft } from './github.js';
 import { applyPlan, installGitHooks, linkCodexPrompts, migrateRootSkills, parseAreas, parseModulePaths, planInit } from './scaffold.js';
+import { detectDevcontainer, fillDevcontainerPlaceholders } from './devcontainer.js';
+import { pruneUnselected, recordManifest } from './prune.js';
 import { detectPlatforms, detectTools, platformsFromAreas } from './stack.js';
 import { renderStatus } from './status.js';
 import { applyChange, archiveChange, createChange, listChangeIds, validateChange, validateWorkspace } from './workspace.js';
@@ -38,7 +40,8 @@ const ALIASES = {
 function helpText() {
   return [
     'npx @orolab/specs-driven-kit@latest [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--force] [--verbose]',
-    '  Install or update the kit in this project.',
+    '  Install or update the kit in this project. Files of tools and platforms you did not select are removed when unedited.',
+    '  --exact: use exactly the --tool list (drop other tools). --no-prune: keep files of unselected tools and platforms.',
     'bash scripts/sdk check   Check the repo, the plan, and the gates.',
     'bash scripts/sdk fill KEY=VALUE ...   Fill blank values only (used by /sdk:init).',
     '',
@@ -184,15 +187,18 @@ export function areasFor(platforms) {
 }
 
 function summarize(results, verbose) {
-  const counts = { created: 0, merged: 0, skipped: 0 };
+  const counts = { created: 0, merged: 0, skipped: 0, removed: 0, kept: 0 };
   const lines = [];
   for (const item of results) {
-    if (CREATED.has(item.action)) counts.created += 1;
+    if (item.action === 'prune' || item.action === 'would-prune') counts.removed += 1;
+    else if (item.action === 'kept') counts.kept += 1;
+    else if (CREATED.has(item.action)) counts.created += 1;
     else if (MERGED.has(item.action)) counts.merged += 1;
     else counts.skipped += 1;
     if (verbose || item.note) lines.push(`${item.action} ${item.path}${item.note ? ` (${item.note})` : ''}`);
   }
-  lines.push(`${counts.created} created, ${counts.merged} merged, ${counts.skipped} skipped${verbose ? '' : ' (--verbose lists files)'}`);
+  const pruned = counts.removed || counts.kept ? `, ${counts.removed} removed${counts.kept ? `, ${counts.kept} kept (edited, not selected)` : ''}` : '';
+  lines.push(`${counts.created} created, ${counts.merged} merged, ${counts.skipped} skipped${pruned}${verbose ? '' : ' (--verbose lists files)'}`);
   return lines.join('\n');
 }
 
@@ -245,14 +251,14 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
       keys.close();
     }
   }
-  const exactTools = interactive;
+  const exactTools = interactive || Boolean(flags.exact);
   tools = tools || defaultTools;
   const areas = flags.areas && !platforms ? parseAreas(flags.areas) : areasFor(platforms || defaultPlatforms);
   if (!platforms && !flags.areas) platforms = defaultPlatforms;
   const tool = !exactTools && !flags.force && savedTools.length ? savedTools[0] : tools[0];
   const dryRun = Boolean(flags['dry-run']);
   const migrated = migrateRootSkills(dir, tool, { dryRun });
-  const { plan, hint } = planInit(dir, {
+  const planOptions = {
     tool,
     tools,
     exactTools,
@@ -262,9 +268,33 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     modules: parseModulePaths(flags['module-paths']),
     owner: flags.owner || detectOwner(dir),
     force: Boolean(flags.force),
-  });
-  const results = [...migrated, ...(await applyPlan(plan, { force: Boolean(flags.force), dryRun }))];
-  if (!dryRun) fillOwner(dir, readConfig(dir)?.owner);
+  };
+  const { plan, hint, config: planned } = planInit(dir, planOptions);
+  // The selection is final here: drop kit files of tools and platforms that are not in it.
+  const pruned = flags['no-prune']
+    ? []
+    : pruneUnselected(
+        dir,
+        plan,
+        (primary) =>
+          planInit(dir, {
+            ...planOptions,
+            tool: primary,
+            tools: [primary, ...TOOLS.filter((name) => name !== primary)],
+            exactTools: true,
+            areas: Object.keys(AREAS),
+            platforms: planned.platforms || [],
+            modules: planned.modules,
+            owner: planned.owner,
+          }).plan,
+        { dryRun },
+      );
+  const results = [...migrated, ...pruned, ...(await applyPlan(plan, { force: Boolean(flags.force), dryRun }))];
+  if (!dryRun) {
+    fillOwner(dir, readConfig(dir)?.owner);
+    fillDevcontainerPlaceholders(dir, detectDevcontainer(dir, { platforms: planned.platforms || platformsFromAreas(areas), tools: planned.tools }));
+    recordManifest(dir, plan);
+  }
   const hookNote = installGitHooks(dir, { dryRun });
   if (flags.json) {
     emit(stdout, flags, { ok: true, tool, hint, hooks: hookNote, results }, '');
