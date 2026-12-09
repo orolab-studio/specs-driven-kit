@@ -309,6 +309,16 @@ function mergeConfigText(existingText, incomingText) {
   return { content: newline(content), unchanged: same };
 }
 
+// The repo's default branch: origin/HEAD, else the current branch when it is a usual trunk name, else main.
+export function defaultBranch(dir) {
+  const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+  const remote = git('symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD');
+  if (remote.status === 0 && remote.stdout.trim().startsWith('origin/')) return remote.stdout.trim().slice('origin/'.length);
+  const current = git('symbolic-ref', '--quiet', '--short', 'HEAD');
+  const name = current.status === 0 ? current.stdout.trim() : '';
+  return ['main', 'master', 'trunk', 'develop'].includes(name) ? name : 'main';
+}
+
 export const GITLEAKS_ACTION = path.join('.github', 'actions', 'gitleaks', 'action.yml');
 
 function ciWorkflowRel(dir) {
@@ -466,7 +476,7 @@ export function planInit(dir, options) {
   pushFile(plan, dir, '.gitleaks.toml', readTemplate('gitleaks.toml'));
   pushFile(plan, dir, 'lefthook.yml', readTemplate('lefthook.yml'));
   pushFile(plan, dir, path.join('scripts', 'commands.env'), commandsEnv);
-  pushFile(plan, dir, ciWorkflowRel(dir), readTemplate(path.join('github', 'workflows', 'ci.yml')));
+  pushFile(plan, dir, ciWorkflowRel(dir), readTemplate(path.join('github', 'workflows', 'ci.yml')).replace('branches: [main]', `branches: [${defaultBranch(dir)}]`));
   // Installed even when your own CI stays canonical: add `uses: ./.github/actions/gitleaks` to it.
   pushFile(plan, dir, GITLEAKS_ACTION, readTemplate(path.join('github', 'actions', 'gitleaks', 'action.yml')));
   const reviewName = primary === 'claude' ? 'agent-review.yml' : `agent-review-${primary}.yml`;
@@ -504,6 +514,8 @@ export function planInit(dir, options) {
     });
   }
   pushFile(plan, dir, '.gitignore', gitignoreLines(tools).join('\n'), { merge: 'gitignore' });
+  // Kit scripts must keep LF endings, or bash fails on a Windows checkout with core.autocrlf.
+  pushFile(plan, dir, '.gitattributes', readTemplate('gitattributes').trim(), { merge: 'gitignore' });
   return { plan: applyDecisions(dir, plan, prRel, components), config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
 }
 
