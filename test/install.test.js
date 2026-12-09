@@ -45,9 +45,10 @@ test('multi-select state: move, toggle, require one, confirm, abort', () => {
   assert.deepEqual(tokenize('\u001b[A\u001b[B \r\u0003x'), ['up', 'down', 'space', 'enter', 'abort']);
 });
 
-function pty(dir, chunks) {
+function pty(dir, chunks, args = []) {
   return new Promise((resolve) => {
-    const child = spawn('script', ['-qfec', `${JSON.stringify(process.execPath)} ${JSON.stringify(bin)}`, '/dev/null'], { cwd: dir, env });
+    const command = [process.execPath, bin, ...args].map((part) => JSON.stringify(part)).join(' ');
+    const child = spawn('script', ['-qfec', command, '/dev/null'], { cwd: dir, env });
     let out = '';
     child.stdout.on('data', (data) => {
       out += data;
@@ -83,6 +84,29 @@ test('install screen: tool, platform and optional-module selects on a TTY, detec
   assert.match(config, /tool: cursor/);
   assert.match(config, /- fullstack\n {2}- mobile/);
   assert.equal(fs.existsSync(path.join(dir, '.cursor/rules/mobile.mdc')), true);
+});
+
+test('re-run on a TTY asks the modules question again with the saved modules preselected', { skip: !hasScript }, async () => {
+  const dir = tmp();
+  assert.equal(run(['--tool', 'claude', '--platform', 'frontend', '--devcontainer', '--dir', dir]).status, 0);
+  const { out } = await pty(dir, ['\r', '\r', '\r']);
+  assert.match(out, /specs-driven-kit \d+\.\d+\.\d+ setup/);
+  assert.match(out, /\? Optional modules \(none by default\)/);
+  assert.match(out, /◯ MCP: read-only database server/);
+  assert.match(out, /◉ Devcontainer/);
+  assert.match(out, /✔ Optional modules \(none by default\): Devcontainer/);
+  assert.match(fs.readFileSync(path.join(dir, 'specs-driven/config.yaml'), 'utf8'), /components:\n {2}- devcontainer/);
+});
+
+test('--tool and --platform on a TTY still ask the modules question', { skip: !hasScript }, async () => {
+  const dir = tmp();
+  const { out } = await pty(dir, ['\r'], ['--tool', 'claude', '--platform', 'frontend']);
+  assert.doesNotMatch(out, /\? Tool|\? Platform/);
+  assert.match(out, /\? Optional modules \(none by default\)/);
+  assert.match(out, /◯ Devcontainer/);
+  assert.match(out, /Next: in the agent chat/);
+  const flagged = await pty(tmp(), [], ['--tool', 'claude', '--platform', 'frontend', '--mcp', 'db']);
+  assert.doesNotMatch(flagged.out, /\? Optional modules/, 'a module flag answers the question');
 });
 
 test('Ctrl+C at the select writes nothing', { skip: !hasScript }, async () => {
