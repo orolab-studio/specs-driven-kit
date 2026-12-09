@@ -23,9 +23,14 @@ function normPath(file) {
   return file.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
 }
 
+// Accents off so "thanh toán" and "thanh toan" match; đ is not a combining mark.
+function fold(text) {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+}
+
 function words(text) {
   const out = [];
-  for (const raw of text.toLowerCase().match(/[a-z0-9]+/g) || []) {
+  for (const raw of fold(text).match(/[a-z0-9]+/g) || []) {
     const word = raw.length > 3 && raw.endsWith('s') ? raw.slice(0, -1) : raw;
     if (word.length >= 3 && !STOP.has(word) && !/^\d+$/.test(word)) out.push(word);
   }
@@ -33,9 +38,41 @@ function words(text) {
 }
 
 export function slugFor(description) {
-  const plain = (description.toLowerCase().match(/[a-z0-9]+/g) || []).filter((word) => word.length >= 3 && !STOP.has(word) && !/^\d+$/.test(word));
+  const plain = (fold(description).match(/[a-z0-9]+/g) || []).filter((word) => word.length >= 3 && !STOP.has(word) && !/^\d+$/.test(word));
   const slug = [...new Set(plain)].slice(0, 5).join('-').slice(0, 40).replace(/-+$/, '');
   return `fix-${slug || 'bug'}`;
+}
+
+const FRAME = /^\s*(at\s|File "|Traceback|goroutine\s|#\d+\s|\.\.\.\s|[\w./\\@-]+\.[A-Za-z0-9]{1,5}:\d+)/;
+
+// A pasted bug report: the prose lines (and the error line) are the summary; stack frames are not.
+export function splitReport(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const prose = lines.filter((line) => line.trim() && !FRAME.test(line));
+  return { summary: prose.join(' ') || lines.join(' '), frames: lines.filter((line) => FRAME.test(line)) };
+}
+
+// File paths in a stack trace or the text, kept only when they exist in the repo (absolute paths from a container are matched by suffix).
+export function pathsInText(dir, text) {
+  const found = [];
+  const root = fs.realpathSync(dir);
+  for (const match of String(text || '').matchAll(/(?:file:\/\/)?([A-Za-z]:)?([\w./\\@-]*[\w-]\.[A-Za-z0-9]{1,5})(?=[:",)\s]|$)/g)) {
+    const raw = match[2].replace(/\\/g, '/');
+    if (!raw.includes('/') && !raw.includes('.')) continue;
+    if (/(^|\/)node_modules\//.test(raw) || raw.startsWith('node:')) continue;
+    let rel = '';
+    if (path.isAbsolute(raw) && raw.startsWith(`${root}/`)) rel = raw.slice(root.length + 1);
+    else {
+      const parts = raw.replace(/^\/+/, '').split('/');
+      for (let i = 0; i < parts.length && !rel; i += 1) {
+        const candidate = parts.slice(i).join('/');
+        if (candidate && fs.existsSync(path.join(dir, candidate)) && fs.statSync(path.join(dir, candidate)).isFile()) rel = candidate;
+      }
+    }
+    if (rel && !rel.startsWith(`${WORKSPACE}/`) && !found.includes(rel)) found.push(rel);
+    if (found.length >= 8) break;
+  }
+  return found;
 }
 
 function oneLine(text) {
@@ -288,11 +325,12 @@ function candidateLine(req) {
 
 export function createFix(dir, description, options = {}) {
   const now = options.now || new Date();
-  const text = oneLine(description || '');
+  const report = splitReport(description);
+  const text = oneLine(report.summary);
   if (!text) throw new Error('Missing bug description. Example: sdk fix "login fails after password reset"');
   if (!fs.existsSync(path.join(dir, WORKSPACE, 'config.yaml'))) throw new Error('Not initialized. Run specs-driven-kit init in the repo.');
   const goal = text.length > 200 ? `${text.slice(0, 199)}…` : text;
-  const extra = (options.files || []).map(normPath).filter(Boolean);
+  const extra = [...new Set([...(options.files || []).map(normPath).filter(Boolean), ...pathsInText(dir, description)])];
   let candidates;
   let files;
   if (options.req) {

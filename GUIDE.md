@@ -51,7 +51,7 @@ Needs Node 18+, bash, and git. `gh` (logged in) creates labels and draft PRs. `s
 | `/sdk:new <id> <goal>` | Writes the plan (proposal, design, tasks, spec delta), validates it, opens a draft PR, stops | Start of every change |
 | `/sdk:code` | Writes failing tests and stops; after `tests-approved`, implements and ticks `tasks.md` | After `plan-approved`, then after `tests-approved` |
 | `/sdk:check` | Runs `sdk check <id> --trace` and the reviewer skill, updates the PR | Before marking the PR ready |
-| `/sdk:fix <bug>` | Runs `sdk fix "<bug>"`: finds the origin requirement from the changed files, AC tags in nearby tests and keywords, prints at most 3 `REQ  capability  title  (reason)` lines, opens a tier-0 change with `Fixes: REQ-x` (or `none`), then one failing repro test and a minimal fix. The agent reads only that output, never whole specs | A bug in a feature that already shipped |
+| Just describe the bug in chat (or `/sdk:fix`) | Any language; a pasted stack trace is fine. The `fix` skill starts on its own and finds the requirement the bug breaks (under the hood it calls `sdk fix`, which reads changed files, AC tags in nearby tests and keywords). With one strong match the agent names it in plain words and goes on; otherwise it asks you one short question. It opens a tier-0 fix change linked to that requirement, writes one failing repro test and a minimal fix. It reads only the helper's few lines, never whole specs | A bug in a feature that already shipped |
 | `/sdk:done` | Runs `sdk archive <id>`: merges spec deltas, refreshes the feature map | After the PR is merged |
 
 Codex uses `/prompts:sdk-new` and so on (`.codex/prompts/`); Kiro uses `.kiro/prompts/`.
@@ -70,7 +70,7 @@ Codex uses `/prompts:sdk-new` and so on (`.codex/prompts/`); Kiro uses `.kiro/pr
 | `sdk add <id>...` / `sdk remove <id>...` | Turns a module on or off (same path as setup; remove keeps edited files) | Adding MCP or the devcontainer later |
 | `sdk fill KEY=VALUE ...` | Fills blank values only (commands, module paths, devcontainer image) | Used by `/sdk:init`; by hand if needed |
 | `sdk change <id> --capability <name>` | Creates a change folder | Used by `/sdk:new` |
-| `sdk fix "<bug>" [--files a,b] [--req REQ-x] [--hotfix] [--dry-run]` | No LLM. Ranks origin requirements (files from `--files` and the git diff via the `design.md` Files of earlier changes and `feature-map.md`; `AC-` tags in tests next to those files; keywords against requirement titles and text), prints up to 3, and writes a tier-0 change (no delta, passes `sdk validate`) with `Origin:` and `Fixes:`. `--req` skips the search; no match writes `Fixes: none`. `--hotfix` adds `Hotfix: yes`, `Opened:`, `Follow-up due:`, `Follow-up:` and prints a `hotfix/<id>` branch name; `sdk check` warns when a hotfix is over 1 day old with no `Follow-up: <change-id>`. Running the same bug text again relinks instead of duplicating | Used by `/sdk:fix` |
+| `sdk fix "<bug>" \| - [--files a,b] [--req REQ-x] [--hotfix] [--dry-run]` | No LLM. Ranks origin requirements (files from `--files` and the git diff via the `design.md` Files of earlier changes and `feature-map.md`; `AC-` tags in tests next to those files; keywords against requirement titles and text), prints up to 3, and writes a tier-0 change (no delta, passes `sdk validate`) with `Origin:` and `Fixes:`. `--req` skips the search; no match writes `Fixes: none`. `--hotfix` adds `Hotfix: yes`, `Opened:`, `Follow-up due:`, `Follow-up:` and prints a `hotfix/<id>` branch name; `sdk check` warns when a hotfix is over 1 day old with no `Follow-up: <change-id>`. Running the same bug text again relinks instead of duplicating. `-` reads the report from stdin; multi-line text and pasted stack traces work, the prose lines become the summary and file paths in the trace that exist in the repo become `--files` | Internal: the `fix` skill calls this under the hood; you do not type it |
 | `sdk validate [<id>]`, `sdk apply <id>`, `sdk archive <id>` | Validate a plan, check it is ready to implement, archive it after merge | Used by the slash commands |
 | `sdk draft <id>` | Pushes the branch and opens a draft PR with the template | Used by `/sdk:new` |
 | `sdk phase ask\|tests\|clear` | Sets the guard phase in `.sdk/phase` | Used by `/sdk:ask` and `/sdk:code` |
@@ -196,9 +196,9 @@ The example paths are for Claude Code with the fullstack platform. **Edit?** say
 
 **Switch or add a tool.** Re-run setup and pick the new tool (or `--tool cursor --exact`). Unedited files of the dropped tool are removed; the specs, plans, and gates stay the same, so work continues where it was.
 
-**Fix a bug in a shipped feature.** `/sdk:fix login fails after password reset` prints the likely origin requirement, for example `REQ-004  auth  Password reset login  (ac+file)`, asks you to confirm it in one line, then writes one failing repro test and the smallest fix. You do not look up the old requirement id; the agent does not read the specs.
+**Fix a bug in a shipped feature.** Just describe the bug in chat, in any language: "login lỗi khi nhập email có dấu cộng". The agent answers, for example, "This looks like a bug in REQ-004, login email validation. I'll fix it there unless you say otherwise." If it is unsure, it asks you one short question instead. It then writes one failing repro test and the smallest fix. You do not look up the old requirement id; the agent does not read the specs.
 
-**Hotfix.** Use `sdk fix "<bug>" --hotfix`, a `hotfix/*` branch or the `hotfix` label, and the `fix` skill. CI skips mutation, boundary, Semgrep, dependency review, build, and typecheck; tests and the guard still apply.
+**Hotfix.** Say production is down when you describe the bug; the `fix` skill takes the hotfix path (a `hotfix/*` branch, the `hotfix` label) and reminds you of the follow-up spec. CI skips mutation, boundary, Semgrep, dependency review, build, and typecheck; tests and the guard still apply.
 
 ## Troubleshooting / FAQ
 

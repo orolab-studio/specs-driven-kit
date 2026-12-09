@@ -1,13 +1,19 @@
 ---
 name: fix
-description: Fix a proven bug, or land a hotfix when it cannot wait. Use when behavior is wrong. Do not use it to add a feature or to rewrite a module.
+description: Use whenever the user reports broken behavior in plain chat, in any language (a bug report, an error, a stack trace, "X doesn't work"), or types /sdk:fix. Fixes it with a repro test and a minimal change, or lands a hotfix. Not for new features or rewrites.
 ---
 <!-- specs-driven-kit:managed -->
 
 # fix
 
-1. Run `bash scripts/sdk fix "<bug>"` (`--files a,b` if known, `--hotfix` if production cannot wait). It prints up to 3 `REQ  capability  title  (reason)` lines and opens a tier-0 change.
-2. Show those lines and ask the user once: "Origin REQ-x, right?". If another line is right, rerun with `--req REQ-x`. Read only that output: never whole spec files or `feature-map.md`.
+1. Turn the chat into one command. Summary: one short line in the language of `specs-driven/specs` (usually English). `--files` only from what you already have: paths in a stack trace, files the user named, files you already opened. Never search the repo to fill flags. `--hotfix` only if production is down.
+   - Plain: `bash scripts/sdk fix "<summary>" [--files a,b]`
+   - With a stack trace: `bash scripts/sdk fix - <<'EOF'` then the summary line, the trace lines, `EOF`. Paths in the trace are picked up.
+2. Read only its output (at most 3 `REQ  capability  title  (reason)` lines). Never read whole spec files or `feature-map.md`.
+   - Speak in plain words in the user's language. Do not mention the command, flags or reasons.
+   - One line, or the first has `ac` or `file` in its reason and the others do not: say e.g. "This looks like a bug in REQ-x, <title>. I'll fix it there unless you say otherwise." and go on.
+   - Otherwise name the candidates (at most 3) in plain words and ask one question, e.g. "Is this the refund window (REQ-x) or the charge retry (REQ-y)?" If it is another one, rerun the same command with `--req REQ-y`.
+   - No line: say it is not tied to an existing requirement and go on.
 3. Follow the `test-writer` skill for one new failing repro. Do not edit an existing test.
 4. Add the files you change to `## Files` in the change's `design.md`. Make the smallest fix that passes the repro. No refactor.
 5. Run `bash scripts/sdk check`, then stop.

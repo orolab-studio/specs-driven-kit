@@ -14,9 +14,10 @@ for (const name of ['claude', 'gh', 'gitleaks', 'lefthook']) {
   fs.chmodSync(file, 0o755);
 }
 
-function sdk(dir, args) {
+function sdk(dir, args, input) {
   return spawnSync(process.execPath, [bin, ...args], {
     cwd: dir,
+    input,
     encoding: 'utf8',
     env: { ...process.env, PATH: `${stubDir}:${process.env.PATH}`, SDK_SKIP_GH: '1' },
   });
@@ -191,4 +192,61 @@ test('--hotfix records the follow-up, hints the hotfix branch, and check warns a
   fs.mkdirSync(path.join(dir, 'specs-driven/changes/refund-window-spec'));
   fs.writeFileSync(path.join(dir, 'specs-driven/changes/refund-window-spec/proposal.md'), '# Proposal: refund-window-spec\n');
   assert.doesNotMatch(sdk(dir, ['check']).stdout, /hotfix-followup/);
+});
+
+const TRACE = `Customers are charged twice when the gateway "times out"
+TypeError: Cannot read properties of undefined (reading 'id')
+    at retry (/home/ci/app/src/charge.js:12:5)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at Object.<anonymous> (/srv/other/node_modules/x/index.js:1:1)
+`;
+
+test('a pasted stack trace on stdin: prose is the summary, repo paths in the trace become files', () => {
+  const dir = shipped();
+  const result = sdk(dir, ['fix', '-'], TRACE);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(candidates(result)[0], /^REQ-001  billing  Charge retry on timeout  \(file/);
+  const id = result.stdout.match(/created (\S+)/)[1];
+  assert.equal(id, 'fix-customers-charged-twice-gateway-times');
+  const folder = path.join(dir, 'specs-driven/changes', id);
+  const proposal = fs.readFileSync(path.join(folder, 'proposal.md'), 'utf8');
+  assert.match(proposal, /^Fix: Customers are charged twice when the gateway "times out" TypeError: Cannot read/m);
+  assert.doesNotMatch(proposal, /task_queues|node_modules/);
+  const design = fs.readFileSync(path.join(folder, 'design.md'), 'utf8');
+  assert.match(design, /`src\/charge\.js`/);
+  assert.doesNotMatch(design, /node_modules|index\.js/);
+  assert.equal(sdk(dir, ['validate', id]).status, 0);
+});
+
+test('multi-line text with quotes as one argument, and a Python trace, do not break it', () => {
+  const dir = shipped();
+  const multi = sdk(dir, ['fix', 'mail "quoted" text\nsecond line with \'single\' quotes\n  File "/app/src/mail.js", line 3, in send']);
+  assert.equal(multi.status, 0, multi.stderr);
+  assert.equal(candidates(multi)[0], 'REQ-003  billing  Invoice email  (ac)');
+  const id = multi.stdout.match(/created (\S+)/)[1];
+  assert.equal(sdk(dir, ['validate', id]).status, 0);
+  assert.match(fs.readFileSync(path.join(dir, 'specs-driven/changes', id, 'design.md'), 'utf8'), /`src\/mail\.js`/);
+});
+
+test('chat text in another language gets an ascii id and a valid change', () => {
+  const dir = shipped();
+  const result = sdk(dir, ['fix', 'thanh toán bị trừ tiền 2 lần']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /created fix-thanh-toan-tru-tien-lan  tier-0/);
+  const proposal = fs.readFileSync(path.join(dir, 'specs-driven/changes/fix-thanh-toan-tru-tien-lan/proposal.md'), 'utf8');
+  assert.match(proposal, /^Fix: thanh toán bị trừ tiền 2 lần$/m);
+  assert.equal(sdk(dir, ['validate', 'fix-thanh-toan-tru-tien-lan']).status, 0);
+});
+
+test('agents start the fix flow from a plain chat bug report; the command is only a shortcut', () => {
+  const dir = shipped();
+  const agents = fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8');
+  assert.match(agents, /reports broken behavior in chat[\s\S]*follow the `fix` skill/);
+  assert.match(agents, /`\/sdk:fix` is only a shortcut/);
+  const skill = fs.readFileSync(path.join(dir, '.claude/skills/fix/SKILL.md'), 'utf8');
+  assert.match(skill.split('\n').find((line) => line.startsWith('description:')), /plain chat, in any language/);
+  assert.match(skill, /Never search the repo to fill flags/);
+  assert.match(skill, /Do not mention the command/);
+  assert.match(skill, /Never read whole spec files or `feature-map\.md`/);
+  assert.ok(skill.split('\n').length < 30, 'the skill stays short');
 });

@@ -60,7 +60,7 @@ function helpText() {
     'bash scripts/sdk modules | add <id> | remove <id>   List, add, or remove optional modules (mcp, devcontainer). Off by default.',
     'bash scripts/sdk audit [--json]   List what the repo has against what the kit adds, and files that do the same job.',
     'bash scripts/sdk decide ID=keep-theirs|replace|keep-both ...   Record the owner\'s choice for an overlap.',
-    'bash scripts/sdk fix "<bug>" [--files a,b] [--req REQ-x] [--hotfix]   Find the requirement a bug came from and open a tier-0 fix change.',
+    'bash scripts/sdk fix "<bug>" | - (stdin) [--files a,b] [--req REQ-x] [--hotfix]   Find the requirement a bug came from and open a tier-0 fix change.',
     'bash scripts/sdk fill KEY=VALUE ...   Fill blank values only (used by /sdk:init).',
     'sdk --version | --help',
     '',
@@ -593,7 +593,9 @@ export async function main(argv, io = {}) {
     }
 
     if (normalized === 'fix') {
-      const result = createFix(dir, rest.join(' '), {
+      // `sdk fix -` reads the report from stdin: a pasted stack trace needs no shell quoting.
+      const report = rest.length === 1 && rest[0] === '-' ? fs.readFileSync(0, 'utf8') : rest.join(' ');
+      const result = createFix(dir, report, {
         req: flags.req,
         files: flags.files ? flags.files.split(',').map((file) => file.trim()) : [],
         hotfix: Boolean(flags.hotfix),
