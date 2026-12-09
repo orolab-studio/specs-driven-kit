@@ -64,15 +64,20 @@ function pty(dir, chunks) {
 
 const hasScript = spawnSync('script', ['--version'], { encoding: 'utf8' }).status === 0;
 
-test('install screen: two multi-selects on a TTY, detected tool preselected', { skip: !hasScript }, async () => {
+test('install screen: tool, platform and optional-module selects on a TTY, detected tool preselected, modules off', { skip: !hasScript }, async () => {
   const dir = tmp();
   fs.mkdirSync(path.join(dir, '.cursor'));
-  const { out } = await pty(dir, ['\r', '\u001b[B\u001b[B\u001b[B ', '\r']);
+  const { out } = await pty(dir, ['\r', '\u001b[B\u001b[B\u001b[B ', '\r', '\r']);
   assert.match(out, /\? Tool/);
   assert.match(out, /◉ Cursor/);
   assert.match(out, /◯ Claude Code/);
   assert.match(out, /\? Platform/);
   assert.match(out, /✔ Platform: Fullstack web, Mobile/);
+  assert.match(out, /\? Optional modules \(none by default\)/);
+  assert.match(out, /◯ MCP: read-only database server/);
+  assert.match(out, /✔ Optional modules \(none by default\): none/);
+  assert.equal(fs.existsSync(path.join(dir, '.cursor/mcp.json')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.devcontainer')), false);
   assert.match(out, /Next: in the agent chat, type \/sdk:init/);
   const config = fs.readFileSync(path.join(dir, 'specs-driven/config.yaml'), 'utf8');
   assert.match(config, /tool: cursor/);

@@ -132,6 +132,10 @@ Rotate before it expires:
 2. In `release.yml`: add `permissions: id-token: write`, use npm 11.5.1 or newer (Node 24, or `npm i -g npm@latest` on Node 20), remove `NODE_AUTH_TOKEN`, and change the "NPM_TOKEN is not set" skip.
 3. After one successful OIDC release: delete the `NPM_TOKEN` secret, revoke the token, and set the package to disallow token publishing.
 
+## Optional modules
+
+Adding an optional module (MCP, devcontainer, or a new one) is a registry entry plus templates: see [CONTRIBUTING.md](CONTRIBUTING.md#adding-an-optional-module). It ships as a `feat:` commit, so it bumps the minor version.
+
 ## Known gaps
 
 - **(pending)** `test.yml` and `release.yml` are not on GitHub yet (blocked on the `workflow` scope). Until then, releases are manual.

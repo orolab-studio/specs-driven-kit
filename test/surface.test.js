@@ -68,7 +68,7 @@ test('setup detects the tool and stack, writes commands, and keeps edited comman
   assert.match(fs.readFileSync(path.join(dir, 'scripts/sdk'), 'utf8'), /github:orolab-studio\/specs-driven-kit#/);
   const check = run(['check', '--dir', dir]);
   assert.match(check.stdout, /WARN mutation/);
-  assert.match(check.stdout, /firewall off/);
+  assert.match(check.stdout, /PASS firewall\s+n\/a \(devcontainer off/);
 
   fs.writeFileSync(path.join(dir, '.cursor/commands/sdk/ask.md'), 'USER EDIT\n');
   assert.equal(run(['setup', '--yes', '--dir', dir]).status, 0);

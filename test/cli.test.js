@@ -124,7 +124,7 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.match(dry.stdout, /would-create/);
   assert.equal(fs.existsSync(path.join(dir, 'CLAUDE.md')), false);
 
-  const real = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--dir', dir]);
+  const real = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--with', 'mcp,devcontainer', '--dir', dir]);
   assert.equal(real.status, 0, real.stderr);
   assert.match(real.stdout, /\d+ created, \d+ merged, \d+ skipped/);
   assert.match(real.stdout, /Next: in the agent chat, type \/sdk:init/);
@@ -230,7 +230,7 @@ test('codex, kiro, and cursor layouts', () => {
   assert.equal(run(['check', '--dir', codex]).status, 0);
 
   const kiro = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'kiro', '--areas', 'mobile', '--dir', kiro]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'kiro', '--areas', 'mobile', '--mcp', 'db', '--dir', kiro]).status, 0);
   assert.match(fs.readFileSync(path.join(kiro, '.kiro/steering/product.md'), 'utf8'), /inclusion: always/);
   assert.match(fs.readFileSync(path.join(kiro, '.kiro/steering/mobile.md'), 'utf8'), /fileMatch/);
   assert.equal(fs.existsSync(path.join(kiro, '.kiro/skills/add-mobile-screen/SKILL.md')), true);
@@ -239,7 +239,7 @@ test('codex, kiro, and cursor layouts', () => {
   assert.equal(fs.existsSync(path.join(kiro, 'CLAUDE.md')), false);
 
   const cursor = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'cursor', '--areas', 'db', '--dir', cursor]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'cursor', '--areas', 'db', '--devcontainer', '--dir', cursor]).status, 0);
   assert.equal(fs.existsSync(path.join(cursor, '.cursor/rules/database.mdc')), true);
   assert.equal(fs.existsSync(path.join(cursor, '.cursor/skills/add-db-migration/SKILL.md')), true);
   assert.equal(fs.existsSync(path.join(cursor, '.cursor/commands/sdk/check.md')), true);
@@ -253,7 +253,7 @@ test('codex, kiro, and cursor layouts', () => {
 
 test('check lists a complete install and a leaked secret', () => {
   const dir = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--devcontainer', '--dir', dir]).status, 0);
   const raw = run(['check', '--dir', dir]);
   assert.equal(raw.status, 1);
   assert.match(raw.stdout, /MISS placeholders/);
@@ -433,7 +433,7 @@ test('archive refuses unchecked tasks', () => {
 
 test('optional mutation placeholder does not fail check, mcp placeholders do', () => {
   const dir = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--mcp', 'db', '--dir', dir]).status, 0);
   fillPlaceholders(dir);
   const envFile = path.join(dir, 'scripts/commands.env');
   fs.writeFileSync(envFile, fs.readFileSync(envFile, 'utf8').replace(/^MUTATION_CMD=.*$/m, 'MUTATION_CMD=<MUTATION_CMD>'));

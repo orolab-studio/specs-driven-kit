@@ -73,13 +73,15 @@ Commands come from `scripts/commands.env`. Empty commands skip with a notice. `h
 
 ## Worktrees and sandbox
 
+- Optional modules: `bash scripts/sdk modules` lists them and shows which are on. setup keeps the ones you added.
+
 - `bash scripts/worktree-new.sh <branch>` creates `.worktrees/<branch>`, copies `.env`, and writes `PORT`, `DB_SCHEMA`, `REDIS_PREFIX`, `BROWSER_PROFILE_DIR` to `.worktree.env`. `worktree-prune.sh <branch>` removes it after merge. At most 3 per developer.
 - `parallel-batch` runs up to three approved changes in separate worktrees.
-- Devcontainer: image `<CI_IMAGE>`, no secrets, SSH agent off (`sshAgent: opt-in` in config to enable), firewall off until `SDK_FIREWALL=1`. `.devcontainer/` is committed. setup fills the image, install command, and the firewall hosts from your stack and tool.
+- Devcontainer (optional module, off by default): `bash scripts/sdk add devcontainer` adds it, `bash scripts/sdk remove devcontainer` takes it out. Image `<CI_IMAGE>`, no secrets, SSH agent off (`sshAgent: opt-in` in config to enable), firewall off until `SDK_FIREWALL=1`. `.devcontainer/` is committed. setup fills the image, install command, and the firewall hosts from your stack and tool.
 - Run it: in VS Code or Cursor, `Dev Containers: Reopen in Container`. From a terminal: `npx @devcontainers/cli up --workspace-folder .`, then `npx @devcontainers/cli exec --workspace-folder . bash`.
 - Turn the firewall on: set `"SDK_FIREWALL": "1"` in `containerEnv` of `.devcontainer/devcontainer.json` and rebuild. It needs `NET_ADMIN` (already in `runArgs`). Only the hosts in `.devcontainer/firewall-allow.txt` stay reachable; add a host there when a command is blocked.
 - Machine-local state is git-ignored: `.worktrees/`, `.worktree.env`, `.env*`, `.local/`, `.sdk/` (guard phase and label cache), `.npm-cache/`, `.pnpm-store/`, and `.claude/settings.local.json` for Claude Code.
-- MCP: Claude `.mcp.json`, Cursor `.cursor/mcp.json`, Kiro `.kiro/settings/mcp.json`, Codex `codex mcp`. DB access is read-only. `sdk check --prune` lists unused skills and MCP entries.
+- MCP (optional module, off by default): `bash scripts/sdk add mcp` adds a read-only database server: Claude `.mcp.json`, Cursor `.cursor/mcp.json`, Kiro `.kiro/settings/mcp.json`, Codex `codex mcp`. `bash scripts/sdk remove mcp` takes it out again (edited files are kept). DB access is read-only. `sdk check --prune` lists unused skills and MCP entries.
 
 ## Habits
 

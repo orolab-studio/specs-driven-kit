@@ -148,6 +148,8 @@ test('husky versus .githooks is found, keep-theirs leaves core.hooksPath and the
 
 test('replace overwrites the kit path after a backup and moves a differently named file aside', () => {
   const dir = project({ '.github/pull_request_template.md': 'My PR template\n', '.devcontainer/devcontainer.json': '{"image":"mine"}\n' });
+  sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend', '--devcontainer']);
+  assert.equal(read(dir, '.devcontainer/devcontainer.json'), '{"image":"mine"}\n', 'without a decision setup keeps theirs');
   sdk(dir, ['decide', 'pr-template=replace', 'devcontainer=replace']);
   sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend']);
   assert.ok(exists(dir, '.github/PULL_REQUEST_TEMPLATE.md'));
@@ -159,7 +161,8 @@ test('replace overwrites the kit path after a backup and moves a differently nam
 
 test('contributor docs, dev container, code owners and lint config are listed; info items need no decision', () => {
   const dir = project({ 'CONTRIBUTING.md': '# Contribute\n', 'CODEOWNERS': '* @me\n', '.editorconfig': 'root = true\n', '.devcontainer.json': '{}\n' });
-  const report = audit(dir);
+  const report = audit(dir, ['--devcontainer']);
+  assert.equal(overlap(audit(dir), 'devcontainer'), undefined, 'devcontainer off: no overlap');
   assert.equal(overlap(report, 'playbook').needsDecision, false);
   assert.equal(overlap(report, 'style').needsDecision, false);
   assert.match(overlap(report, 'codeowners').reason, /before a root CODEOWNERS/);
