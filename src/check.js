@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig, selectedTools } from './config.js';
+import { readCanonical } from './prune.js';
 import { CORE_SKILLS, DEFAULT_MODULES, LEGACY_SKILLS, MARKER, WORKSPACE } from './constants.js';
 import { featureMapDrift } from './feature-map.js';
 import { mcpRel, ruleRel, skillPath, skillRoot } from './layout.js';
@@ -66,6 +67,12 @@ function ciWorkflow(dir) {
   return { text: primary || alt, rel: primary ? primaryRel : altRel };
 }
 
+// A file the owner chose to keep (keep-theirs) stands in for the kit file.
+function theirs(canonical, id) {
+  const entry = canonical[id];
+  return entry?.choice === 'keep-theirs' && entry.path ? entry.path : '';
+}
+
 function hookReady(dir, name) {
   const text = read(dir, hookFile(name));
   if (name === 'claude') return text.includes('scripts/guard.sh') && text.includes('Read(./.env');
@@ -98,6 +105,7 @@ function skillLinksMatch(dir, tools) {
 
 export function evaluate(dir) {
   const config = readConfig(dir);
+  const canonical = readCanonical(dir);
   const items = [];
   if (!config) {
     items.push(item('config', false, `${WORKSPACE}/config.yaml`, 'not initialized'));
@@ -146,7 +154,11 @@ export function evaluate(dir) {
 
   const devcontainer = read(dir, path.join('.devcontainer', 'devcontainer.json'));
   const firewall = read(dir, path.join('.devcontainer', 'init-firewall.sh'));
-  items.push(
+  const ownDev = theirs(canonical, 'devcontainer');
+  if (ownDev) {
+    const text = read(dir, ownDev);
+    items.push(item('devcontainer', /"image"|"build"|dockerComposeFile/.test(text), ownDev, 'yours (keep-theirs)'));
+  } else items.push(
     item(
       'devcontainer',
       devcontainer.includes('"image"') &&
@@ -174,19 +186,24 @@ export function evaluate(dir) {
   const pr =
     exists(dir, path.join('.github', 'PULL_REQUEST_TEMPLATE.md')) ||
     exists(dir, path.join('.github', 'PULL_REQUEST_TEMPLATE', 'specs-driven.md'));
-  items.push(item('pr-template', pr, '.github/PULL_REQUEST_TEMPLATE.md'));
+  const ownPr = theirs(canonical, 'pr-template');
+  items.push(ownPr ? item('pr-template', exists(dir, ownPr), ownPr, 'yours (keep-theirs)') : item('pr-template', pr, '.github/PULL_REQUEST_TEMPLATE.md'));
 
   items.push(item('worktree-new', exists(dir, 'scripts/worktree-new.sh'), 'scripts/worktree-new.sh'));
   items.push(item('worktree-prune', exists(dir, 'scripts/worktree-prune.sh'), 'scripts/worktree-prune.sh'));
   items.push(item('worktree-doc', playbook.includes('.worktrees'), `${WORKSPACE}/PLAYBOOK.md`));
 
   items.push(item('guard', read(dir, 'scripts/guard.sh').includes('outside plan'), 'scripts/guard.sh'));
-  items.push(item('pre-commit', hookLayerOk(dir), 'lefthook.yml'));
-  const ciFile = ciWorkflow(dir);
-  items.push(item('ci', ciReady(ciFile.text), ciFile.rel));
+  const ownHooks = theirs(canonical, 'hooks');
+  const hookText = !ownHooks ? '' : ownHooks.endsWith('/') ? `${read(dir, `${ownHooks}pre-commit`)}\n${read(dir, `${ownHooks}pre-push`)}` : read(dir, ownHooks);
+  if (ownHooks) items.push(item('pre-commit', hookText.includes('scripts/pre-commit.sh'), ownHooks, 'yours (keep-theirs): call scripts/pre-commit.sh and scripts/ci-gates.sh test'));
+  else items.push(item('pre-commit', hookLayerOk(dir), 'lefthook.yml'));
+  const ownCi = theirs(canonical, 'ci');
+  const ciFile = ownCi ? { text: read(dir, ownCi), rel: ownCi } : ciWorkflow(dir);
+  items.push(item('ci', ownCi ? ciFile.text.includes('ci-gates.sh') : ciReady(ciFile.text), ciFile.rel, ownCi ? 'yours (keep-theirs): call scripts/ci-gates.sh' : ''));
   items.push(item('gitleaks', read(dir, '.gitleaks.toml').includes('useDefault') && read(dir, 'scripts/guard.sh').includes('gitleaks git'), '.gitleaks.toml'));
   items.push(item('ci-gates', read(dir, 'scripts/ci-gates.sh').includes('eslint-disable'), 'scripts/ci-gates.sh'));
-  items.push(item('git-hooks', read(dir, '.githooks/pre-commit').includes('pre-commit.sh'), '.githooks/pre-commit'));
+  if (!ownHooks) items.push(item('git-hooks', read(dir, '.githooks/pre-commit').includes('pre-commit.sh'), '.githooks/pre-commit'));
   items.push(item('ruleset', read(dir, `${WORKSPACE}/ruleset.json`).includes('pull_request'), `${WORKSPACE}/ruleset.json`));
   const hookProblems = tools.filter((name) => !hookReady(dir, name));
   items.push(item('hooks', hookProblems.length === 0, hookProblems[0] ? hookFile(hookProblems[0]) : hookFile(tool)));
@@ -241,8 +258,9 @@ export function evaluate(dir) {
     ),
   );
   items.push(item('agent-prompt', read(dir, `${WORKSPACE}/agent-prompt.md`).includes('DATA'), `${WORKSPACE}/agent-prompt.md`));
-  const codeowners = read(dir, path.join('.github', 'CODEOWNERS'));
-  items.push(item('codeowners', codeowners.includes('specs-driven/config.yaml') && codeowners.includes('.github/workflows/'), '.github/CODEOWNERS'));
+  const ownOwners = theirs(canonical, 'codeowners');
+  const codeowners = read(dir, ownOwners || path.join('.github', 'CODEOWNERS'));
+  items.push(item('codeowners', codeowners.includes('specs-driven/config.yaml') && Boolean(ownOwners || codeowners.includes('.github/workflows/')), ownOwners || '.github/CODEOWNERS', ownOwners ? 'yours (keep-theirs)' : ''));
   const ruleset = read(dir, `${WORKSPACE}/ruleset.json`);
   items.push(
     item(

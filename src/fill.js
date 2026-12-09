@@ -4,6 +4,7 @@ import { readConfig, writeConfig } from './config.js';
 import { AREAS, DEFAULT_MODULES, WORKSPACE } from './constants.js';
 import { ruleRel } from './layout.js';
 
+const DEVCONTAINER_KEYS = ['REPO_NAME', 'CI_IMAGE', 'INSTALL_CMD'];
 const COMMAND_KEYS = ['FORMAT_CMD', 'LINT_CMD', 'TYPECHECK_CMD', 'TEST_CMD', 'BUILD_CMD', 'MUTATION_CMD', 'BOUNDARY_CMD'];
 const LAYOUT_TOKENS = { web: '<WEB_ROOT>', backend: '<API_ROOT>', db: '<DB_ROOT>', mobile: '<MOBILE_ROOT>' };
 const SAFE_PATH = /^[A-Za-z0-9._/-]+$/;
@@ -37,6 +38,20 @@ function fillCommand(dir, key, value) {
   return `filled ${key}`;
 }
 
+function fillDevcontainerKey(dir, key, value) {
+  if (/["\\]/.test(value)) throw new Error(`rejected ${key}: quotes and backslashes are not allowed`);
+  let changed = false;
+  for (const rel of ['.devcontainer/devcontainer.json', 'specs-driven/PLAYBOOK.md']) {
+    const file = path.join(dir, rel);
+    const text = readText(file);
+    if (text.includes(`<${key}>`)) {
+      fs.writeFileSync(file, text.replaceAll(`<${key}>`, value));
+      changed = true;
+    }
+  }
+  return changed ? `filled ${key}` : `kept ${key} (already set)`;
+}
+
 function fillModule(dir, area, value) {
   const config = readConfig(dir);
   if (!config) throw new Error('No specs-driven/config.yaml. Run setup first.');
@@ -59,7 +74,7 @@ function fillModule(dir, area, value) {
 export function fillValues(dir, pairs) {
   const lines = [];
   let ok = pairs.length > 0;
-  if (!pairs.length) lines.push('usage: bash scripts/sdk fill KEY=VALUE ... (keys: ' + [...COMMAND_KEYS, 'modules.<web|backend|db|mobile>'].join(', ') + ')');
+  if (!pairs.length) lines.push('usage: bash scripts/sdk fill KEY=VALUE ... (keys: ' + [...COMMAND_KEYS, ...DEVCONTAINER_KEYS, 'modules.<web|backend|db|mobile>'].join(', ') + ')');
   for (const pair of pairs) {
     const at = pair.indexOf('=');
     const key = at === -1 ? pair : pair.slice(0, at);
@@ -68,7 +83,8 @@ export function fillValues(dir, pairs) {
       if (/owner/i.test(key)) throw new Error(`rejected ${key}: a human sets the owner`);
       if (!value) throw new Error(`rejected ${key}: empty value`);
       if (/[\r\n]/.test(value)) throw new Error(`rejected ${key}: newline in value`);
-      if (COMMAND_KEYS.includes(key)) lines.push(fillCommand(dir, key, value));
+      if (DEVCONTAINER_KEYS.includes(key)) lines.push(fillDevcontainerKey(dir, key, value));
+      else if (COMMAND_KEYS.includes(key)) lines.push(fillCommand(dir, key, value));
       else if (key.startsWith('modules.') && AREAS[key.slice(8)]) lines.push(fillModule(dir, key.slice(8), value));
       else throw new Error(`rejected ${key}: unknown key`);
     } catch (error) {

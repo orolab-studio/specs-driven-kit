@@ -4,9 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseConfig, readConfig, writeConfig } from './config.js';
 import { AREA_SKILLS, AREAS, COMMANDS, CORE_SKILLS, MARKER, TOOLS, packageRoot } from './constants.js';
+import { detectDevcontainer, renderDevcontainer, renderFirewallAllow } from './devcontainer.js';
 import { renderFeatureMap } from './feature-map.js';
+import { readCanonical } from './prune.js';
 import { claudePointer, invocationHint, kiroPointer, mcpRel, ruleRel, skillPath, skillRoot, wrapInstruction, wrapRule } from './layout.js';
-import { detectModules, detectStack, renderCommandsEnv } from './stack.js';
+import { detectModules, detectStack, platformsFromAreas, renderCommandsEnv } from './stack.js';
 
 function readTemplate(rel) {
   return fs.readFileSync(path.join(packageRoot, 'templates', rel), 'utf8');
@@ -63,6 +65,8 @@ function pushFile(plan, dir, rel, content, extra = {}) {
     executable: Boolean(extra.executable),
     keep: Boolean(extra.keep),
     skill: extra.skill || '',
+    refresh: false,
+    backup: false,
   });
 }
 
@@ -97,7 +101,16 @@ function mergeClaudeSettings(existingText, incomingText) {
   return { content: `${JSON.stringify(existing, null, 2)}\n` };
 }
 
-const GITIGNORE_LINES = ['.worktrees/', '.worktree.env', '.env', '.env.*', '!.env.example', '.local/', '.sdk/'];
+// Machine-local state the kit or its agents write: worktrees and their env, secrets,
+// per-worktree runtime data (.local/), guard phase and label cache (.sdk/), and
+// package caches used by sandboxed worktrees. Claude Code also writes a personal
+// settings file that must not be committed.
+const TOOL_GITIGNORE = { claude: ['.claude/settings.local.json'] };
+
+export function gitignoreLines(tools = []) {
+  const base = readTemplate('gitignore').split('\n').map((line) => line.trim()).filter(Boolean);
+  return [...new Set([...base, ...tools.flatMap((tool) => TOOL_GITIGNORE[tool] || [])])];
+}
 
 function slashFor(tool, name) {
   if (tool === 'codex') return name === 'sdk' ? '/prompts:sdk' : `/prompts:sdk-${name}`;
@@ -196,7 +209,7 @@ export function linkCodexPrompts(dir, home = os.homedir()) {
 function appendGitignore(existingText, incomingText) {
   if (!existingText) return { content: newline(incomingText) };
   const lines = existingText.split(/\r?\n/).map((line) => line.trim());
-  const wanted = GITIGNORE_LINES;
+  const wanted = incomingText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const missing = wanted.filter((line) => {
     if (lines.includes(line)) return false;
     if (line === '.worktrees/' && lines.includes('.worktrees')) return false;
@@ -298,6 +311,43 @@ function ciWorkflowRel(dir) {
   return alt;
 }
 
+// Files that stand in for each overlap id in the plan.
+const OVERLAP_RELS = {
+  ci: ['.github/workflows/ci.yml', '.github/workflows/specs-driven-ci.yml'],
+  hooks: ['.githooks/pre-commit', '.githooks/pre-push', 'lefthook.yml'],
+  devcontainer: ['.devcontainer/devcontainer.json'],
+  codeowners: ['.github/CODEOWNERS'],
+};
+
+// The user's recorded decisions (specs-driven/manifest.json) change the plan:
+// keep-theirs drops the kit file, replace overwrites it after a backup.
+function applyDecisions(dir, plan, prRel) {
+  const decisions = readCanonical(dir);
+  let next = plan;
+  for (const [id, entry] of Object.entries(decisions)) {
+    const rels = id === 'pr-template' ? [prRel.split(path.sep).join('/'), '.github/PULL_REQUEST_TEMPLATE.md'] : OVERLAP_RELS[id];
+    if (!rels) continue;
+    if (entry.choice === 'keep-theirs') {
+      next = next.filter((item) => !rels.includes(item.rel));
+    } else if (entry.choice === 'replace') {
+      for (const item of next) {
+        if (!rels.includes(item.rel)) continue;
+        item.refresh = true;
+        item.backup = true;
+        if (id === 'ci') {
+          item.rel = '.github/workflows/ci.yml';
+          item.dest = path.join(dir, item.rel);
+        }
+        if (id === 'pr-template') {
+          item.rel = '.github/PULL_REQUEST_TEMPLATE.md';
+          item.dest = path.join(dir, item.rel);
+        }
+      }
+    }
+  }
+  return next;
+}
+
 export function planInit(dir, options) {
   const existing = readConfig(dir);
   const requested = options.tools || [options.tool];
@@ -337,6 +387,8 @@ export function planInit(dir, options) {
       );
     }
   }
+  const platformsForImage = platforms.length ? platforms : platformsFromAreas(areas);
+  const sandbox = detectDevcontainer(dir, { platforms: platformsForImage, tools });
   const skillFiles = [];
   for (const skill of skills) {
     const content = readTemplate(path.join('skills', skill, 'SKILL.md'));
@@ -348,16 +400,21 @@ export function planInit(dir, options) {
     plan.push({ rel: skillRoot(tool), dest: path.join(dir, skillRoot(tool)), linkTo: skillRoot(primary), skillFiles });
   }
   pushFile(plan, dir, path.join('specs-driven', 'config.yaml'), writeConfig(config), { merge: 'config' });
-  pushFile(plan, dir, path.join('specs-driven', 'PLAYBOOK.md'), withOwner(readTemplate('PLAYBOOK.md'), owner).replaceAll('{{SKILLS_DIR}}', skillsDir));
+  pushFile(
+    plan,
+    dir,
+    path.join('specs-driven', 'PLAYBOOK.md'),
+    withOwner(readTemplate('PLAYBOOK.md'), owner).replaceAll('{{SKILLS_DIR}}', skillsDir).replaceAll('<CI_IMAGE>', sandbox.image || '<CI_IMAGE>'),
+  );
   pushFile(plan, dir, path.join('specs-driven', 'specs', '.gitkeep'), '\n');
   pushFile(plan, dir, path.join('specs-driven', 'changes', 'archive', '.gitkeep'), '\n');
   pushFile(plan, dir, 'GOVERNANCE.md', withOwner(fs.readFileSync(path.join(packageRoot, 'GOVERNANCE.md'), 'utf8'), owner));
   pushFile(plan, dir, 'REVIEW.md', readTemplate('REVIEW.md'), { keep: true });
-  pushFile(plan, dir, path.join('.devcontainer', 'devcontainer.json'), readTemplate('devcontainer/devcontainer.json'));
+  pushFile(plan, dir, path.join('.devcontainer', 'devcontainer.json'), renderDevcontainer(sandbox, tools));
   pushFile(plan, dir, path.join('.devcontainer', 'init-firewall.sh'), readTemplate('devcontainer/init-firewall.sh'), {
     executable: true,
   });
-  pushFile(plan, dir, path.join('.devcontainer', 'firewall-allow.txt'), readTemplate('devcontainer/firewall-allow.txt'));
+  pushFile(plan, dir, path.join('.devcontainer', 'firewall-allow.txt'), renderFirewallAllow(sandbox));
   for (const tool of tools) {
     const mcp = mcpRel(tool);
     if (mcp) pushFile(plan, dir, mcp, readTemplate('mcp/mcp.json'));
@@ -433,8 +490,8 @@ export function planInit(dir, options) {
       merge: 'json-hooks',
     });
   }
-  pushFile(plan, dir, '.gitignore', readTemplate('gitignore'), { merge: 'gitignore' });
-  return { plan, config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
+  pushFile(plan, dir, '.gitignore', gitignoreLines(tools).join('\n'), { merge: 'gitignore' });
+  return { plan: applyDecisions(dir, plan, prRel), config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
 }
 
 function keptSkill(name) {
@@ -573,7 +630,23 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
       continue;
     }
     const exists = fs.existsSync(item.dest);
-    const writeOver = overwrite || item.always;
+    const writeOver = overwrite || item.always || item.refresh;
+    if (item.refresh && !item.merge && !item.keep && exists) {
+      const current = fs.readFileSync(item.dest, 'utf8');
+      if (current === item.content) {
+        results.push({ path: item.rel, action: 'unchanged' });
+        continue;
+      }
+      if (dryRun) {
+        results.push({ path: item.rel, action: 'would-update', note: item.backup ? 'replaces yours; backup kept' : 'kit file updated in place' });
+        continue;
+      }
+      if (item.backup) fs.writeFileSync(`${item.dest}.sdk-backup`, current);
+      fs.writeFileSync(item.dest, item.content);
+      if (item.dest.endsWith('.sh') || item.executable) fs.chmodSync(item.dest, 0o755);
+      results.push({ path: item.rel, action: 'update', note: item.backup ? `replaced yours; backup at ${item.rel}.sdk-backup` : 'outdated kit file updated in place' });
+      continue;
+    }
     if (item.keep && exists) {
       results.push({ path: item.rel, action: 'skip' });
       continue;

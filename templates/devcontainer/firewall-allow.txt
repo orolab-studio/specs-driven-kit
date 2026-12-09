@@ -1,11 +1,3 @@
 # One host per line. Used only when SDK_FIREWALL=1.
-github.com
-api.github.com
-registry.npmjs.org
-pypi.org
-files.pythonhosted.org
-proxy.golang.org
-repo.maven.apache.org
-crates.io
-static.crates.io
-api.anthropic.com
+# setup writes the hosts for your stack and tool here: GitHub, the package registry, and the agent's API.
+# Add a host when a command is blocked. Remove hosts you do not need.
