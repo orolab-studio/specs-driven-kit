@@ -116,7 +116,7 @@ function overlapList(dir, decided) {
       kit: '.github/workflows/ci.yml',
       existing: ci,
       recommend: 'keep-theirs',
-      reason: 'Adding the kit workflow means two CI runs per PR. Keep yours and add the kit gates (`bash scripts/ci-gates.sh test`, gitleaks, semgrep) as steps.',
+      reason: 'Adding the kit workflow means two CI runs per PR. Keep yours and add the kit gates as steps: `bash scripts/ci-gates.sh test`, the secret scan `uses: ./.github/actions/gitleaks` (checkout with fetch-depth 0, `with: base-ref: ${{ github.event.pull_request.base.ref }}`), and semgrep.',
     });
   }
 

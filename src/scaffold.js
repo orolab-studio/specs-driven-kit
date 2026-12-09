@@ -303,6 +303,8 @@ function mergeConfigText(existingText, incomingText) {
   return { content: newline(content), unchanged: same };
 }
 
+export const GITLEAKS_ACTION = path.join('.github', 'actions', 'gitleaks', 'action.yml');
+
 function ciWorkflowRel(dir) {
   const primary = path.join('.github', 'workflows', 'ci.yml');
   const alt = path.join('.github', 'workflows', 'specs-driven-ci.yml');
@@ -459,6 +461,8 @@ export function planInit(dir, options) {
   pushFile(plan, dir, 'lefthook.yml', readTemplate('lefthook.yml'));
   pushFile(plan, dir, path.join('scripts', 'commands.env'), commandsEnv);
   pushFile(plan, dir, ciWorkflowRel(dir), readTemplate(path.join('github', 'workflows', 'ci.yml')));
+  // Installed even when your own CI stays canonical: add `uses: ./.github/actions/gitleaks` to it.
+  pushFile(plan, dir, GITLEAKS_ACTION, readTemplate(path.join('github', 'actions', 'gitleaks', 'action.yml')));
   const reviewName = primary === 'claude' ? 'agent-review.yml' : `agent-review-${primary}.yml`;
   const review = readTemplate(path.join('github', 'workflows', reviewName)).replaceAll('{{REVIEW_SKILL}}', skillPath(primary, 'reviewer'));
   pushFile(plan, dir, path.join('.github', 'workflows', 'agent-review.yml'), review);

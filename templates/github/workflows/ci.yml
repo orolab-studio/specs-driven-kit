@@ -25,10 +25,12 @@ jobs:
       - name: fetch base
         if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
         run: git fetch origin ${{ github.event.pull_request.base.ref }}
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # GITLEAKS_LICENSE is required for a GitHub Organization, not for a personal account.
+      # Secret scan: the kit's composite action runs the gitleaks CLI (no license key needed)
+      # and caches the binary. On a PR it scans only origin/<base>..HEAD.
+      - name: gitleaks
+        uses: ./.github/actions/gitleaks
+        with:
+          base-ref: ${{ github.event.pull_request.base.ref }}
       - name: format
         run: bash scripts/ci-gates.sh format
       - name: lint

@@ -14,6 +14,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      # Dogfood: the same composite action the kit installs into user repos.
+      - name: gitleaks
+        id: gitleaks
+        uses: ./templates/github/actions/gitleaks
+        with:
+          base-ref: ${{ github.base_ref }}
+      - name: gitleaks cache result
+        env:
+          HIT: ${{ steps.gitleaks.outputs.cache-hit }}
+        run: echo "gitleaks binary from cache - $HIT"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
@@ -24,3 +36,10 @@ jobs:
         run: |
           bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
           ./actionlint -color
+          # ci.yml and the actions, laid out as they land in a user repo (other templates hold {{placeholders}}).
+          tmp="$(mktemp -d)"
+          mkdir -p "$tmp/.github/workflows" "$tmp/.github/actions"
+          cp templates/github/workflows/ci.yml "$tmp/.github/workflows/"
+          cp -R templates/github/actions/. "$tmp/.github/actions/"
+          git -C "$tmp" init -q
+          (cd "$tmp" && "$OLDPWD/actionlint" -color)
