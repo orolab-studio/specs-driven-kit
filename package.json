@@ -1,6 +1,6 @@
 {
   "name": "@orolab/specs-driven-kit",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Stack-agnostic specs-driven starter kit for AI-driven development levels 1-8.",
   "type": "module",
   "bin": {
