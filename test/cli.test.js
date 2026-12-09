@@ -402,7 +402,11 @@ test('init appends a managed block and does not duplicate a marked PR template',
   const plain = tmp();
   fs.mkdirSync(path.join(plain, '.github'), { recursive: true });
   fs.writeFileSync(path.join(plain, '.github/PULL_REQUEST_TEMPLATE.md'), '# Local template\n');
-  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', plain]).status, 0);
+  const pending = run(['init', '--yes', '--tool', 'claude', '--dir', plain]);
+  assert.equal(pending.status, 0);
+  assert.match(pending.stdout, /1 file overlap to settle \(pr-template\)/);
+  assert.equal(fs.existsSync(path.join(plain, '.github/PULL_REQUEST_TEMPLATE/specs-driven.md')), false, 'pending: nothing beside yours yet');
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--decide', 'pr-template=keep-both', '--dir', plain]).status, 0);
   assert.equal(fs.existsSync(path.join(plain, '.github/PULL_REQUEST_TEMPLATE/specs-driven.md')), true);
 });
 
@@ -472,7 +476,11 @@ test('existing lefthook.yml is not silent and a foreign ci.yml gets its own work
   fs.writeFileSync(path.join(dir, 'lefthook.yml'), 'pre-commit:\n  commands:\n    lint:\n      run: true\n');
   fs.mkdirSync(path.join(dir, '.github/workflows'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.github/workflows/ci.yml'), 'name: other\non: [push]\n');
-  const init = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--dir', dir]);
+  const first = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--dir', dir]);
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /1 file overlap to settle \(hooks\)/);
+  assert.match(first.stdout, /hooks decision pending/);
+  const init = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--decide', 'hooks=keep-both', '--dir', dir]);
   assert.equal(init.status, 0, init.stderr);
   assert.match(init.stdout, /Merge this snippet/);
   assert.match(init.stdout, /scripts\/pre-commit\.sh/);

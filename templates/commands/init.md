@@ -1,5 +1,5 @@
 ---
-description: Scan this project once after install and fill the blanks the kit left.
+description: Run once after install. Settle the file overlaps setup left for you, then scan the project and fill the blanks.
 ---
 <!-- specs-driven-kit:managed -->
 
