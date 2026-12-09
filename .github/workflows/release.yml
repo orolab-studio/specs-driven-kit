@@ -1,0 +1,60 @@
+name: release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: ${{ !startsWith(github.event.head_commit.message, 'chore(release)') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          registry-url: https://registry.npmjs.org
+      - run: npm test
+      - name: Next version
+        id: version
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          version="$(node scripts/next-version.mjs)"
+          if [[ -z "$NPM_TOKEN" ]]; then
+            echo "::warning::NPM_TOKEN is not set; skipping release."
+            version=""
+          fi
+          name="$(node -p "require('./package.json').name")"
+          if [[ -n "$version" ]] && npm view "${name}@${version}" version >/dev/null 2>&1; then
+            echo "v${version} is already on npm; skipping."
+            version=""
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Bump, tag, publish, release
+        if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/next-version.mjs --notes > "$RUNNER_TEMP/notes.md"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          npm version "$VERSION" --no-git-tag-version
+          git commit -am "chore(release): v${VERSION} [skip ci]"
+          git tag "v${VERSION}"
+          npm publish --access public
+          git push origin HEAD:main "v${VERSION}"
+          gh release create "v${VERSION}" --title "v${VERSION}" --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Merge main back into develop
+        run: |
+          git fetch origin develop main
+          git checkout -B develop origin/develop
+          git merge --no-edit origin/main
+          git push origin develop
