@@ -51,7 +51,7 @@ const ALIASES = {
 
 function helpText() {
   return [
-    'npx @orolab/specs-driven-kit@latest [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--levels 1,2,3,...] [--mcp none|db] [--devcontainer|--no-devcontainer] [--with ids] [--without ids] [--force] [--verbose]',
+    'npx @orolab/specs-driven-kit@latest [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--levels 1,2,3,...] [--mcp none|db] [--devcontainer (turns on L2)] [--with ids] [--without ids] [--force] [--verbose]',
     '  Install or update the kit in this project. Files of tools and platforms you did not select are removed when unedited.',
     '  --exact: use exactly the --tool list (drop other tools). --no-prune: keep files of unselected tools and platforms.',
     '  --yes: no questions. --dry-run: print the plan. --json: machine output. --dir <path>: target repo.',

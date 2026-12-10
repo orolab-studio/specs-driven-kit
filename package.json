@@ -14,7 +14,9 @@
     "README.md",
     "LICENSE",
     "NOTICE.md",
-    "GOVERNANCE.md"
+    "GOVERNANCE.md",
+    "GUIDE.md",
+    "RELEASING.md"
   ],
   "engines": {
     "node": ">=18"
