@@ -133,7 +133,30 @@ function listedOwners(dir) {
   return names;
 }
 
-function approvalError(dir, proposal) {
+function firstField(text, key) {
+  const match = text.match(new RegExp(`^${key}:[ \\t]*(.*)$`, 'm'));
+  return match ? match[1].replace(/\s+/g, '') : '';
+}
+
+function hasFiles(folder) {
+  if (!fs.existsSync(folder)) return false;
+  return fs.readdirSync(folder, { withFileTypes: true }).some((entry) => (entry.isDirectory() ? hasFiles(path.join(folder, entry.name)) : true));
+}
+
+// A bug fix opened by `sdk fix` needs no plan-approved label; the PR review approves it.
+// Same rule as guard.sh and ci-gates.sh: Kind: fix, Tier: tier-0, Risk: low, no spec delta, no tasks.
+export function isFastFix(dir, id) {
+  if (!id) return false;
+  const folder = changeDir(dir, id);
+  const file = path.join(folder, 'proposal.md');
+  if (!fs.existsSync(file) || !fs.existsSync(path.join(folder, 'design.md'))) return false;
+  const proposal = fs.readFileSync(file, 'utf8');
+  if (firstField(proposal, 'Kind') !== 'fix' || firstField(proposal, 'Tier') !== 'tier-0' || firstField(proposal, 'Risk') !== 'low') return false;
+  return !fs.existsSync(path.join(folder, 'tasks.md')) && !hasFiles(path.join(folder, 'specs'));
+}
+
+function approvalError(dir, proposal, id) {
+  if (isFastFix(dir, id)) return '';
   const raw = approvedBy(proposal);
   const name = normLogin(raw);
   const owners = listedOwners(dir);
@@ -149,8 +172,8 @@ function approvalError(dir, proposal) {
   return `${note}. Approved-by on the proposal is the local fallback`;
 }
 
-export function planApproval(dir, proposal) {
-  const error = approvalError(dir, proposal);
+export function planApproval(dir, proposal, id) {
+  const error = approvalError(dir, proposal, id);
   return { ok: !error, error };
 }
 
@@ -325,7 +348,7 @@ export function validateChange(dir, id, options = {}) {
   }
 
   if (options.forApply) {
-    const approval = approvalError(dir, proposal);
+    const approval = approvalError(dir, proposal, id);
     if (approval) errors.push(`${approval}\nFix: an owner adds the plan-approved label`);
   }
   if (options.trace) errors.push(...traceErrors(dir, id));

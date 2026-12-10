@@ -276,6 +276,47 @@ if [[ "$part" == prune ]]; then
   exit 0
 fi
 
+fix_field() {
+  sed -n "s/^$1:[[:space:]]*//p" "$2" | head -n 1 | tr -d '[:space:]'
+}
+
+# Same rule as guard.sh: a tier-0, low-risk `sdk fix` change (Kind: fix) with no spec delta and no tasks
+# needs no plan-approved label; the PR review approves it.
+change_is_fast_fix() {
+  local folder="$1" proposal="$1/proposal.md"
+  [[ -f "$proposal" && -f "$folder/design.md" ]] || return 1
+  [[ "$(fix_field Kind "$proposal")" == fix ]] || return 1
+  [[ "$(fix_field Tier "$proposal")" == tier-0 ]] || return 1
+  [[ "$(fix_field Risk "$proposal")" == low ]] || return 1
+  [[ -e "$folder/tasks.md" ]] && return 1
+  if [[ -d "$folder/specs" ]] && [[ -n "$(find "$folder/specs" -type f 2>/dev/null | head -n 1)" ]]; then
+    return 1
+  fi
+  return 0
+}
+
+# CI, lint and type config, agent and kit files, and current specs.
+fix_needs_plan() {
+  case "$1" in
+    scripts/* | lefthook.yml | .githooks/* | CODEOWNERS | .github/* | .gitattributes | .gitleaks.toml | .gitleaksignore | .semgrep* | .devcontainer/* | .mcp.json) return 0 ;;
+    AGENTS.md | CLAUDE.md | GEMINI.md | REVIEW.md | GOVERNANCE.md | .claude/* | .cursor/* | .kiro/* | .codex/* | .agents/* | skills/*) return 0 ;;
+    specs-driven/changes/*) return 1 ;;
+    specs-driven/specs/* | specs-driven/*.md | specs-driven/*.yaml) return 0 ;;
+    eslint.config.* | */eslint.config.* | .eslintrc* | */.eslintrc* | tsconfig*.json | */tsconfig*.json) return 0 ;;
+    .prettierrc* | */.prettierrc* | prettier.config.* | biome.json | biome.jsonc | */biome.json | */biome.jsonc) return 0 ;;
+    ruff.toml | */ruff.toml | .golangci* | .stylelintrc* | .rubocop.yml | phpstan*.neon* | .dependency-cruiser* | stryker.conf* | .importlinter) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+fix_plan_ok() {
+  if [[ -z "${LABEL_ACTORS:-}" && -z "${GH_TOKEN:-}" ]]; then
+    has_label plan-approved
+    return
+  fi
+  plan_ok
+}
+
 plan_gate() {
   local changes="$root/specs-driven/changes" change_dir id file failed=0 real=0 proposal
   [[ -d "$changes" ]] || return 0
@@ -302,6 +343,9 @@ plan_gate() {
       fi
     done < <(find "$change_dir" -type f -name '*.md')
     [[ "$real" -eq 0 ]] && continue
+    if change_is_fast_fix "$change_dir"; then
+      printf 'notice: %s is a tier-0 fix; the PR review is its approval\n' "$id"
+    fi
     proposal="$change_dir/proposal.md"
     if [[ -f "$proposal" ]] && grep -q -E '^Risk:[[:space:]]*(med|high)[[:space:]]*$' "$proposal"; then
       if ! grep -R -q -E '^Flag:[[:space:]]*(none|[A-Za-z0-9_-]+)[[:space:]]*$' "$change_dir"; then
@@ -428,6 +472,25 @@ else
         exit 1
       fi
     fi
+  fi
+
+  # A tier-0 fix skips plan-approved, so CI checks it does not also edit CI, lint, or kit files.
+  fix_ids=""
+  while IFS= read -r file; do
+    [[ "$file" =~ ^specs-driven/changes/([^/]+)/ ]] || continue
+    fix_id="${BASH_REMATCH[1]}"
+    [[ "$fix_id" == archive || " $fix_ids " == *" $fix_id "* ]] && continue
+    change_is_fast_fix "$root/specs-driven/changes/$fix_id" && fix_ids+=" $fix_id"
+  done <<< "$names"
+  if [[ -n "$fix_ids" ]] && ! fix_plan_ok; then
+    while IFS= read -r file; do
+      [[ -n "$file" ]] || continue
+      if fix_needs_plan "$file"; then
+        printf 'fix%s edits %s without plan-approved\n' "$fix_ids" "$file" >&2
+        printf 'Fix: an owner adds the plan-approved label, or move that edit to its own change\n' >&2
+        exit 1
+      fi
+    done <<< "$names"
   fi
 
   while IFS= read -r file; do
