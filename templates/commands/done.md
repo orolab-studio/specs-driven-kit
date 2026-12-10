@@ -1,5 +1,7 @@
 ---
 description: Archive a merged change and refresh the feature map.
+argument-hint: "[change-id]"
+disable-model-invocation: true
 ---
 <!-- specs-driven-kit:managed -->
 

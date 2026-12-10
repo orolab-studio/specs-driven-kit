@@ -1,5 +1,6 @@
 ---
 description: Do the next step for the active change, or print status.
+argument-hint: "[change-id]"
 ---
 <!-- specs-driven-kit:managed -->
 

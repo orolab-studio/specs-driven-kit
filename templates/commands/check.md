@@ -1,5 +1,7 @@
 ---
 description: Check the change, review it, and open or update the PR.
+argument-hint: "[change-id]"
+disable-model-invocation: true
 ---
 <!-- specs-driven-kit:managed -->
 

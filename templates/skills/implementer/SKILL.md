@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Implement tasks.md after the new test fails and the plan is approved. Do not edit tests, migrations, or files outside the design. Do not use this to write the plan.
+description: Implement tasks.md after the new test fails and the plan is approved. Use when /sdk:code reaches the code step or the user asks to implement an approved change. Do not edit tests, migrations, or files outside the design. Do not use this to write the plan.
 ---
 <!-- specs-driven-kit:managed -->
 

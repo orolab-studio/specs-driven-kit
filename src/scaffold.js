@@ -537,6 +537,7 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('specs-driven', 'ruleset.json'), readTemplate('ruleset.json'));
   pushFile(plan, dir, path.join('.github', 'CODEOWNERS'), withOwner(readTemplate('github/CODEOWNERS'), owner));
   if (tools.includes('claude')) {
+    pushFile(plan, dir, path.join('.claude', 'agents', 'reviewer.md'), readTemplate(path.join('agents', 'reviewer.md')));
     pushFile(plan, dir, path.join('.claude', 'settings.json'), readTemplate(path.join('hooks', 'claude-settings.json')), {
       merge: 'claude-settings',
     });

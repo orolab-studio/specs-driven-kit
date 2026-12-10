@@ -1,5 +1,6 @@
 ---
 description: Write the failing test, then implement the approved plan.
+argument-hint: "[change-id]"
 ---
 <!-- specs-driven-kit:managed -->
 
