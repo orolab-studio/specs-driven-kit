@@ -337,3 +337,27 @@ test('boundary is skipped with a stack suggestion and hotfix skips mutation', ()
   assert.equal(hotfix.status, 0, hotfix.stderr);
   assert.match(hotfix.stdout, /skip mutation \(hotfix\)/);
 });
+
+test('L3: a plan edited after plan-approved needs the label again', () => {
+  const dir = repo();
+  const base = head(dir);
+  fs.mkdirSync(path.join(dir, 'specs-driven/changes/add-x'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-x/design.md'), '## Files\n\n- `a.js`\n- `b.js`\n');
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-m', 'plan']);
+  const approved = head(dir);
+  fs.writeFileSync(path.join(dir, 'a.js'), '1\n');
+  fs.writeFileSync(path.join(dir, 'b.js'), '1\n');
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-m', 'code']);
+  const env = { BEFORE_SHA: base, PR_LABELS: 'plan-approved', LABEL_ACTORS: 'plan-approved=shinz', PLAN_APPROVED_SHA: approved };
+  const ok = run(dir, env);
+  assert.doesNotMatch(ok.stderr, /plan changed/, ok.stderr);
+  fs.appendFileSync(path.join(dir, 'specs-driven/changes/add-x/design.md'), '- `c.js`\n');
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-m', 'replan']);
+  const stale = run(dir, env);
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /plan changed after plan-approved \(add-x\)/);
+  assert.equal(run(dir, { ...env, PLAN_APPROVED_SHA: head(dir) }).stderr.includes('plan changed'), false);
+});

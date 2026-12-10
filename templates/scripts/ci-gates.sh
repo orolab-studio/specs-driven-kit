@@ -176,6 +176,29 @@ is_baseline() {
   esac
 }
 
+# The PR head commit at the time <label> was last added (falls back to the last approved review).
+label_sha() {
+  local label="$1" when picked="" sha date
+  when="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/events" --paginate --jq ".[] | select(.event==\"labeled\" and .label.name==\"$label\") | .created_at" 2>/dev/null | tail -n 1 || true)"
+  if [[ -n "$when" ]]; then
+    while IFS=$'\t' read -r sha date; do
+      [[ -n "$sha" && -n "$date" ]] || continue
+      if [[ "$date" == "$when" || "$date" < "$when" ]]; then
+        picked="$sha"
+      fi
+    done < <(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits" --paginate --jq '.[] | [.sha, .commit.committer.date] | @tsv' 2>/dev/null || true)
+  fi
+  if [[ -z "$picked" ]]; then
+    picked="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --jq '[.[] | select(.state=="APPROVED") | .commit_id] | last // ""' 2>/dev/null || true)"
+  fi
+  if [[ -z "$picked" ]]; then
+    printf '%s is set but no commit could be resolved\n' "$label" >&2
+    printf 'Fix: re-add the %s label on the current head\n' "$label" >&2
+    return 1
+  fi
+  printf '%s' "$picked"
+}
+
 load_review_state() {
   if [[ -z "${GH_TOKEN:-}" || -z "${PR_NUMBER:-}" || -z "${GITHUB_REPOSITORY:-}" ]]; then
     return 0
@@ -190,26 +213,12 @@ load_review_state() {
   export LABEL_ACTORS
   approver="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --jq '[.[] | select(.state=="APPROVED" and .user.type != "Bot" and (.user.login | endswith("[bot]") | not)) | .user.login] | last // ""' || true)"
   if [[ -z "${TESTS_APPROVED_SHA:-}" ]] && has_label tests-approved; then
-    picked=""
-    when="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/events" --paginate --jq '.[] | select(.event=="labeled" and .label.name=="tests-approved") | .created_at' 2>/dev/null | tail -n 1 || true)"
-    if [[ -n "$when" ]]; then
-      while IFS=$'\t' read -r sha date; do
-        [[ -n "$sha" && -n "$date" ]] || continue
-        if [[ "$date" == "$when" || "$date" < "$when" ]]; then
-          picked="$sha"
-        fi
-      done < <(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits" --paginate --jq '.[] | [.sha, .commit.committer.date] | @tsv' 2>/dev/null || true)
-    fi
-    if [[ -z "$picked" ]]; then
-      picked="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --jq '[.[] | select(.state=="APPROVED") | .commit_id] | last // ""' 2>/dev/null || true)"
-    fi
-    if [[ -z "$picked" ]]; then
-      printf 'tests-approved is set but no commit could be resolved\n' >&2
-      printf 'Fix: re-add the tests-approved label on the current head\n' >&2
-      exit 1
-    fi
-    TESTS_APPROVED_SHA="$picked"
+    TESTS_APPROVED_SHA="$(label_sha tests-approved)" || exit 1
     export TESTS_APPROVED_SHA
+  fi
+  if [[ -z "${PLAN_APPROVED_SHA:-}" ]] && has_label plan-approved; then
+    PLAN_APPROVED_SHA="$(label_sha plan-approved)" || exit 1
+    export PLAN_APPROVED_SHA
   fi
   PLAN_HUMAN_APPROVAL=0
   PLAN_APPROVER=""
@@ -620,6 +629,25 @@ else
       fi
       exit 1
     fi
+  fi
+
+  # L3: the plan an owner approved is the plan that ships. Plan edits after plan-approved need a new label.
+  if level_on 3 && [[ -n "${PLAN_APPROVED_SHA:-}" && "${CI_LANE:-}" != hotfix ]]; then
+    if ! git cat-file -e "${PLAN_APPROVED_SHA}^{commit}" 2>/dev/null; then
+      printf 'plan-approved commit %s is not in this checkout. Fix: actions/checkout with fetch-depth: 0\n' "$PLAN_APPROVED_SHA" >&2
+      exit 1
+    fi
+    for cid in $diff_changes; do
+      folder="$(change_folder "$cid")"
+      [[ -n "$folder" ]] || continue
+      change_is_fast_fix "$folder" && continue
+      replanned="$(git diff --name-only "$PLAN_APPROVED_SHA" HEAD -- "specs-driven/changes/$cid/proposal.md" "specs-driven/changes/$cid/design.md" "specs-driven/changes/$cid/specs" 2>/dev/null || true)"
+      if [[ -n "$replanned" ]]; then
+        printf 'plan changed after plan-approved (%s):\n%s\n' "$cid" "$replanned" >&2
+        printf 'Fix: an owner reviews the new plan, removes plan-approved, and adds it again\n' >&2
+        exit 1
+      fi
+    done
   fi
 
   # L6: a change with acceptance criteria writes tests first; code needs an owner tests-approved.
