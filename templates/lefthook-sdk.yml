@@ -1,0 +1,10 @@
+# specs-driven-kit git hooks. Your lefthook.yml pulls this file in with `extends:`.
+# Pre-commit stays under 30s [estimate] (limits.preCommitSeconds). Tests run on pre-push.
+pre-commit:
+  commands:
+    sdk-gates:
+      run: bash scripts/pre-commit.sh
+pre-push:
+  commands:
+    sdk-test:
+      run: bash scripts/ci-gates.sh test
