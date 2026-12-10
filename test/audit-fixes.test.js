@@ -145,3 +145,32 @@ test('ci-gates trace never runs the mutation command', () => {
   spawnSync('bash', [gates, 'trace'], { cwd: dir, encoding: 'utf8', env: { ...process.env, SDK_SKIP_GH: '1', MUTATION_CMD: 'touch mutation-ran' } });
   assert.equal(fs.existsSync(path.join(dir, 'mutation-ran')), false);
 });
+
+test('new changes get the next free REQ id and duplicates across open changes fail validate', () => {
+  const dir = repo();
+  assert.equal(setup(dir, ['--tool', 'claude']).status, 0);
+  const sdk = (...args) => spawnSync(process.execPath, [bin, ...args, '--dir', dir], { encoding: 'utf8', env: { ...process.env, SDK_SKIP_GH: '1' } });
+  assert.equal(sdk('change', 'add-a', '--capability', 'alpha').status, 0);
+  assert.equal(sdk('change', 'add-b', '--capability', 'beta').status, 0);
+  const a = fs.readFileSync(path.join(dir, 'specs-driven/changes/add-a/specs/alpha/spec.md'), 'utf8');
+  const bFile = path.join(dir, 'specs-driven/changes/add-b/specs/beta/spec.md');
+  assert.match(a, /^### REQ-001 /m);
+  assert.match(fs.readFileSync(bFile, 'utf8'), /^### REQ-002 /m);
+  fs.writeFileSync(bFile, fs.readFileSync(bFile, 'utf8').replace('REQ-002', 'REQ-001'));
+  const out = sdk('validate', 'add-b');
+  assert.match(out.stdout + out.stderr, /ADDED REQ-001 is already used in specs-driven\/changes\/add-a/);
+});
+
+test('archive without an owner says how to set one', () => {
+  const dir = repo();
+  const out = spawnSync(process.execPath, [bin, '--yes', '--tool', 'claude'], { cwd: dir, encoding: 'utf8', env: { ...process.env, SDK_SKIP_GH: '1' } });
+  assert.equal(out.status, 0, out.stderr);
+  const sdk = (...args) => spawnSync(process.execPath, [bin, ...args, '--dir', dir], { encoding: 'utf8', env: { ...process.env, SDK_SKIP_GH: '1' } });
+  const config = path.join(dir, 'specs-driven/config.yaml');
+  fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace(/^owner:.*$/m, 'owner: "<OWNER>"'));
+  fs.rmSync(path.join(dir, '.github/CODEOWNERS'), { force: true });
+  assert.equal(sdk('change', 'add-a').status, 0);
+  const archived = sdk('archive', 'add-a');
+  assert.notEqual(archived.status, 0);
+  assert.match(archived.stderr, /owner not set\. Fix: set owner: <github-login> in specs-driven\/config\.yaml/);
+});

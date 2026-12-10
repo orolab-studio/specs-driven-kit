@@ -254,12 +254,44 @@ function traceErrors(dir, id) {
   return errors;
 }
 
+// Every REQ id in the repo: merged specs, archived changes, and open changes.
+function reqIds(dir, skip = '') {
+  const ids = new Map();
+  const walk = (folder) => {
+    if (!fs.existsSync(folder)) return;
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const file = path.join(folder, entry.name);
+      if (entry.isDirectory()) {
+        if (skip && file === skip) continue;
+        walk(file);
+      } else if (entry.name.endsWith('.md')) {
+        for (const match of fs.readFileSync(file, 'utf8').matchAll(/^### (REQ-[A-Za-z0-9-]+)/gm)) {
+          if (!ids.has(match[1])) ids.set(match[1], path.relative(dir, file));
+        }
+      }
+    }
+  };
+  walk(path.join(dir, WORKSPACE, 'specs'));
+  walk(path.join(dir, WORKSPACE, 'changes'));
+  return ids;
+}
+
+function nextReq(taken) {
+  let n = 0;
+  for (const id of taken.keys()) {
+    const match = id.match(/^REQ-(\d+)$/);
+    if (match) n = Math.max(n, Number(match[1]));
+  }
+  return `REQ-${String(n + 1).padStart(3, '0')}`;
+}
+
 export function createChange(dir, id, capabilities = []) {
   loadConfig(dir);
   assertId(id);
   for (const capability of capabilities) assertId(capability, 'capability');
   const folder = changeDir(dir, id);
   if (fs.existsSync(folder)) throw new Error(`Change already exists: ${id}`);
+  const taken = reqIds(dir);
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, 'proposal.md'), template('proposal.md', { ID: id }));
   fs.writeFileSync(path.join(folder, 'design.md'), template('design.md', { ID: id }));
@@ -267,7 +299,9 @@ export function createChange(dir, id, capabilities = []) {
   for (const capability of capabilities) {
     const spec = path.join(folder, 'specs', capability, 'spec.md');
     fs.mkdirSync(path.dirname(spec), { recursive: true });
-    fs.writeFileSync(spec, template('delta.md', { CAPABILITY: capability, ID: id }));
+    const req = nextReq(taken);
+    taken.set(req, spec);
+    fs.writeFileSync(spec, template('delta.md', { CAPABILITY: capability, ID: id }).replace('### REQ-001 ', `### ${req} `));
   }
   return { id, capabilities };
 }
@@ -322,9 +356,14 @@ export function validateChange(dir, id, options = {}) {
     if (tasks) errors.push(...placeholderErrors(tasks, 'tasks.md'));
   }
 
+  const elsewhere = reqIds(dir, folder);
   for (const deltaFile of listDeltaFiles(dir, id)) {
     const parsed = parseDelta(fs.readFileSync(deltaFile.file, 'utf8'));
     for (const error of parsed.errors) errors.push(`${deltaFile.capability}: ${error}`);
+    for (const req of parsed.added) {
+      const where = elsewhere.get(req.id);
+      if (where) errors.push(`${deltaFile.capability}: ADDED ${req.id} is already used in ${where}. Fix: use the next free id`);
+    }
     if (parsed.added.length + parsed.modified.length + parsed.removed.length === 0) {
       errors.push(`${deltaFile.capability}: delta has no requirements`);
     }
@@ -389,6 +428,9 @@ export function applyChange(dir, id) {
 }
 
 export function archiveChange(dir, id, today = new Date()) {
+  if (!listedOwners(dir).size) {
+    throw new Error('owner not set. Fix: set owner: <github-login> in specs-driven/config.yaml, then run archive again');
+  }
   const tasksPath = path.join(changeDir(dir, id), 'tasks.md');
   if (fs.existsSync(tasksPath) && /^- \[ \] /m.test(fs.readFileSync(tasksPath, 'utf8'))) {
     throw new Error('tasks.md has unchecked tasks');
