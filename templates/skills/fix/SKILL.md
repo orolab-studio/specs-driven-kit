@@ -15,7 +15,8 @@ description: Use whenever the user reports broken behavior in plain chat, in any
    - Otherwise name the candidates (at most 3) in plain words and ask one question, e.g. "Is this the refund window (REQ-x) or the charge retry (REQ-y)?" If it is another one, rerun the same command with `--req REQ-y`.
    - No line: say it is not tied to an existing requirement and go on.
 3. Follow the `test-writer` skill for one new failing repro. Do not edit an existing test.
-4. Add the files you change to `## Files` in the change's `design.md`. Make the smallest fix that passes the repro. No refactor.
+4. Make the smallest fix that passes the repro. No refactor. Edit code right away: a small fix needs no `plan-approved`; the PR review is its approval. The guard adds each file you touch to `## Files` in `design.md`. Do not edit `Kind:`, `Tier:` or `Risk:`.
+   - Blocked with "CI, lint, or kit files", or a spec needs to change: tell the user in one line that this part needs an owner's `plan-approved`, and stop.
 5. Run `bash scripts/sdk check`, then stop.
 
 Hotfix: branch `hotfix/<id>` (the command prints it), label the PR `hotfix`, one reviewer, do not skip the guard. Open a follow-up spec within 1 day and put its change id in the proposal's `Follow-up:` line; `sdk check` warns until it is there.

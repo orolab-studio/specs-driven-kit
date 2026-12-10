@@ -6,6 +6,8 @@ import { parseBlocks, parseDelta } from './delta.js';
 import { assertId, changeDir, isTestFile, walkTestFiles } from './workspace.js';
 
 const MAX_LINES = 3;
+// Kit and agent files in the git diff (an uncommitted setup) are not the broken path of a bug.
+const KIT_FILE = /^(?:\.claude|\.cursor|\.kiro|\.codex|\.agents|\.github|\.githooks|\.devcontainer|scripts|skills)\/|^(?:AGENTS|CLAUDE|GEMINI|REVIEW|GOVERNANCE)\.md$|^(?:lefthook\.yml|\.mcp\.json|\.gitattributes|\.gitleaks\.toml)$/;
 const STOP = new Set(
   'the and for with that this from into when then than not but are was were has have had its does did doesn wont cant after before while where which what who how why bug bugs fix fixes fixed error issue wrong broken fails failing fail crash crashes should shall must can will just only also all any some more most very'.split(' '),
 );
@@ -284,6 +286,7 @@ function proposalText({ id, description, origin, hotfix, now }) {
     '',
     `Origin: ${origin ? `${origin.capability}/${origin.id} ${origin.title}` : 'none'}`,
     `Fixes: ${origin ? origin.id : 'none'}`,
+    'Kind: fix',
     'Tier: tier-0',
     'Risk: low',
     'Feature flag: none',
@@ -341,7 +344,7 @@ export function createFix(dir, description, options = {}) {
   }
   const origin = candidates[0] || null;
   // Files for the plan: the ones given or changed, else the files the origin change listed.
-  const planFiles = [...extra, ...files.filter((file) => !isTestFile(file))];
+  const planFiles = [...extra, ...files.filter((file) => !isTestFile(file) && !KIT_FILE.test(file))];
   if (!planFiles.length && origin) {
     for (const record of changeRecords(dir)) if (record.reqs.includes(origin.key)) planFiles.push(...record.files.filter((file) => !file.startsWith(`${WORKSPACE}/`)));
   }
@@ -370,7 +373,7 @@ export function createFix(dir, description, options = {}) {
       const next = previous
         .replace(/^Origin:.*$/m, `Origin: ${origin ? `${origin.capability}/${origin.id} ${origin.title}` : 'none'}`)
         .replace(/^Fixes:.*$/m, `Fixes: ${origin ? origin.id : 'none'}`);
-      fs.writeFileSync(existing, next);
+      fs.writeFileSync(existing, /^Kind:/m.test(next) ? next : next.replace(/^(Fixes:.*)$/m, '$1\nKind: fix'));
     } else {
       fs.writeFileSync(path.join(folder, 'proposal.md'), proposalText({ id, description: goal, origin, hotfix, now }));
       fs.writeFileSync(path.join(folder, 'design.md'), designText({ id, files: unique, dir, hotfix }));
