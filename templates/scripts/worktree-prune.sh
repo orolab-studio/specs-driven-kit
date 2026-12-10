@@ -15,5 +15,11 @@ if [[ -f "$dest/.env.example" ]] && ! git -C "$dest" ls-files --error-unmatch .e
   rm -f "$dest/.env.example"
 fi
 git -C "$root" worktree remove "$dest"
-git -C "$root" branch -d "$name"
-printf 'pruned %s\n' "$name"
+# A squash or rebase merge leaves the branch looking unmerged, so branch -d refuses it.
+# The worktree is already gone: report that instead of failing, and leave the delete to you.
+if git -C "$root" branch -d "$name"; then
+  printf 'pruned %s\n' "$name"
+else
+  printf 'pruned the worktree for %s; kept the branch (not an ancestor of HEAD: a squash merge looks like this).\n' "$name"
+  printf 'After the PR is merged, delete it with: git branch -D %s\n' "$name"
+fi

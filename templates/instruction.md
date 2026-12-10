@@ -23,6 +23,7 @@ Do not copy the README into this file.
 - Skills: {{SKILLS}}. Edit them under `{{SKILLS_DIR}}/`.
 - In chat, type `/sdk`. Multi-file work waits for the `plan-approved` label. A one-sentence diff may skip the plan.
 - If the direction changes, stop and update the plan. Do not patch forward.
+- When the user reports broken behavior in chat (a bug, an error, a stack trace, "X doesn't work"), in any language, follow the `fix` skill. Do not ask them for a command; `/sdk:fix` is only a shortcut.
 
 ## Examples
 

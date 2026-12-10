@@ -39,7 +39,7 @@ export const AREA_SKILLS = {
   mobile: ['add-mobile-screen'],
 };
 
-export const COMMANDS = ['sdk', 'init', 'ask', 'new', 'code', 'check', 'done'];
+export const COMMANDS = ['sdk', 'init', 'ask', 'new', 'code', 'check', 'fix', 'done'];
 
 export const PLATFORMS = {
   frontend: { label: 'Frontend web', areas: ['web'] },

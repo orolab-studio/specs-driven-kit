@@ -9,6 +9,7 @@ import { AREAS, LABELS, PLATFORMS, TOOLS, TOOL_LABELS, packageRoot } from './con
 import { MODULES, MODULE_IDS, applyModuleChange, enabledModules, moduleById, moduleFlags } from './modules.js';
 import { writeFeatureMap } from './feature-map.js';
 import { fillValues } from './fill.js';
+import { createFix, formatFix } from './fix.js';
 import { KeyReader, multiSelect } from './select.js';
 import { runDoctor } from './doctor.js';
 import { parseTools } from './layout.js';
@@ -38,6 +39,7 @@ const ALIASES = {
   phase: 'phase',
   draft: 'draft',
   change: 'change',
+  fix: 'fix',
   validate: 'validate',
   apply: 'apply',
   archive: 'archive',
@@ -50,11 +52,17 @@ function helpText() {
     'npx @orolab/specs-driven-kit@latest [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--mcp none|db] [--devcontainer|--no-devcontainer] [--with ids] [--without ids] [--force] [--verbose]',
     '  Install or update the kit in this project. Files of tools and platforms you did not select are removed when unedited.',
     '  --exact: use exactly the --tool list (drop other tools). --no-prune: keep files of unselected tools and platforms.',
-    'bash scripts/sdk check   Check the repo, the plan, and the gates.',
+    '  --yes: no questions. --dry-run: print the plan. --json: machine output. --dir <path>: target repo.',
+    '  --owner <login>, --module-paths web=apps/web,..., --decide id=choice,... (settle file overlaps now instead of in /sdk:init).',
+    'bash scripts/sdk status   Active change, phase, and the next step.',
+    'bash scripts/sdk check [<id>] [--trace] [--prune] [--json]   Check the repo, the plan, and the gates.',
+    'bash scripts/sdk doctor [--tool LIST]   Check the tools on this machine.',
     'bash scripts/sdk modules | add <id> | remove <id>   List, add, or remove optional modules (mcp, devcontainer). Off by default.',
     'bash scripts/sdk audit [--json]   List what the repo has against what the kit adds, and files that do the same job.',
     'bash scripts/sdk decide ID=keep-theirs|replace|keep-both ...   Record the owner\'s choice for an overlap.',
+    'bash scripts/sdk fix "<bug>" | - (stdin) [--files a,b] [--req REQ-x] [--hotfix]   Find the requirement a bug came from and open a tier-0 fix change.',
     'bash scripts/sdk fill KEY=VALUE ...   Fill blank values only (used by /sdk:init).',
+    'sdk --version | --help',
     '',
     'In the agent chat, type /sdk',
   ].join('\n');
@@ -103,6 +111,16 @@ function resolveWorkdir(flags, rest, cwd) {
     }
   }
   return { dir: cwd, positionals };
+}
+
+async function ask(question) {
+  const readline = await import('node:readline/promises');
+  const rl = readline.createInterface({ input: stdin, output: process.stdout });
+  try {
+    return (await rl.question(question)).trim();
+  } finally {
+    rl.close();
+  }
 }
 
 function onlyChange(dir) {
@@ -406,7 +424,20 @@ export async function main(argv, io = {}) {
     if (!normalized) {
       throw new UsageError(`Unknown command: ${command}\nDid you mean: sdk ${suggestCommand(command)}`);
     }
-    const { dir, positionals: rest } = resolveWorkdir(flags, positionals.slice(1), cwd);
+    // A bug description may contain "/" or start with "."; it is never a directory.
+    const resolved = normalized === 'fix' ? { dir: path.resolve(cwd, flags.dir || '.'), positionals: positionals.slice(1) } : resolveWorkdir(flags, positionals.slice(1), cwd);
+    let { dir } = resolved;
+    const rest = resolved.positionals;
+    if (!fs.existsSync(dir)) throw new UsageError(`Directory not found: ${dir}`);
+    // From a subfolder of a repo, work on the repo root: .github and the kit files only count there.
+    if (!flags.dir && dir === cwd && !fs.existsSync(path.join(dir, 'specs-driven', 'config.yaml'))) {
+      const top = spawnSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+      const root = top.status === 0 ? top.stdout.trim() : '';
+      if (root && fs.realpathSync(root) !== fs.realpathSync(dir)) {
+        stderr.write(`Using the repo root ${root} (you are in ${path.relative(root, dir) || '.'}). Pass --dir . to install here instead.\n`);
+        dir = root;
+      }
+    }
     const id = rest[0];
 
     if (normalized === 'setup') return await setup({ flags, dir, stdout, stderr, isTTY, stdin: io.stdin || stdin });
@@ -502,6 +533,7 @@ export async function main(argv, io = {}) {
         stdout.write(`phase ${phase}\n`);
         return 0;
       }
+      if (phase && phase !== 'clear') throw new UsageError(`Unknown phase: ${phase}. Use ask, tests, or clear.`);
       if (fs.existsSync(file)) fs.rmSync(file);
       stdout.write('phase clear\n');
       return 0;
@@ -560,6 +592,19 @@ export async function main(argv, io = {}) {
       return 0;
     }
 
+    if (normalized === 'fix') {
+      // `sdk fix -` reads the report from stdin: a pasted stack trace needs no shell quoting.
+      const report = rest.length === 1 && rest[0] === '-' ? fs.readFileSync(0, 'utf8') : rest.join(' ');
+      const result = createFix(dir, report, {
+        req: flags.req,
+        files: flags.files ? flags.files.split(',').map((file) => file.trim()) : [],
+        hotfix: Boolean(flags.hotfix),
+        dryRun: Boolean(flags['dry-run']),
+      });
+      emit(stdout, flags, { ok: true, ...result, lines: undefined }, formatFix(result));
+      return 0;
+    }
+
     if (normalized === 'validate') {
       const trace = Boolean(flags.trace);
       const payload = id
@@ -606,6 +651,7 @@ export async function main(argv, io = {}) {
       return 1;
     }
     stderr.write(`${error.message}\n`);
-    return error.code || 1;
+    // Node system errors carry string codes (EACCES, ENOENT); only our own errors set a numeric exit code.
+    return Number.isInteger(error.code) ? error.code : 1;
   }
 }

@@ -335,7 +335,11 @@ if [[ -n "$base" ]] && git rev-parse --verify "$base" >/dev/null 2>&1; then
 elif [[ -n "$before" && "$before" != "$zero" ]] && git rev-parse --verify "$before" >/dev/null 2>&1; then
   range="${before}...HEAD"
 else
-  mb="$(git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main 2>/dev/null || true)"
+  mb=""
+  for candidate in origin/HEAD origin/main origin/master origin/trunk main master trunk; do
+    mb="$(git merge-base HEAD "$candidate" 2>/dev/null || true)"
+    [[ -n "$mb" ]] && break
+  done
   head_sha="$(git rev-parse HEAD 2>/dev/null || true)"
   if [[ -n "$mb" && "$mb" != "$head_sha" ]]; then
     range="${mb}...HEAD"

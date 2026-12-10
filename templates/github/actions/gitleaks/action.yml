@@ -104,6 +104,14 @@ runs:
         fi
         if [ -n "$BASE_REF" ]; then
           base="${BASE_REF#origin/}"
+          # gitleaks reports "no leaks found" when the range cannot be resolved, so check it first.
+          if ! git rev-parse --verify --quiet "origin/${base}^{commit}" >/dev/null; then
+            git fetch --no-tags origin "${base}:refs/remotes/origin/${base}" >/dev/null 2>&1 || true
+          fi
+          if ! git rev-parse --verify --quiet "origin/${base}^{commit}" >/dev/null; then
+            echo "::error::gitleaks action: origin/${base} is not available, so the PR range cannot be scanned. Check out with fetch-depth: 0 (or fetch the base branch) before this step." >&2
+            exit 1
+          fi
           cmd+=("--log-opts=origin/${base}..HEAD")
         fi
         if [ -n "$ARGS" ]; then

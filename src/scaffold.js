@@ -153,7 +153,7 @@ export function kitVersion() {
   return JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version;
 }
 
-function sdkWrapper(sha) {
+export function sdkWrapper(sha) {
   // A git checkout of the kit pins the exact commit from GitHub. A copy
   // installed from npm has no git history, so it pins the npm version instead.
   if (!sha) {
@@ -167,11 +167,14 @@ if ! command -v npx >/dev/null 2>&1; then
   printf 'npx is not installed. Fix: install Node.js 18+.\\n' >&2
   exit 1
 fi
-if ! npx --yes "@orolab/specs-driven-kit@\${KIT_VERSION}" "$@"; then
-  code=$?
-  printf 'Could not run @orolab/specs-driven-kit@%s (exit %s). Check network and npm registry access.\\n' "$KIT_VERSION" "$code" >&2
-  exit "$code"
-fi
+# Pass the kit's exit code through (0 ok, 1 check/validation failed, 2 usage, 130 aborted).
+npx --yes "@orolab/specs-driven-kit@\${KIT_VERSION}" "$@"
+code=$?
+case "$code" in
+  0 | 1 | 2 | 130) ;;
+  *) printf 'Could not run @orolab/specs-driven-kit@%s (exit %s). Check network and npm registry access.\\n' "$KIT_VERSION" "$code" >&2 ;;
+esac
+exit "$code"
 `;
   }
   return `#!/usr/bin/env bash
@@ -184,11 +187,14 @@ if ! command -v npx >/dev/null 2>&1; then
   printf 'npx is not installed. Fix: install Node.js 18+.\\n' >&2
   exit 1
 fi
-if ! npx --yes "github:orolab-studio/specs-driven-kit#\${KIT_SHA}" "$@"; then
-  code=$?
-  printf 'Could not run specs-driven-kit@%s (exit %s). Check GitHub read access.\\n' "$KIT_SHA" "$code" >&2
-  exit "$code"
-fi
+# Pass the kit's exit code through (0 ok, 1 check/validation failed, 2 usage, 130 aborted).
+npx --yes "github:orolab-studio/specs-driven-kit#\${KIT_SHA}" "$@"
+code=$?
+case "$code" in
+  0 | 1 | 2 | 130) ;;
+  *) printf 'Could not run specs-driven-kit@%s (exit %s). Check GitHub read access.\\n' "$KIT_SHA" "$code" >&2 ;;
+esac
+exit "$code"
 `;
 }
 
@@ -301,6 +307,16 @@ function mergeConfigText(existingText, incomingText) {
   const content = writeConfig(incoming);
   const same = newline(existingText) === newline(content);
   return { content: newline(content), unchanged: same };
+}
+
+// The repo's default branch: origin/HEAD, else the current branch when it is a usual trunk name, else main.
+export function defaultBranch(dir) {
+  const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+  const remote = git('symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD');
+  if (remote.status === 0 && remote.stdout.trim().startsWith('origin/')) return remote.stdout.trim().slice('origin/'.length);
+  const current = git('symbolic-ref', '--quiet', '--short', 'HEAD');
+  const name = current.status === 0 ? current.stdout.trim() : '';
+  return ['main', 'master', 'trunk', 'develop'].includes(name) ? name : 'main';
 }
 
 export const GITLEAKS_ACTION = path.join('.github', 'actions', 'gitleaks', 'action.yml');
@@ -460,7 +476,7 @@ export function planInit(dir, options) {
   pushFile(plan, dir, '.gitleaks.toml', readTemplate('gitleaks.toml'));
   pushFile(plan, dir, 'lefthook.yml', readTemplate('lefthook.yml'));
   pushFile(plan, dir, path.join('scripts', 'commands.env'), commandsEnv);
-  pushFile(plan, dir, ciWorkflowRel(dir), readTemplate(path.join('github', 'workflows', 'ci.yml')));
+  pushFile(plan, dir, ciWorkflowRel(dir), readTemplate(path.join('github', 'workflows', 'ci.yml')).replace('branches: [main]', `branches: [${defaultBranch(dir)}]`));
   // Installed even when your own CI stays canonical: add `uses: ./.github/actions/gitleaks` to it.
   pushFile(plan, dir, GITLEAKS_ACTION, readTemplate(path.join('github', 'actions', 'gitleaks', 'action.yml')));
   const reviewName = primary === 'claude' ? 'agent-review.yml' : `agent-review-${primary}.yml`;
@@ -498,6 +514,8 @@ export function planInit(dir, options) {
     });
   }
   pushFile(plan, dir, '.gitignore', gitignoreLines(tools).join('\n'), { merge: 'gitignore' });
+  // Kit scripts must keep LF endings, or bash fails on a Windows checkout with core.autocrlf.
+  pushFile(plan, dir, '.gitattributes', readTemplate('gitattributes').trim(), { merge: 'gitignore' });
   return { plan: applyDecisions(dir, plan, prRel, components), config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
 }
 

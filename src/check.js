@@ -6,6 +6,7 @@ import { pendingOverlaps } from './overlaps.js';
 import { enabledModules, moduleChecks, moduleReadFiles } from './modules.js';
 import { CORE_SKILLS, DEFAULT_MODULES, LEGACY_SKILLS, MARKER, WORKSPACE } from './constants.js';
 import { featureMapDrift } from './feature-map.js';
+import { staleHotfixes } from './fix.js';
 import { mcpRel, ruleRel, skillPath, skillRoot } from './layout.js';
 import { commandRel } from './scaffold.js';
 import { boundarySuggestion, detectStack, mutationSuggestion } from './stack.js';
@@ -45,6 +46,18 @@ function hookLayerOk(dir) {
   const pre = read(dir, path.join('.githooks', 'pre-commit'));
   const push = read(dir, path.join('.githooks', 'pre-push'));
   return pre.includes('scripts/pre-commit.sh') && push.includes('ci-gates.sh') && /\btest\b/.test(push);
+}
+
+function ciMissingPieces(text) {
+  const pieces = [
+    ['scripts/ci-gates.sh', 'ci-gates.sh'],
+    ['uses: ./.github/actions/gitleaks', './.github/actions/gitleaks'],
+    ['semgrep ci --config p/default', 'semgrep ci'],
+    ['semgrep==1.188.0', 'semgrep==1.188.0'],
+    ['dependency-review-action', 'actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec'],
+    ['permissions:', 'permissions:'],
+  ];
+  return pieces.filter(([, needle]) => !text.includes(needle)).map(([label]) => label);
 }
 
 function ciReady(text) {
@@ -190,7 +203,8 @@ export function evaluate(dir) {
   else items.push(item('pre-commit', hookLayerOk(dir), 'lefthook.yml'));
   const ownCi = theirs(canonical, 'ci');
   const ciFile = ownCi ? { text: read(dir, ownCi), rel: ownCi } : ciWorkflow(dir);
-  items.push(item('ci', ownCi ? ciFile.text.includes('ci-gates.sh') : ciReady(ciFile.text), ciFile.rel, ownCi ? 'yours (keep-theirs): call scripts/ci-gates.sh' : ''));
+  const ciMissing = ownCi ? [] : ciMissingPieces(ciFile.text);
+  items.push(item('ci', ownCi ? ciFile.text.includes('ci-gates.sh') : ciReady(ciFile.text), ciFile.rel, ownCi ? 'yours (keep-theirs): call scripts/ci-gates.sh' : ciMissing.length ? `missing: ${ciMissing.join(', ')}. Fix: sdk setup --force, or add them to your workflow` : ''));
   items.push(item('gitleaks', read(dir, '.gitleaks.toml').includes('useDefault') && read(dir, 'scripts/guard.sh').includes('gitleaks git'), '.gitleaks.toml'));
   items.push(item('ci-gates', read(dir, 'scripts/ci-gates.sh').includes('eslint-disable'), 'scripts/ci-gates.sh'));
   if (!ownHooks) items.push(item('git-hooks', read(dir, '.githooks/pre-commit').includes('pre-commit.sh'), '.githooks/pre-commit'));
@@ -310,6 +324,9 @@ export function evaluate(dir) {
   const drift = featureMapDrift(dir);
   items.push(item('feature-map-drift', drift.length === 0, `${WORKSPACE}/feature-map.md`, drift[0] ? `missing ${drift[0]}` : ''));
 
+  for (const stale of staleHotfixes(dir)) {
+    items.push(item('hotfix-followup', true, `${WORKSPACE}/changes/${stale.id}/proposal.md`, `warn: hotfix ${stale.id} is over 1 day old with no follow-up spec. Set "Follow-up: <change-id>" in its proposal.`));
+  }
   const ok = items.every((entry) => entry.ok);
   return { ok, tool, items };
 }
