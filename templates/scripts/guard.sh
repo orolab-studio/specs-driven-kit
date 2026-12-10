@@ -20,19 +20,49 @@ block() {
   exit "$block_code"
 }
 
-# Adoption levels (specs-driven/config.yaml `levels: [1, 2, 3]`). Missing or invalid: all eight on.
+# Level-Up levels (specs-driven/config.yaml `levels: [1, 2, 3]`, schema level-up-2).
+# Missing, invalid, or an older schema (not migrated yet): all eight on.
 kit_levels=""
 level_on() {
   if [[ -z "$kit_levels" ]]; then
-    kit_levels="$(sed -n 's/^levels:[[:space:]]*//p' "$(repo_root)/specs-driven/config.yaml" 2>/dev/null | head -n 1 | sed 's/[^0-9,]//g')"
+    local cfg
+    cfg="$(repo_root)/specs-driven/config.yaml"
+    if grep -q '^schema:[[:space:]]*level-up-2' "$cfg" 2>/dev/null; then
+      kit_levels="$(sed -n 's/^levels:[[:space:]]*//p' "$cfg" 2>/dev/null | head -n 1 | sed 's/[^0-9,]//g')"
+    fi
     [[ "$kit_levels" =~ ^[1-8](,[1-8])*$ ]] || kit_levels=1,2,3,4,5,6,7,8
   fi
   [[ ",$kit_levels," == *",$1,"* ]]
 }
 
-# L5 (TDD): existing tests are frozen and the tests phase waits for tests-approved.
-tdd_on() {
+# L3 Plan-First: code waits for an approved plan and stays inside it.
+plan_on() {
+  level_on 3
+}
+
+# L5 Enforcement: hook bypass, force push, and non-local migrations.
+enforce_on() {
   level_on 5
+}
+
+# L6 Spec-Driven + TDD: existing tests are frozen; code waits for tests-approved.
+tdd_on() {
+  level_on 6
+}
+
+# [estimate] limits from specs-driven/config.yaml `limits:`.
+limit_of() {
+  local value
+  value="$(awk -v k="$1" '/^limits:/ { f = 1; next } f && /^[^ ]/ { f = 0 } f { line = $0; sub(/#.*/, "", line); if (line ~ "^  " k ":") { sub("^  " k ":[[:space:]]*", "", line); gsub(/[^0-9]/, "", line); print line; exit } }' "$(repo_root)/specs-driven/config.yaml" 2>/dev/null)"
+  [[ "$value" =~ ^[1-9][0-9]*$ ]] && printf '%s' "$value" || printf '%s' "$2"
+}
+
+# Linked worktrees of this clone (one per task session).
+worktree_count() {
+  local n
+  n="$(git worktree list --porcelain 2>/dev/null | grep -c '^worktree ' || true)"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=1
+  printf '%s' "$((n > 0 ? n - 1 : 0))"
 }
 
 trim() {
@@ -159,7 +189,7 @@ is_agent_mode() {
 
 is_protected_config() {
   case "$1" in
-    scripts/* | .claude/settings.json | .claude/settings.local.json | .kiro/hooks/* | .codex/hooks.json | .cursor/hooks.json | lefthook.yml | .githooks/* | specs-driven/config.yaml | .github/CODEOWNERS | CODEOWNERS | .github/workflows/*)
+    scripts/* | .claude/settings.json | .claude/settings.local.json | .claude/agents/* | .kiro/hooks/* | .codex/hooks.json | .cursor/hooks.json | lefthook.yml | lefthook-local.yml | .githooks/* | .gitleaks.toml | specs-driven/config.yaml | .github/CODEOWNERS | CODEOWNERS | .github/workflows/* | .github/actions/* | .sdk | .sdk/*)
       return 0
       ;;
     *) return 1 ;;
@@ -314,16 +344,10 @@ is_owner_login() {
   return 1
 }
 
+# Only an owner's plan-approved label counts. Approved-by: in proposal.md is a record for
+# `sdk apply`/`archive`, never proof for the guard (an agent could write it).
 change_approved() {
-  local proposal name actor
-  proposal="${design%/design.md}/proposal.md"
-  if [[ -f "$proposal" ]]; then
-    name="$(sed -n 's/^Approved-by:[[:space:]]*//p' "$proposal" | head -n 1)"
-    name="$(trim "$name")"
-    if is_owner_login "$name"; then
-      return 0
-    fi
-  fi
+  local actor
   load_pr_labels
   if has_label plan-approved; then
     actor="$(label_actor plan-approved || true)"
@@ -432,7 +456,25 @@ tests_approved_now() {
   has_label tests-approved || return 1
   local actor
   actor="$(label_actor tests-approved || true)"
-  human_login "$actor"
+  is_owner_login "$actor"
+}
+
+# L6: a change with acceptance criteria (AC-...) in its spec delta writes tests first.
+# Code edits wait for an owner's tests-approved label, whatever .sdk/phase says.
+change_has_acs() {
+  local folder
+  [[ -n "$design" && -f "$design" ]] || return 1
+  folder="${design%/design.md}"
+  [[ -d "$folder/specs" ]] || return 1
+  grep -rqsE '(^|[^A-Za-z0-9])AC-[A-Za-z0-9]' "$folder/specs"
+}
+
+tests_gate_on() {
+  tdd_on || return 1
+  phase_is_tests && return 0
+  [[ -n "$design" ]] || return 1
+  change_is_fast_fix && return 1
+  change_has_acs
 }
 
 read_only_edit() {
@@ -450,11 +492,9 @@ load_pr_labels() {
   mkdir -p .sdk 2>/dev/null || true
   if [[ -f "$cache" ]]; then
     now="$(date +%s)"
-    mtime="$(stat -c %Y "$cache" 2>/dev/null || echo 0)"
+    mtime="$(stat -c %Y "$cache" 2>/dev/null || stat -f %m "$cache" 2>/dev/null || echo 0)"
     age="$((now - mtime))"
-    if [[ "$age" -lt 30 ]]; then
-      # shellcheck disable=SC1090
-      . "$cache"
+    if [[ "$age" -lt 30 ]] && read_label_cache "$cache"; then
       return 0
     fi
   fi
@@ -476,7 +516,25 @@ load_pr_labels() {
     LABEL_ACTORS="$(printf '%s\n' "$events" | awk -F= 'NF>=2 {a[$1]=$2} END {for (k in a) printf "%s=%s,", k, a[k]}')"
   fi
   export PR_LABELS LABEL_ACTORS
-  printf 'PR_LABELS=%q\nLABEL_ACTORS=%q\n' "$PR_LABELS" "$LABEL_ACTORS" > "$cache"
+  printf 'PR_LABELS=%s\nLABEL_ACTORS=%s\n' "$PR_LABELS" "$LABEL_ACTORS" > "$cache"
+}
+
+# The cache is data, never sourced. Values may hold only label and login characters.
+read_label_cache() {
+  local line key value labels="" actors=""
+  while IFS= read -r line; do
+    key="${line%%=*}"
+    value="${line#*=}"
+    [[ "$value" =~ ^[A-Za-z0-9._,=:/@\ \[\]-]*$ ]] || return 1
+    case "$key" in
+      PR_LABELS) labels="$value" ;;
+      LABEL_ACTORS) actors="$value" ;;
+      *) return 1 ;;
+    esac
+  done < "$1"
+  PR_LABELS="$labels"
+  LABEL_ACTORS="$actors"
+  export PR_LABELS LABEL_ACTORS
 }
 
 design=""
@@ -529,6 +587,17 @@ check_edit() {
   if is_agent_mode && is_protected_config "$path"; then
     block "protected config $path"
   fi
+  if is_agent_mode && [[ "$path" == .worktrees/* ]]; then
+    block "$path is in task worktree ${path#.worktrees/}. Fix: open the agent session in that worktree"
+  fi
+  if is_agent_mode && level_on 4; then
+    local cap linked
+    cap="$(limit_of sessions 3)"
+    linked="$(worktree_count)"
+    if [[ "$linked" -gt "$cap" ]]; then
+      block "${linked} task worktrees, limit ${cap} per dev (limits.sessions). Fix: finish one and run bash scripts/worktree-prune.sh <name>"
+    fi
+  fi
   if is_agent_mode && [[ "$edit_text" == *"Approved-by:"* ]]; then
     block "Approved-by change"
   fi
@@ -541,18 +610,12 @@ check_edit() {
   if tdd_on && is_test_path "$path" && [[ -e "$path" ]] && ! allow_existing_tests; then
     block "test edit $path"
   fi
-  if is_migration_path "$path" && ! allow_migrations; then
+  if level_on 7 && is_migration_path "$path" && ! allow_migrations; then
     block "migration edit $path"
   fi
-  if phase_is_tests && ! tests_approved_now; then
-    case "$path" in
-      specs-driven/changes/*) ;;
-      *)
-        if ! is_test_path "$path"; then
-          block "tests-approved required $path. Fix: an owner adds the tests-approved label"
-        fi
-        ;;
-    esac
+  if ! plan_on; then
+    read_only_edit "$path"
+    return 0
   fi
   case "$path" in
     specs-driven/changes/*)
@@ -570,6 +633,9 @@ check_edit() {
   fi
   read_only_edit "$path"
   resolve_design
+  if tests_gate_on && ! tests_approved_now; then
+    block "tests-approved required $path. Write the failing tests first. Fix: an owner adds the tests-approved label"
+  fi
   local fast=0
   change_is_fast_fix && fast=1
   if [[ "$fast" -eq 1 ]] && ! fix_needs_plan "$path"; then
@@ -580,7 +646,8 @@ check_edit() {
     fi
     block "not approved $path. ${GH_APPROVAL_NOTE:-Fix: an owner adds the plan-approved label}"
   fi
-  if [[ -n "$design" && -f "$design" ]]; then
+  # L7 stops edits outside the plan (a tier-0 fix lists each file it touches at any level).
+  if [[ -n "$design" && -f "$design" ]] && { level_on 7 || [[ "$fast" -eq 1 ]]; }; then
     if ! path_allowed "$path"; then
       if [[ "$fast" -eq 1 ]] && fix_add_file "$path"; then
         return 0
@@ -592,10 +659,30 @@ check_edit() {
 
 check_read() {
   local path
+  if glob_hits_secret "$1"; then
+    block "secret read $1"
+  fi
   path="$(relativize "$1")"
   if is_secret_path "$path"; then
     block "secret read $path"
   fi
+}
+
+# A glob (.en?, .e*v, secr*/x) that can match a secret file counts as reading it.
+glob_hits_secret() {
+  local pat="$1" base name
+  [[ "$pat" == *[*?[]* ]] || return 1
+  base="${pat##*/}"
+  # Like bash and ripgrep: a leading * or ? does not match a leading dot.
+  [[ "$base" == .* || "$base" == '['* ]] || base=""
+  for name in .env .env.local .env.development .env.production .env.test .env.staging; do
+    # shellcheck disable=SC2053
+    [[ -n "$base" && "$name" == $base ]] && return 0
+  done
+  [[ "$pat" == */* ]] || return 1
+  local dir="${pat%/*}"
+  # shellcheck disable=SC2053
+  [[ "secrets" == ${dir##*/} ]]
 }
 
 db_host() {
@@ -630,24 +717,6 @@ is_migrate_cmd() {
   return 1
 }
 
-block_existing_test_args() {
-  local command="$1" token raw
-  raw="${command//\'/ }"
-  raw="${raw//\"/ }"
-  raw="${raw//\(/ }"
-  raw="${raw//\)/ }"
-  raw="${raw//,/ }"
-  set -f
-  for token in $raw; do
-    [[ "$token" == /* || "$token" == */* || "$token" == *.* ]] || continue
-    token="$(relativize "$token")"
-    if is_test_path "$token" && [[ -e "$token" ]]; then
-      block "test edit $token"
-    fi
-  done
-  set +f
-}
-
 each_file() {
   local kind="$1" path
   while IFS= read -r path; do
@@ -660,40 +729,94 @@ each_file() {
   done <<< "$files"
 }
 
+# Shell analysis (node): every write, delete, and secret-looking word in the command, nested
+# $(...), bash -c, and eval included. Output lines: W path | D path | S word | T | X reason.
+shell_findings() {
+  SDK_CMD="$1" node -e "$SHELL_JS"
+}
+
+shell_write() {
+  local raw="$1" path
+  case "$raw" in
+    /tmp/* | /private/tmp/* | /var/folders/*) return 0 ;;
+  esac
+  if [[ -n "${TMPDIR:-}" && "$raw" == "${TMPDIR%/}"/* ]]; then
+    return 0
+  fi
+  path="$(relativize "$raw")"
+  if [[ -z "$path" ]]; then
+    block "the command writes into the repo root ($raw). Fix: name the files, or use the Edit tool"
+  fi
+  if is_agent_mode && [[ "$path" == specs-driven/changes/* ]]; then
+    if [[ "$path" == */proposal.md || -d "$path" || "${path##*/}" != *.* ]]; then
+      block "shell write to $path. Fix: write change files with the Edit tool, or run bash scripts/sdk change|fix"
+    fi
+  fi
+  check_edit "$path"
+}
+
+shell_delete_tree() {
+  local raw="$1" path found
+  path="$(relativize "$raw")"
+  if [[ -z "$path" ]]; then
+    block "destructive command (rm -r $raw)"
+  fi
+  if tdd_on && [[ -d "$path" ]]; then
+    found="$(find "$path" -type f 2>/dev/null | while IFS= read -r f; do is_test_path "$f" && { printf '%s' "$f"; break; }; done)"
+    [[ -n "$found" ]] && block "test edit $found"
+  fi
+  shell_write "$path"
+}
+
+check_worktree_add() {
+  level_on 4 || return 0
+  local cap linked
+  cap="$(limit_of sessions 3)"
+  linked="$(worktree_count)"
+  if [[ "$linked" -ge "$cap" ]]; then
+    block "${linked} task worktrees already, limit ${cap} per dev (limits.sessions). Fix: finish one and run bash scripts/worktree-prune.sh <name>"
+  fi
+}
+
 check_bash() {
-  local command="$1" token target
-  if [[ "$command" =~ rm[[:space:]]+-[A-Za-z]*f[A-Za-z]*[[:space:]]+(/($|[[:space:]])|~|\$HOME) ]] || [[ "$command" =~ mkfs ]] || [[ "$command" =~ dd[[:space:]]+if= ]]; then
+  local command="$1" token findings kind value
+  if [[ "$command" =~ mkfs ]] || [[ "$command" =~ dd[[:space:]]+if= ]]; then
     block "destructive command"
   fi
-  if [[ "$command" =~ \|(bash|sh)[[:space:]]*$ ]] || [[ "$command" =~ curl[^|]*\|[[:space:]]*(ba)?sh ]]; then
+  if [[ "$command" =~ \|[[:space:]]*(sudo[[:space:]]+)?(ba|z|da)?sh([[:space:]]|$) ]] || [[ "$command" =~ curl[^|]*\|[[:space:]]*(ba)?sh ]]; then
     block "pipe to shell"
   fi
-  if [[ "$command" =~ --no-verify ]] || [[ "$command" =~ (^|[[:space:]])(LEFTHOOK|HUSKY)=0([[:space:]]|$) ]] || [[ "$command" =~ core\.hooksPath ]]; then
-    block "hook bypass"
-  fi
-  if [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+commit([[:space:]]|$) ]]; then
-    set -f
-    for token in $command; do
-      if [[ "$token" == -* && "$token" != --* && "$token" == *n* ]]; then
-        block "hook bypass"
-      fi
-    done
-    set +f
-  fi
-  if [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+push([[:space:]]|$) ]]; then
-    if [[ "$command" =~ (^|[[:space:]])(--force|--force-with-lease)([[:space:]]|$) ]]; then
-      block "force push"
+  if enforce_on; then
+    if [[ "$command" =~ --no-verify ]] || [[ "$command" =~ (^|[[:space:]])(LEFTHOOK|HUSKY)=0([[:space:]]|$) ]] || [[ "$command" =~ core\.hooksPath ]]; then
+      block "hook bypass"
     fi
-    set -f
-    for token in $command; do
-      if [[ "$token" == -* && "$token" != --* && "$token" == *f* ]]; then
+    if [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+commit([[:space:]]|$) ]]; then
+      set -f
+      for token in $command; do
+        if [[ "$token" == -* && "$token" != --* && "$token" == *n* ]]; then
+          block "hook bypass"
+        fi
+      done
+      set +f
+    fi
+    if [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+push([[:space:]]|$) ]]; then
+      if [[ "$command" =~ (^|[[:space:]])(--force|--force-with-lease)([[:space:]]|$) ]]; then
         block "force push"
       fi
-      if [[ "$token" == +* ]]; then
-        block "force push"
-      fi
-    done
-    set +f
+      set -f
+      for token in $command; do
+        if [[ "$token" == -* && "$token" != --* && "$token" == *f* ]]; then
+          block "force push"
+        fi
+        if [[ "$token" == +* ]]; then
+          block "force push"
+        fi
+      done
+      set +f
+    fi
+  fi
+  if is_agent_mode && level_on 8 && [[ "$command" =~ (^|[[:space:];|&])gh[[:space:]]+pr[[:space:]]+merge ]]; then
+    block "agents never merge (L8). Fix: a person merges after review"
   fi
   if [[ "$command" =~ (^|[;&|[:space:]])(printenv)([[:space:]]|$) ]] || [[ "$command" =~ (^|[;&|])[[:space:]]*env[[:space:]]*$ ]] || [[ "$command" =~ (^|[;&|])[[:space:]]*env[[:space:]]*\| ]]; then
     block "secret read"
@@ -701,32 +824,43 @@ check_bash() {
   if [[ "$command" =~ (^|[[:space:];|&])(echo|printf)[[:space:]].*\$\{?[A-Za-z0-9_]*(SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|DATABASE_URL) ]]; then
     block "secret read"
   fi
-  if [[ "$command" =~ (^|[[:space:]<\"\'\`=])([^[:space:]\"\'\`<>]*\.env(\.[A-Za-z0-9_-]+)?) ]]; then
-    token="${BASH_REMATCH[2]}"
-    if is_secret_path "$token" || is_secret_path "$(basename "$token")"; then
-      block "secret read"
-    fi
-  fi
   if is_agent_mode && [[ "$command" == *"Approved-by:"* ]]; then
     block "Approved-by change"
   fi
   if is_agent_mode && [[ "$command" =~ Kind:[[:space:]]*fix ]]; then
     block "Kind: fix change. Only sdk fix sets it"
   fi
-  if [[ "$command" =~ (^|[[:space:];|&])(sed|tee|cp|rm|truncate|touch|mv|dd|python|python3|node|ruby|perl)([[:space:]]|$) ]] || [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+rm([[:space:]]|$) ]]; then
-    if tdd_on; then
-      block_existing_test_args "$command"
+  if ! command -v node >/dev/null 2>&1; then
+    if ! bash_is_readonly "$command"; then
+      block "node is needed to check where this command writes. Fix: install Node.js"
     fi
+  else
+    findings="$(shell_findings "$command")" || block "could not check the command"
+    while IFS= read -r token; do
+      [[ -n "$token" ]] || continue
+      kind="${token%% *}"
+      value="${token#* }"
+      case "$kind" in
+        S)
+          if is_secret_path "$value" || is_secret_path "$(basename -- "$value" 2>/dev/null || printf '%s' "$value")"; then
+            block "secret read $value"
+          fi
+          ;;
+        X) block "$value" ;;
+      esac
+    done <<< "$findings"
+    while IFS= read -r token; do
+      [[ -n "$token" ]] || continue
+      kind="${token%% *}"
+      value="${token#* }"
+      case "$kind" in
+        W) shell_write "$value" ;;
+        D) shell_delete_tree "$value" ;;
+        T) check_worktree_add ;;
+      esac
+    done <<< "$findings"
   fi
-  if [[ "$command" =~ (^|[^0-9A-Za-z])(\>{1,2})[[:space:]]*([^[:space:];|&]+) ]]; then
-    target="${BASH_REMATCH[3]}"
-    target="${target//\'/}"
-    target="${target//\"/}"
-    if [[ "$target" != /dev/null && "$target" != /dev/stderr && "$target" != /dev/stdout ]]; then
-      check_edit "$target"
-    fi
-  fi
-  if is_migrate_cmd "$command"; then
+  if enforce_on && is_migrate_cmd "$command"; then
     local url host
     url="${DATABASE_URL:-}"
     host="$(db_host "$url")"
@@ -740,16 +874,18 @@ check_bash() {
     fi
     block "not approved command. ${GH_APPROVAL_NOTE:-Fix: an owner adds the plan-approved label}"
   fi
-  if phase_is_tests && ! tests_approved_now && ! bash_is_readonly "$command"; then
-    block "tests-approved required. Fix: an owner adds the tests-approved label"
+  if [[ -n "$design" ]] && tests_gate_on && ! tests_approved_now && ! bash_is_readonly "$command"; then
+    block "tests-approved required. Write the failing tests with the Edit tool and run them. Fix: an owner adds the tests-approved label"
   fi
 }
 
+# Commands that only read, run tests, or run kit commands (the shell analysis blocks the kit
+# commands an agent may not run).
 bash_segment_ok() {
   local segment
   segment="$(trim "$1")"
   [[ -z "$segment" ]] && return 0
-  [[ "$segment" =~ ^(cat|ls|rg|grep|egrep|fgrep|echo|printf|pwd|head|tail|wc|true|false|git[[:space:]]+(status|diff|log|rev-parse|branch|show)|npm[[:space:]]+(test|run[[:space:]]+test)|pnpm[[:space:]]+(test|run[[:space:]]+test)|yarn[[:space:]]+test|pytest|go[[:space:]]+test|bash[[:space:]]+scripts/sdk([[:space:]].*)?)([[:space:]].*)?$ ]]
+  [[ "$segment" =~ ^(cat|ls|rg|grep|egrep|fgrep|echo|printf|pwd|head|tail|wc|true|false|find|tree|stat|file|du|df|which|type|date|sort|uniq|cut|tr|diff|cmp|jq|basename|dirname|realpath|readlink|sed[[:space:]]+-n|command[[:space:]]+-v|git[[:space:]]+(status|diff|log|rev-parse|branch|show|fetch|ls-files|grep|blame|remote|worktree[[:space:]]+list|config[[:space:]]+--get|merge-base|describe|shortlog)|gh[[:space:]]+(pr|issue|run)[[:space:]]+(view|list|status|diff|checks)|gh[[:space:]]+auth[[:space:]]+status|(npm|pnpm|bun)[[:space:]]+(test|run[[:space:]]+test([:-][A-Za-z0-9:_-]*)?|ls)|yarn[[:space:]]+test|npx[[:space:]]+(vitest|jest)|pytest|python3?[[:space:]]+-m[[:space:]]+pytest|go[[:space:]]+(test|vet)|cargo[[:space:]]+test|dotnet[[:space:]]+test|mvn[[:space:]]+test|gradle[[:space:]]+test|\./gradlew[[:space:]]+test|bundle[[:space:]]+exec[[:space:]]+rspec|rspec|phpunit|(bash[[:space:]]+)?scripts/sdk|bash[[:space:]]+scripts/ci-gates\.sh|(node|npm|git|gh|python3?|go)[[:space:]]+--version)([[:space:]].*)?$ ]]
 }
 
 bash_is_readonly() {
@@ -773,9 +909,12 @@ has_open_change() {
   return 1
 }
 
+# L3: before a plan is approved (or with no open change) the agent only reads, tests, and
+# runs kit commands. Writes are checked against the plan by the shell analysis.
 bash_needs_allowlist() {
   phase_is_ask && return 0
-  has_open_change || return 1
+  plan_on || return 1
+  has_open_change || return 0
   local count
   count="$(find specs-driven/changes -mindepth 2 -name design.md ! -path '*/archive/*' 2>/dev/null | wc -l | tr -d ' ')"
   if [[ -z "${SPEC_CHANGE:-}" && "$count" != "1" ]]; then
@@ -844,7 +983,7 @@ parse_hook() {
   if command -v jq >/dev/null 2>&1; then
     tool="$(printf '%s' "$input" | jq -r '.tool_name // empty')"
     cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // .command // empty')"
-    files="$(printf '%s' "$input" | jq -r '[.tool_input.file_path, .tool_input.path, .tool_input.filePath, .file_path, (.tool_input.operations[]?.path)] | map(select(type == "string" and . != "")) | unique | .[]')"
+    files="$(printf '%s' "$input" | jq -r '[.tool_input.file_path, .tool_input.path, .tool_input.filePath, .tool_input.notebook_path, .file_path, (.tool_input.operations[]?.path), (.tool_input.paths[]?), .tool_input.glob, (if (.tool_name // "") | test("^(Glob|glob)$") then .tool_input.pattern else null end)] | map(select(type == "string" and . != "")) | unique | .[]')"
     edit_text="$(printf '%s' "$input" | jq -r '[.tool_input.content, .tool_input.new_string, .tool_input.old_string] | map(select(type == "string")) | join("\n")')"
     return 0
   fi
@@ -856,7 +995,8 @@ parse_hook() {
       const data = JSON.parse(raw);
       const body = data.tool_input || {};
       const files = [];
-      for (const value of [body.file_path, body.path, body.filePath, data.file_path]) {
+      const globPattern = /^(Glob|glob)$/.test(data.tool_name || "") ? body.pattern : null;
+      for (const value of [body.file_path, body.path, body.filePath, body.notebook_path, data.file_path, body.glob, globPattern, ...(Array.isArray(body.paths) ? body.paths : [])]) {
         if (value) files.push(String(value));
       }
       for (const op of body.operations || []) {
@@ -881,9 +1021,9 @@ parse_hook() {
 
 dispatch_tool() {
   case "$tool" in
-    Bash | bash | shell | execute_bash | Shell) check_bash "$cmd" ;;
-    Read | read | fs_read) each_file read ;;
-    Edit | Write | MultiEdit | fs_write | write | Delete | delete) each_file edit ;;
+    Bash | bash | shell | execute_bash | Shell | run_shell_command) check_bash "$cmd" ;;
+    Read | read | fs_read | Grep | grep | Glob | glob | LS | ls | list | NotebookRead | read_file | search | codebase_search) each_file read ;;
+    Edit | Write | MultiEdit | NotebookEdit | fs_write | write | Delete | delete | edit | edit_file | write_file) each_file edit ;;
     apply_patch) check_patch ;;
     "")
       if [[ -n "$cmd" ]]; then
@@ -894,6 +1034,471 @@ dispatch_tool() {
       ;;
   esac
 }
+
+read -r -d '' SHELL_JS <<'SDK_SHELL_JS' || true
+// Reads a shell command (argv[1]) and prints one line per finding:
+//   W <path>  the command writes or deletes <path>
+//   D <path>  recursive delete of <path>
+//   S <word>  a word to test as a secret path
+//   T         git worktree add
+//   X <why>   block: destructive, unverifiable write, or a kit command agents may not run
+const fs = require('fs');
+const out = [];
+const emit = (kind, value) => out.push(`${kind} ${String(value).replace(/\n/g, ' ')}`);
+const GLOB = /[*?[]/;
+const SECRET_NAMES = ['.env', '.env.local', '.env.development', '.env.production', '.env.test', '.env.staging'];
+const WRITE_API = /writeFile|appendFile|createWriteStream|copyFile|rename|unlink|rmSync|rmdir|\brm\(|truncate|mkdir|symlink|open\([^)]*['"][wax+]|\.write\(|os\.remove|shutil\.|\.write_text|\.write_bytes|File\.write|IO\.write|file_put_contents|-i\b|\bsystem\(|exec(Sync)?\(|spawn(Sync)?\(|subprocess|child_process/;
+const AGENT_SDK = new Set(['status', 'check', 'validate', 'doctor', 'audit', 'phase', 'change', 'fix', 'draft', 'map', 'apply', 'archive', 'fill', 'decide', 'help', '--help', '-h', '--version', '-v']);
+
+function lex(text) {
+  // -> list of segments; a segment is { words: [{v, dyn}], redirs: [{op, target}] }
+  const segs = [];
+  let seg = { words: [], redirs: [] };
+  let word = null;
+  let dyn = false;
+  let pendingRedir = null;
+  let i = 0;
+  const flushWord = () => {
+    if (word === null) return;
+    if (pendingRedir) {
+      seg.redirs.push({ op: pendingRedir, target: word, dyn });
+      pendingRedir = null;
+    } else seg.words.push({ v: word, dyn });
+    word = null;
+    dyn = false;
+  };
+  const flushSeg = () => {
+    flushWord();
+    if (seg.words.length || seg.redirs.length) segs.push(seg);
+    seg = { words: [], redirs: [] };
+  };
+  const add = (ch) => {
+    word = (word ?? '') + ch;
+  };
+  const readSubst = (open, close) => {
+    // returns inner text, i placed after close
+    let depth = 1;
+    let inner = '';
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === '\\') {
+        inner += ch + (text[i + 1] ?? '');
+        i += 2;
+        continue;
+      }
+      if (open && text.startsWith(open, i)) depth += 1;
+      if (text.startsWith(close, i)) {
+        depth -= 1;
+        if (depth === 0) {
+          i += close.length;
+          return inner;
+        }
+      }
+      inner += ch;
+      i += 1;
+    }
+    return inner;
+  };
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '\\') {
+      if (text[i + 1] === '\n') {
+        i += 2;
+        continue;
+      }
+      add(text[i + 1] ?? '');
+      i += 2;
+      continue;
+    }
+    if (ch === "'") {
+      const end = text.indexOf("'", i + 1);
+      add(end === -1 ? text.slice(i + 1) : text.slice(i + 1, end));
+      i = end === -1 ? text.length : end + 1;
+      continue;
+    }
+    if (ch === '"') {
+      i += 1;
+      word = word ?? '';
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === '\\' && '"\\$`'.includes(text[i + 1])) {
+          add(text[i + 1]);
+          i += 2;
+          continue;
+        }
+        if (text.startsWith('$(', i)) {
+          i += 2;
+          nested.push(readSubst('(', ')'));
+          dyn = true;
+          continue;
+        }
+        if (text[i] === '`') {
+          i += 1;
+          nested.push(readSubst('', '`'));
+          dyn = true;
+          continue;
+        }
+        if (text[i] === '$' && /[A-Za-z_{]/.test(text[i + 1] || '')) {
+          const m = text.slice(i).match(/^\$(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)/);
+          add(m[0]);
+          dyn = true;
+          i += m[0].length;
+          continue;
+        }
+        add(text[i]);
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    if (text.startsWith('$(', i)) {
+      i += 2;
+      nested.push(readSubst('(', ')'));
+      add('$SUBST');
+      dyn = true;
+      continue;
+    }
+    if (ch === '`') {
+      i += 1;
+      nested.push(readSubst('', '`'));
+      add('$SUBST');
+      dyn = true;
+      continue;
+    }
+    if (ch === '$' && /[A-Za-z_{]/.test(text[i + 1] || '')) {
+      const m = text.slice(i).match(/^\$(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)/);
+      add(m[0]);
+      dyn = true;
+      i += m[0].length;
+      continue;
+    }
+    if (ch === '#' && word === null) {
+      const end = text.indexOf('\n', i);
+      i = end === -1 ? text.length : end;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      flushWord();
+      if (ch === '\n') {
+        if (heredocs.length) {
+          // skip heredoc bodies
+          for (const tag of heredocs.splice(0)) {
+            const re = new RegExp(`\\n[\\t ]*${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\t ]*(\\n|$)`);
+            const rest = text.slice(i);
+            const m = rest.match(re);
+            i = m ? i + m.index + m[0].length - (m[1] ? 1 : 0) : text.length;
+          }
+        }
+        flushSeg();
+      }
+      i += 1;
+      continue;
+    }
+    const op = text.slice(i).match(/^(\|\||&&|;;|\|&|[;|&()])/);
+    if (op && !(op[0] === '&' && text[i - 1] === '>')) {
+      flushSeg();
+      i += op[0].length;
+      continue;
+    }
+    const redir = text.slice(i).match(/^([0-9]*|&)(>>|>\||>&|>|<<<|<<-?|<>|<)/);
+    if (redir && (word === null || /^[0-9]+$/.test(word))) {
+      if (word !== null) word = null;
+      i += redir[0].length;
+      while (text[i] === ' ' || text[i] === '\t') i += 1;
+      const kind = redir[2];
+      if (kind.startsWith('<<') && kind !== '<<<') {
+        const m = text.slice(i).match(/^(['"]?)([A-Za-z0-9_]+)\1/);
+        if (m) {
+          heredocs.push(m[2]);
+          i += m[0].length;
+        }
+        continue;
+      }
+      if (kind === '>&' && /^[0-9-]/.test(text[i] || '')) {
+        while (i < text.length && /[0-9-]/.test(text[i])) i += 1;
+        continue;
+      }
+      pendingRedir = kind;
+      continue;
+    }
+    add(ch);
+    i += 1;
+  }
+  flushSeg();
+  return segs;
+}
+
+let nested = [];
+let heredocs = [];
+const vars = {};
+
+function expand(word) {
+  return word.v.replace(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g, (all, name) => (name in vars ? vars[name] : name === 'HOME' ? '~' : all));
+}
+
+function globHitsSecret(word) {
+  if (!GLOB.test(word)) return false;
+  const parts = word.split('/');
+  const base = parts.pop();
+  const toRe = (glob) => {
+    let re = '';
+    for (let k = 0; k < glob.length; k += 1) {
+      const c = glob[k];
+      if (c === '*') re += '[^/]*';
+      else if (c === '?') re += '[^/]';
+      else if (c === '[') {
+        const end = glob.indexOf(']', k + 1);
+        if (end === -1) re += '\\[';
+        else {
+          re += `[${glob.slice(k + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\')}]`;
+          k = end;
+        }
+      } else re += c.replace(/[.+^${}()|\\]/g, '\\$&');
+    }
+    return new RegExp(`^${re}$`);
+  };
+  let re;
+  try {
+    re = toRe(base);
+  } catch {
+    return true;
+  }
+  // Like bash without dotglob: a leading wildcard does not match a leading dot.
+  const dotOk = base.startsWith('.') || base.startsWith('[');
+  if (dotOk && SECRET_NAMES.some((name) => re.test(name))) return true;
+  if (parts.some((part) => GLOB.test(part) && (() => { try { return toRe(part).test('secrets'); } catch { return true; } })())) return true;
+  return false;
+}
+
+function pathLiterals(script) {
+  const found = [];
+  for (const m of script.matchAll(/(['"`])((?:(?!\1).){1,300})\1/g)) {
+    const value = m[2];
+    if (/\s/.test(value) || !value) continue;
+    if (/[/.]/.test(value) && !/^[a-z]+:\/\//i.test(value) && !/^(utf-?8|ascii|latin1|base64|hex)$/i.test(value)) found.push(value);
+  }
+  return found;
+}
+
+function isDir(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function flagsOf(args) {
+  const flags = [];
+  const rest = [];
+  let done = false;
+  for (const a of args) {
+    if (!done && a === '--') {
+      done = true;
+      continue;
+    }
+    if (!done && /^-/.test(a) && a !== '-') flags.push(a);
+    else rest.push(a);
+  }
+  return { flags, rest };
+}
+
+function sdkSub(args) {
+  const { rest, flags } = flagsOf(args);
+  if (flags.includes('--force')) return 'X sdk --force rewrites kit files. A person runs setup';
+  const sub = rest[0] || (flags.find((flag) => AGENT_SDK.has(flag)) ?? '');
+  if (!sub) return 'X sdk setup is run by a person, not the agent';
+  if (!AGENT_SDK.has(sub) && !((sub === 'level' || sub === 'modules') && rest.length === 1)) {
+    return `X sdk ${sub} changes the kit setup (levels, modules, ruleset). A person runs it`;
+  }
+  return '';
+}
+
+function analyze(text, depth) {
+  if (depth > 4) {
+    emit('X', 'command nests too deep to check');
+    return;
+  }
+  nested = [];
+  heredocs = [];
+  const segs = lex(text);
+  const inner = nested;
+  for (const seg of segs) segment(seg, depth);
+  for (const sub of inner) analyze(sub, depth + 1);
+}
+
+function segment(seg, depth) {
+  for (const r of seg.redirs) {
+    const target = expand({ v: r.target });
+    emit('S', target);
+    if (r.op === '<' || r.op === '<<<') continue;
+    if (['/dev/null', '/dev/stdout', '/dev/stderr'].includes(target)) continue;
+    if (r.dyn && /\$/.test(target)) emit('X', `cannot tell where ${r.target} points; write files with the Edit tool`);
+    else emit('W', target);
+  }
+  let words = seg.words.map((w) => ({ ...w, v: expand(w) }));
+  for (const w of words) {
+    emit('S', w.v);
+    const eq = w.v.indexOf('=');
+    if (eq > 0) emit('S', w.v.slice(eq + 1));
+    if (globHitsSecret(w.v)) emit('X', `secret read (glob ${w.v} matches a secret file)`);
+  }
+  while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0].v)) {
+    const [name, ...value] = words[0].v.split('=');
+    vars[name] = value.join('=');
+    words = words.slice(1);
+  }
+  const WRAP = new Set(['sudo', 'command', 'builtin', 'nice', 'nohup', 'time', 'stdbuf', 'exec', 'env', 'timeout', 'doas']);
+  while (words.length && WRAP.has(words[0].v)) {
+    const w = words[0].v;
+    words = words.slice(1);
+    while (words.length && (/^-/.test(words[0].v) || (w === 'timeout' && /^[0-9]/.test(words[0].v)) || (w === 'env' && /=/.test(words[0].v)))) words = words.slice(1);
+  }
+  if (!words.length) return;
+  const name = words[0].v.split('/').pop();
+  const args = words.slice(1).map((w) => w.v);
+  const { flags, rest } = flagsOf(args);
+  const write = (p) => emit('W', p);
+  if (name === 'export' || name === 'declare' || name === 'local' || name === 'readonly') {
+    for (const a of args) if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(a)) vars[a.split('=')[0]] = a.split('=').slice(1).join('=');
+    return;
+  }
+  if (name === 'xargs') {
+    const cmd = rest[0] ? rest[0].split('/').pop() : '';
+    if (['rm', 'mv', 'cp', 'tee', 'sed', 'touch', 'truncate', 'perl', 'dd', 'ln', 'install', 'chmod'].includes(cmd)) emit('X', `xargs ${cmd} writes files it gets from stdin; name them`);
+    return;
+  }
+  if (name === 'rm' || name === 'unlink' || name === 'rmdir' || name === 'shred') {
+    const recursive = flags.some((f) => /^-[A-Za-z]*[rR]/.test(f) || f === '--recursive') || name === 'rmdir';
+    for (const p of rest) {
+      if (recursive) {
+        const bare = p.replace(/\/+$/, '');
+        if (!bare || bare === '~' || bare === '.' || bare === '..' || bare === '*' || GLOB.test(p) || /(^|\/)\.\.?(\/|$)/.test(p) || /^\$/.test(p) || bare.startsWith('~')) {
+          emit('X', `destructive command (rm -r ${p})`);
+        } else emit('D', p);
+      } else write(p);
+    }
+    return;
+  }
+  if (name === 'mv') {
+    const dest = rest[rest.length - 1];
+    for (const p of rest.slice(0, -1)) {
+      write(p);
+      write(dest && isDir(dest) ? `${dest.replace(/\/+$/, '')}/${p.split('/').filter(Boolean).pop()}` : dest);
+    }
+    return;
+  }
+  if (name === 'cp' || name === 'ln' || name === 'install' || name === 'rsync' || name === 'scp') {
+    const dest = rest[rest.length - 1];
+    if (!dest) return;
+    const srcs = rest.slice(0, -1);
+    if (dest && isDir(dest)) for (const p of srcs) write(`${dest.replace(/\/+$/, '')}/${p.replace(/\/+$/, '').split('/').pop()}`);
+    else write(dest);
+    if (flags.some((f) => /^-[A-Za-z]*[rRa]/.test(f) || f === '--recursive' || f === '--archive') || name === 'rsync') write(dest);
+    return;
+  }
+  if (name === 'tee' || name === 'touch' || name === 'truncate' || name === 'sponge') {
+    for (const p of rest) if (!/^[0-9]+[KMG]?$/.test(p)) write(p);
+    return;
+  }
+  if (name === 'dd') {
+    for (const a of args) if (a.startsWith('of=')) write(a.slice(3));
+    return;
+  }
+  if (name === 'sed' || name === 'gsed' || name === 'perl' || name === 'ruby') {
+    const inPlace = flags.some((f) => /^-[A-Za-z]*i/.test(f) || f.startsWith('--in-place'));
+    const script = flags.some((f) => /^-[A-Za-z]*[eEf]$/.test(f) || f === '--expression');
+    if (name !== 'sed' && name !== 'gsed' && flags.some((f) => /^-[A-Za-z]*[eE]$/.test(f)) && !inPlace) {
+      const code = rest[0] || '';
+      if (WRITE_API.test(code)) inline(code);
+      return;
+    }
+    if (inPlace) for (const p of script ? rest.slice(1) : rest.slice(1)) write(p);
+    return;
+  }
+  if (name === 'awk' || name === 'gawk') {
+    if (args.join(' ').includes('inplace')) for (const p of rest.slice(1)) write(p);
+    else if (/system\(|>\s*"/.test(rest[0] || '')) inline(rest[0]);
+    return;
+  }
+  if (name === 'curl' || name === 'wget') {
+    for (let k = 0; k < args.length; k += 1) if (['-o', '--output', '-O', '--output-document'].includes(args[k]) && args[k + 1] && !(name === 'curl' && args[k] === '-O')) write(args[k + 1]);
+    return;
+  }
+  if (name === 'tar' || name === 'unzip') {
+    for (let k = 0; k < args.length; k += 1) if (['-C', '-d', '--directory'].includes(args[k]) && args[k + 1]) write(args[k + 1]);
+    if (name === 'unzip' && !args.includes('-d') && !args.includes('-l')) write('.');
+    if (name === 'tar' && flags.some((f) => /x/.test(f)) && !args.includes('-C')) write('.');
+    return;
+  }
+  if (name === 'patch') {
+    emit('X', 'patch writes files it reads from the diff; edit them with the Edit tool');
+    return;
+  }
+  if (name === 'git') {
+    const sub = rest[0] || '';
+    const subArgs = args.slice(args.indexOf(sub) + 1);
+    const split = flagsOf(subArgs);
+    if (sub === 'rm' || sub === 'mv') for (const p of split.rest) write(p);
+    if (sub === 'restore') for (const p of split.rest) write(p);
+    if (sub === 'checkout' && subArgs.includes('--')) for (const p of subArgs.slice(subArgs.indexOf('--') + 1)) write(p);
+    if (sub === 'checkout' && !subArgs.includes('--') && split.rest.length > 1) for (const p of split.rest.slice(1)) write(p);
+    if (sub === 'apply' || sub === 'am') emit('X', `git ${sub} writes files from a patch; edit them with the Edit tool`);
+    if (sub === 'clean' && split.flags.some((f) => /f/.test(f) || f === '--force')) emit('X', 'destructive command (git clean)');
+    if (sub === 'worktree' && split.rest[0] === 'add') emit('T', 'add');
+    return;
+  }
+  if (['bash', 'sh', 'zsh', 'dash', 'ksh'].includes(name)) {
+    const c = flags.findIndex((f) => /^-[A-Za-z]*c$/.test(f));
+    if (c !== -1) {
+      const idx = args.indexOf(flags[c]);
+      if (args[idx + 1] !== undefined) analyze(args[idx + 1], 1);
+      return;
+    }
+    if (rest[0] && /(^|\/)scripts\/sdk$/.test(rest[0])) {
+      const why = sdkSub(rest.slice(1));
+      if (why) emit('X', why.slice(2));
+    }
+    return;
+  }
+  if (name === 'eval') {
+    analyze(args.join(' '), 1);
+    return;
+  }
+  if (name === 'sdk' || name === 'specs-driven-kit' || (/(^|\/)scripts\/sdk$/.test(words[0].v))) {
+    const why = sdkSub(args);
+    if (why) emit('X', why.slice(2));
+    return;
+  }
+  if (['npx', 'pnpx', 'bunx'].includes(name) || (['npm', 'pnpm', 'yarn'].includes(name) && ['exec', 'dlx'].includes(rest[0]))) {
+    const pkgAt = args.findIndex((a) => /specs-driven-kit/.test(a));
+    if (pkgAt !== -1) {
+      const why = sdkSub(args.slice(pkgAt + 1));
+      if (why) emit('X', why.slice(2));
+    }
+    return;
+  }
+  if (['node', 'nodejs', 'deno', 'bun', 'python', 'python3', 'php', 'ruby', 'perl', 'osascript', 'pwsh'].includes(name) || /^python3(\.[0-9]+)?$/.test(name)) {
+    const k = args.findIndex((a) => ['-e', '--eval', '-p', '--print', '-c', '-r', 'eval', '-E', '-Command'].includes(a));
+    if (k !== -1 && args[k + 1] !== undefined && WRITE_API.test(args[k + 1])) inline(args[k + 1]);
+  }
+}
+
+function inline(code) {
+  const paths = pathLiterals(code);
+  if (!paths.length) {
+    emit('X', 'inline script writes files, but the guard cannot tell which. Write files with the Edit tool');
+    return;
+  }
+  for (const p of paths) emit('W', p);
+}
+
+try {
+  analyze(process.env.SDK_CMD || '', 0);
+} catch (error) {
+  emit('X', `could not parse the command (${error.message})`);
+}
+process.stdout.write(out.length ? `${out.join('\n')}\n` : '');
+SDK_SHELL_JS
 
 mode="${1:-}"
 case "$mode" in
