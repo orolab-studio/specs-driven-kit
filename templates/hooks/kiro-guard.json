@@ -4,7 +4,7 @@
     {
       "name": "specs-driven-guard",
       "trigger": "PreToolUse",
-      "matcher": "shell|write|read|grep|glob|fs_read|fs_write|execute_bash|Bash|Edit|Write|Read",
+      "matcher": "*",
       "action": {
         "type": "command",
         "command": "bash scripts/guard.sh kiro"

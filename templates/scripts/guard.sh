@@ -1021,11 +1021,11 @@ parse_hook() {
 
 dispatch_tool() {
   case "$tool" in
-    Bash | bash | shell | execute_bash | Shell | run_shell_command) check_bash "$cmd" ;;
-    Read | read | fs_read | Grep | grep | Glob | glob | LS | ls | list | NotebookRead | read_file | search | codebase_search) each_file read ;;
-    Edit | Write | MultiEdit | NotebookEdit | fs_write | write | Delete | delete | edit | edit_file | write_file) each_file edit ;;
+    Bash | bash | shell | execute_bash | executeBash | executePwsh | Shell | run_shell_command) check_bash "$cmd" ;;
+    Read | read | fs_read | readFile | readMultipleFiles | Grep | grep | grepSearch | Glob | glob | fileSearch | LS | ls | list | listDirectory | NotebookRead | read_file | search | codebase_search) each_file read ;;
+    Edit | Write | MultiEdit | NotebookEdit | fs_write | write | fsWrite | fsAppend | strReplace | deleteFile | Delete | delete | edit | edit_file | write_file) each_file edit ;;
     apply_patch) check_patch ;;
-    "")
+    *)
       if [[ -n "$cmd" ]]; then
         check_bash "$cmd"
       elif [[ -n "$files" ]]; then
