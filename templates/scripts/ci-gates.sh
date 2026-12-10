@@ -15,6 +15,15 @@ if [[ -f "$root/.worktree.env" ]]; then
   set +a
 fi
 
+# Adoption levels (specs-driven/config.yaml `levels: [1, 2, 3]`). Missing or invalid: all eight on.
+# L5 adds the test freeze and the AC trace, L6 mutation, boundary and lint-config-approved,
+# L8 the feature-map drift check.
+kit_levels="$(sed -n 's/^levels:[[:space:]]*//p' "$root/specs-driven/config.yaml" 2>/dev/null | head -n 1 | sed 's/[^0-9,]//g')"
+[[ "$kit_levels" =~ ^[1-8](,[1-8])*$ ]] || kit_levels=1,2,3,4,5,6,7,8
+level_on() {
+  [[ ",$kit_levels," == *",$1,"* ]]
+}
+
 run_cmd() {
   local label="$1"
   local value="$2"
@@ -386,7 +395,7 @@ else
         exit 1
       fi
     fi
-    if is_test_path "$file"; then
+    if level_on 5 && is_test_path "$file"; then
       actor="$(actor_for tests-approved || true)"
       if has_label tests-approved && human_login "$actor"; then
         sha="${TESTS_APPROVED_SHA:-}"
@@ -415,7 +424,7 @@ else
     fi
   done <<< "$names"
 
-  if printf '%s\n' "$names" | grep -E -q '(^|/)(eslint\.config\.|tsconfig.*\.json|\.eslintrc|ruff\.toml|lefthook\.yml)'; then
+  if level_on 6 && printf '%s\n' "$names" | grep -E -q '(^|/)(eslint\.config\.|tsconfig.*\.json|\.eslintrc|ruff\.toml|lefthook\.yml)'; then
     if ! has_label lint-config-approved; then
       printf 'lint config changed without label lint-config-approved\n' >&2
       exit 1
@@ -455,7 +464,9 @@ if [[ "$part" != all && "$part" != mutation && "$part" != trace && "$part" != bo
   exit 0
 fi
 
-if [[ "$part" == all || "$part" == boundary ]]; then
+if [[ ("$part" == all || "$part" == boundary) ]] && ! level_on 6; then
+  printf 'notice: skip boundary (L6 is off)\n'
+elif [[ "$part" == all || "$part" == boundary ]]; then
   if [[ "${CI_LANE:-}" == hotfix ]]; then
     if [[ -n "${LABEL_ACTORS:-}${GH_TOKEN:-}" ]]; then
       load_review_state
@@ -485,7 +496,11 @@ mutation_min="${MUTATION_MIN:-$(read_env MUTATION_MIN)}"
 if [[ -z "$mutation_min" || "$mutation_min" == "<MUTATION_MIN>" ]]; then
   mutation_min=70
 fi
-if [[ "${CI_LANE:-}" == hotfix && ("$part" == all || "$part" == mutation) ]]; then
+if ! level_on 6; then
+  printf 'notice: skip mutation (L6 is off)\n'
+  mutation_cmd=""
+  mutation_off=1
+elif [[ "${CI_LANE:-}" == hotfix && ("$part" == all || "$part" == mutation) ]]; then
   if [[ -n "${LABEL_ACTORS:-}${GH_TOKEN:-}" ]]; then
     load_review_state
     if ! owner_login "$(actor_for hotfix || true)"; then
@@ -498,7 +513,7 @@ if [[ "${CI_LANE:-}" == hotfix && ("$part" == all || "$part" == mutation) ]]; th
   mutation_cmd=""
 fi
 if [[ -z "$mutation_cmd" || "$mutation_cmd" == "<MUTATION_CMD>" ]]; then
-  if [[ "${CI_LANE:-}" != hotfix ]]; then
+  if [[ "${CI_LANE:-}" != hotfix && -z "${mutation_off:-}" ]]; then
     printf 'notice: skip mutation (empty). Suggested: %s\n' "$(suggest_mutation)"
   fi
 else
@@ -542,6 +557,11 @@ untouched_template() {
 
 trace_acs() {
   local changes="$root/specs-driven/changes"
+  # AC ids in test names are L5; without it only the feature-map drift check (L8) runs.
+  if ! level_on 5; then
+    feature_map_drift
+    return
+  fi
   [[ -d "$changes" ]] || return 0
   local acs missing=0 ac file change_dir change_id prefix tests=()
   for change_dir in "$changes"/*; do
@@ -607,6 +627,7 @@ trace_acs() {
 
 feature_map_drift() {
   local map="$root/specs-driven/feature-map.md" req
+  level_on 8 || return 0
   [[ -f "$map" ]] || return 0
   [[ -d "$root/specs-driven/specs" ]] || return 0
   while IFS= read -r req; do
@@ -642,6 +663,8 @@ ac_in_title() {
 if [[ "$part" == all || "$part" == plan ]]; then
   plan_gate || exit 1
 fi
-if [[ "$part" == all || "$part" == trace ]]; then
+if [[ "$part" == all || "$part" == trace ]] && ! level_on 5 && ! level_on 8; then
+  printf 'notice: skip trace (L5 and L8 are off)\n'
+elif [[ "$part" == all || "$part" == trace ]]; then
   trace_acs || exit 1
 fi

@@ -6,6 +6,7 @@ import { parseConfig, readConfig, writeConfig } from './config.js';
 import { AREA_SKILLS, AREAS, COMMANDS, CORE_SKILLS, MARKER, TOOLS, packageRoot } from './constants.js';
 import { detectDevcontainer } from './devcontainer.js';
 import { MODULE_IDS, moduleFiles } from './modules.js';
+import { ALL_LEVELS, fileActive, levelsOf, skillActive } from './levels.js';
 import { renderFeatureMap } from './feature-map.js';
 import { readCanonical } from './prune.js';
 import { pendingOverlaps } from './overlaps.js';
@@ -46,8 +47,8 @@ export function parseModulePaths(value) {
   return modules;
 }
 
-export function skillsFor(areas) {
-  return [...new Set([...CORE_SKILLS, ...(areas || []).flatMap((area) => AREA_SKILLS[area] || [])])];
+export function skillsFor(areas, levels = ALL_LEVELS) {
+  return [...new Set([...CORE_SKILLS, ...(areas || []).flatMap((area) => AREA_SKILLS[area] || [])])].filter((name) => skillActive(name, levels));
 }
 
 export function commandRel(tool, name) {
@@ -87,7 +88,9 @@ function mergeClaudeSettings(existingText, incomingText) {
     const current = Array.isArray(existing.hooks[event]) ? existing.hooks[event] : [];
     for (const group of groups) {
       const commands = (group.hooks || []).map((hook) => hook.command);
-      const present = current.some((item) => (item.hooks || []).some((hook) => commands.includes(hook.command)));
+      // Claude nests commands under `hooks`; Cursor and Codex list them flat. Re-runs must not duplicate either.
+      const same = JSON.stringify(group);
+      const present = current.some((item) => JSON.stringify(item) === same || (item.hooks || []).some((hook) => commands.includes(hook.command)));
       if (!present) current.push(group);
     }
     existing.hooks[event] = current;
@@ -296,7 +299,7 @@ function mergeConfigText(existingText, incomingText) {
   if (!existingText) return { content: newline(incomingText) };
   const existing = parseConfig(existingText);
   const incoming = parseConfig(incomingText);
-  const reserved = new Set(['schema', 'tool', 'tools', 'components', 'platforms', 'owner', 'owners', 'areas', 'modules', 'level']);
+  const reserved = new Set(['schema', 'tool', 'tools', 'components', 'platforms', 'owner', 'owners', 'areas', 'modules', 'levels']);
   for (const [key, value] of Object.entries(existing)) {
     if (reserved.has(key)) continue;
     if (typeof value === 'string' || typeof value === 'number') incoming[key] = value;
@@ -343,9 +346,9 @@ const OVERLAP_RELS = {
 // keep-theirs drops the kit file, replace overwrites it after a backup.
 // An overlap nobody decided yet counts as keep-theirs: setup never touches the user's
 // file or adds a rival one; /sdk:init settles it later.
-function applyDecisions(dir, plan, prRel, components) {
+function applyDecisions(dir, plan, prRel, components, levels) {
   const decisions = { ...readCanonical(dir) };
-  for (const entry of pendingOverlaps(dir, components)) decisions[entry.id] = { choice: 'keep-theirs', path: entry.existing[0] };
+  for (const entry of pendingOverlaps(dir, components, levels)) decisions[entry.id] = { choice: 'keep-theirs', path: entry.existing[0] };
   let next = plan;
   for (const [id, entry] of Object.entries(decisions)) {
     const rels = id === 'pr-template' ? [prRel.split(path.sep).join('/'), '.github/PULL_REQUEST_TEMPLATE.md'] : OVERLAP_RELS[id];
@@ -386,9 +389,11 @@ export function planInit(dir, options) {
   const platforms = options.platforms || existing?.platforms || [];
   // Optional modules: kept from the last run unless the caller passes a new list.
   const components = (options.components || existing?.components || []).filter((id) => MODULE_IDS.includes(id));
-  const config = { tool: primary, tools, components, owner, ...(platforms.length ? { platforms } : {}), areas, modules, ...(sha ? { kit: sha } : {}) };
+  // Adoption levels: the caller's, else the saved ones (all eight for an install that predates levels).
+  const levels = options.levels || levelsOf(existing) || ALL_LEVELS;
+  const config = { tool: primary, tools, levels, components, owner, ...(platforms.length ? { platforms } : {}), areas, modules, ...(sha ? { kit: sha } : {}) };
   const plan = [];
-  const skills = skillsFor(options.exactAreas ? areas : options.areas?.length ? options.areas : detected.areas);
+  const skills = skillsFor(options.exactAreas ? areas : options.areas?.length ? options.areas : detected.areas, levels);
   const commandsEnv = renderCommandsEnv(dir);
   const skillsDir = skillRoot(primary);
   const instruction = fillCommands(
@@ -516,7 +521,9 @@ export function planInit(dir, options) {
   pushFile(plan, dir, '.gitignore', gitignoreLines(tools).join('\n'), { merge: 'gitignore' });
   // Kit scripts must keep LF endings, or bash fails on a Windows checkout with core.autocrlf.
   pushFile(plan, dir, '.gitattributes', readTemplate('gitattributes').trim(), { merge: 'gitignore' });
-  return { plan: applyDecisions(dir, plan, prRel, components), config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
+  // Files of levels that are off are left out (and pruned when unedited).
+  const leveled = plan.filter((item) => item.linkTo || fileActive(item.rel, levels));
+  return { plan: applyDecisions(dir, leveled, prRel, components, levels), config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
 }
 
 function keptSkill(name) {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { MARKER, WORKSPACE } from './constants.js';
 import { readConfig } from './config.js';
 import { readCanonical } from './prune.js';
+import { ALL_LEVELS, levelsOf } from './levels.js';
 
 // Things the repo may already have that do the same job as a kit file.
 // Detection is by path and a few cheap content checks. Semantics are left to the agent.
@@ -112,6 +113,7 @@ function overlapList(dir, decided) {
   if (ci.length) {
     add({
       id: 'ci',
+      levels: [3],
       purpose: 'CI workflow (tests, lint, build)',
       kit: '.github/workflows/ci.yml',
       existing: ci,
@@ -131,6 +133,7 @@ function overlapList(dir, decided) {
   if (hooks.length) {
     add({
       id: 'hooks',
+      levels: [2],
       purpose: 'Git hooks (pre-commit / pre-push)',
       kit: '.githooks/ and lefthook.yml',
       existing: hooks,
@@ -204,10 +207,15 @@ function overlapList(dir, decided) {
   return list;
 }
 
-// Overlaps of an optional module only matter when that module is on.
-export function detectOverlaps(dir, components = readConfig(dir)?.components || []) {
+// Overlaps of an optional module only matter when that module is on, and overlaps of a
+// level only when that level is on (the kit adds no rival file otherwise).
+export function detectOverlaps(dir, components, levels) {
+  const config = components && levels ? null : readConfig(dir);
+  const on = components || config?.components || [];
+  const enabledLevels = levels || levelsOf(config) || ALL_LEVELS;
   const decided = readCanonical(dir);
-  return overlapList(dir, decided).filter((entry) => !entry.module || components.includes(entry.module)).map((entry) => ({ ...entry, decision: decided[entry.id]?.choice || '' }));
+  return overlapList(dir, decided)
+    .filter((entry) => (!entry.module || on.includes(entry.module)) && (!entry.levels || entry.levels.some((level) => enabledLevels.includes(level)))).map((entry) => ({ ...entry, decision: decided[entry.id]?.choice || '' }));
 }
 
 // Decided overlaps whose choice changes what setup writes or checks.
@@ -216,8 +224,8 @@ export function canonicalChoice(dir, id) {
   return entry && CHOICES.includes(entry.choice) ? entry : null;
 }
 
-export function decide(dir, pairs, components) {
-  const overlaps = new Map(detectOverlaps(dir, components).map((entry) => [entry.id, entry]));
+export function decide(dir, pairs, components, levels) {
+  const overlaps = new Map(detectOverlaps(dir, components, levels).map((entry) => [entry.id, entry]));
   const decisions = {};
   for (const pair of pairs) {
     const at = pair.indexOf('=');
@@ -242,8 +250,8 @@ const EFFECTS = {
   'keep-both': 'Keep yours and add the kit file next to it.',
 };
 
-export function pendingOverlaps(dir, components) {
-  return detectOverlaps(dir, components).filter((entry) => entry.needsDecision && !entry.decision);
+export function pendingOverlaps(dir, components, levels) {
+  return detectOverlaps(dir, components, levels).filter((entry) => entry.needsDecision && !entry.decision);
 }
 
 export function readPending(dir) {
@@ -295,9 +303,9 @@ export function clearPending(dir, ids) {
 }
 
 // The choice in force for an overlap: the recorded decision, or keep-theirs while it is pending.
-export function effectiveChoice(dir, id, components) {
+export function effectiveChoice(dir, id, components, levels) {
   const decided = readCanonical(dir)[id];
   if (decided && CHOICES.includes(decided.choice)) return decided;
-  const pending = pendingOverlaps(dir, components).find((entry) => entry.id === id);
+  const pending = pendingOverlaps(dir, components, levels).find((entry) => entry.id === id);
   return pending ? { choice: 'keep-theirs', path: pending.existing[0], pending: true } : null;
 }

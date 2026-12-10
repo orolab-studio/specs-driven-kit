@@ -92,13 +92,13 @@ export function parseConfig(text) {
     if (!match) continue;
     const key = match[1];
     let value = unquote(match[2]);
-    if (key === 'level') value = Number(value);
+    if (key === 'levels') value = value.replace(/[[\]]/g, '').split(',').map((part) => Number(part.trim())).filter((part) => Number.isInteger(part));
     config[key] = value;
   }
   return config;
 }
 
-const CONFIG_RESERVED = new Set(['schema', 'tool', 'tools', 'components', 'platforms', 'owner', 'owners', 'areas', 'modules', 'level', 'review']);
+const CONFIG_RESERVED = new Set(['schema', 'tool', 'tools', 'components', 'platforms', 'owner', 'owners', 'areas', 'modules', 'levels', 'review']);
 
 export function writeConfig(config) {
   const extras = Object.entries(config).filter(
@@ -110,6 +110,7 @@ export function writeConfig(config) {
     `tool: ${config.tool}`,
     'tools:',
     ...(config.tools || [config.tool]).map((name) => `  - ${name}`),
+    ...(config.levels?.length ? ['# Adoption levels 1-8 (bash scripts/sdk level). Missing means all.', `levels: [${config.levels.join(', ')}]`] : []),
     `owner: ${JSON.stringify(config.owner)}`,
     ...(config.owners?.length ? ['owners:', ...config.owners.map((name) => `  - ${JSON.stringify(name)}`)] : []),
     '# Optional modules (sdk modules lists them). Empty means none.',

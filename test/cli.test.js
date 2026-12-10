@@ -124,7 +124,7 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.match(dry.stdout, /would-create/);
   assert.equal(fs.existsSync(path.join(dir, 'CLAUDE.md')), false);
 
-  const real = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--with', 'mcp,devcontainer', '--dir', dir]);
+  const real = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--with', 'mcp,devcontainer', '--levels', '1,2,3,4,5,6,7,8', '--dir', dir]);
   assert.equal(real.status, 0, real.stderr);
   assert.match(real.stdout, /\d+ created, \d+ merged, \d+ skipped/);
   assert.match(real.stdout, /Next: in the agent chat, type \/sdk:init/);
@@ -163,7 +163,7 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.doesNotMatch(fs.readFileSync(path.join(dir, '.mcp.json'), 'utf8'), /context7/);
   assert.match(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'), /Read\(\.\/\.env/);
   assert.match(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'), /scripts\/guard.sh/);
-  const rejected = run(['init', '--yes', '--tool', 'claude', '--level', '1', '--dir', tmp()]);
+  const rejected = run(['init', '--yes', '--tool', 'claude', '--levels', '9', '--dir', tmp()]);
   assert.equal(rejected.status, 2);
 });
 
@@ -206,7 +206,7 @@ test('adding a tool keeps the primary and links each skill to the primary folder
 
 test('multi-tool init writes pointers and one skill tree', () => {
   const dir = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'claude,kiro,cursor', '--areas', 'web', '--dir', dir]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'claude,kiro,cursor', '--areas', 'web', '--levels', '1,2,3,4,5,6,7,8', '--dir', dir]).status, 0);
   assert.equal(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), '<!-- specs-driven-kit:managed -->\n@AGENTS.md\n');
   assert.match(fs.readFileSync(path.join(dir, '.kiro/steering/product.md'), 'utf8'), /Read AGENTS.md/);
   assert.equal(fs.readlinkSync(path.join(dir, '.cursor/skills/parallel-batch')), '../../.claude/skills/parallel-batch');
@@ -354,7 +354,7 @@ test('apply rejects an approver who is not a configured human owner', () => {
 
 test('validate --trace and untestable requirements fail', () => {
   const dir = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--levels', '1,3,5', '--dir', dir]).status, 0);
   fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n');
   assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
   const ignore = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
