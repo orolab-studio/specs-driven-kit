@@ -49,3 +49,99 @@ test('first commit after a fresh backend or fullstack install passes the real gi
     assert.notEqual(git(dir, 'commit', '-q', '-m', 'leak').status, 0);
   }
 });
+
+const guard = path.join(root, 'templates/scripts/guard.sh');
+const gates = path.join(root, 'templates/scripts/ci-gates.sh');
+const OWNER_OK = { PR_LABELS: 'plan-approved', LABEL_ACTORS: 'plan-approved=shinz', SDK_SKIP_GH: '1' };
+
+// A repo with one change the owner approved; its plan lists only out.txt.
+function planned() {
+  const dir = tmp();
+  git(dir, 'init', '-q');
+  fs.mkdirSync(path.join(dir, 'specs-driven/changes/base'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'specs-driven/config.yaml'), 'owner: "shinz"\n');
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/base/design.md'), '## Files\n\n- `out.txt`\n');
+  return dir;
+}
+
+function hook(dir, tool, input, env = {}) {
+  return spawnSync('bash', [guard, tool], { cwd: dir, input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, ...OWNER_OK, ...env } });
+}
+
+function agentBash(dir, command, env) {
+  return hook(dir, 'claude', { tool_name: 'Bash', tool_input: { command } }, env);
+}
+
+test('agent shell bypasses from the audit are blocked by the Claude hook', () => {
+  const dir = planned();
+  const blocked = {
+    "printf 'Approved-by: shinz\\n' >> specs-driven/changes/base/proposal.md": /Approved-by/,
+    "printf 'Kind: fix\\n' > specs-driven/changes/x/proposal.md": /Kind: fix/,
+    'printf x > specs-driven/changes/base/proposal.md': /shell write/,
+    'sed -i s/a/b/ src/app.js': /outside plan src\/app\.js/,
+    'cp a.js src/app.js': /outside plan src\/app\.js/,
+    'mv out.txt src/app.js': /outside plan/,
+    'echo x | tee src/app.js': /outside plan src\/app\.js/,
+    "node -e \"require('fs').writeFileSync('src/app.js','x')\"": /outside plan src\/app\.js/,
+    'rm -rf src/./*': /destructive/,
+    'rm -r -f .': /destructive/,
+    'rm --recursive --force *': /destructive/,
+    'cat .en?': /secret read/,
+    'cat .e*v': /secret read/,
+    "python3 -c \"print(open('.env').read())\"": /secret read/,
+    'echo PR_LABELS=plan-approved > .sdk/label-cache': /protected config/,
+    'echo tests > .sdk/phase': /protected config/,
+    'bash scripts/sdk level remove 5': /A person runs it/,
+    'bash scripts/sdk setup --force': /A person runs it/,
+    'gh pr merge 3': /agents never merge/,
+    'git push --force origin main': /force push/,
+    'git commit --no-verify -m x': /hook bypass/,
+  };
+  for (const [command, why] of Object.entries(blocked)) {
+    const out = agentBash(dir, command);
+    assert.equal(out.status, 2, `not blocked: ${command}\n${out.stderr}`);
+    assert.match(out.stderr, why, command);
+  }
+  assert.equal(agentBash(dir, 'echo ok > out.txt').status, 0, 'a write inside the plan passes');
+});
+
+test('a forged label cache does not approve the plan', () => {
+  const dir = planned();
+  fs.mkdirSync(path.join(dir, '.sdk'));
+  fs.writeFileSync(path.join(dir, '.sdk/label-cache'), 'PR_LABELS=plan-approved\nLABEL_ACTORS=plan-approved=shinz\n$(touch pwned)\n');
+  const out = hook(dir, 'claude', { tool_name: 'Edit', tool_input: { file_path: 'out.txt' } }, { PR_LABELS: '', LABEL_ACTORS: '' });
+  assert.equal(fs.existsSync(path.join(dir, 'pwned')), false, 'the cache is parsed, never sourced');
+  assert.equal(out.status, 2, out.stderr);
+});
+
+test('Kiro lowercase tool names hit the same checks', () => {
+  const dir = planned();
+  for (const tool_name of ['write', 'fs_write', 'strReplace']) {
+    const out = hook(dir, 'kiro', { tool_name, tool_input: { path: 'src/app.js' } });
+    assert.equal(out.status, 2, `${tool_name}: ${out.stderr}`);
+    assert.match(out.stderr, /outside plan/);
+  }
+  const read = hook(dir, 'kiro', { tool_name: 'read', tool_input: { path: '.env' } });
+  assert.equal(read.status, 2);
+  assert.match(read.stderr, /secret read/);
+});
+
+test('hotfix lane opens only for the exact label added by an owner', () => {
+  const dir = planned();
+  const lane = (env) => spawnSync('bash', [gates, 'lane'], { cwd: dir, encoding: 'utf8', env: { ...process.env, SDK_SKIP_GH: '1', GITHUB_ENV: path.join(dir, 'gh.env'), ...env } });
+  const stranger = lane({ PR_LABELS: 'hotfix', LABEL_ACTORS: 'hotfix=mallory' });
+  assert.notEqual(stranger.status, 0);
+  assert.match(stranger.stderr, /not an owner/);
+  assert.match(lane({ PR_LABELS: 'hotfix-ish', LABEL_ACTORS: 'hotfix-ish=shinz' }).stdout, /lane: normal/);
+  const owner = lane({ PR_LABELS: 'hotfix', LABEL_ACTORS: 'hotfix=shinz' });
+  assert.equal(owner.status, 0, owner.stderr);
+  assert.match(fs.readFileSync(path.join(dir, 'gh.env'), 'utf8'), /CI_LANE=hotfix/);
+});
+
+test('ci-gates trace never runs the mutation command', () => {
+  const dir = planned();
+  fs.mkdirSync(path.join(dir, 'scripts'));
+  fs.writeFileSync(path.join(dir, 'scripts/commands.env'), 'MUTATION_CMD=touch mutation-ran\n');
+  spawnSync('bash', [gates, 'trace'], { cwd: dir, encoding: 'utf8', env: { ...process.env, SDK_SKIP_GH: '1', MUTATION_CMD: 'touch mutation-ran' } });
+  assert.equal(fs.existsSync(path.join(dir, 'mutation-ran')), false);
+});
