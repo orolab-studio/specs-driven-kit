@@ -3,8 +3,9 @@ import path from 'node:path';
 import { packageRoot, WORKSPACE } from './constants.js';
 import { renderDevcontainer, renderFirewallAllow } from './devcontainer.js';
 import { mcpRel } from './layout.js';
+import { ALL_LEVELS, levelsOf } from './levels.js';
 
-// Optional modules. Each one is off unless the user picks it. Setup prompts,
+// Modules: optional ones are off unless the user picks them; level ones come with their level. Setup prompts,
 // flags, the plan, pruning, `sdk check`, doctor, and `sdk add|remove|modules`
 // all read this registry. A new module only needs an entry here plus templates.
 //
@@ -37,14 +38,25 @@ const DEV = '.devcontainer/devcontainer.json';
 const FIREWALL = '.devcontainer/init-firewall.sh';
 const ALLOW = '.devcontainer/firewall-allow.txt';
 
+const CONTEXT7 = 'https://mcp.context7.com/mcp';
+
+// L2 MCP config: Context7 (library docs, read-only, no key) for every tool, plus the read-only
+// database server when the mcp-db module is on. Claude needs "type": "http" for a URL server.
+function mcpConfig(tool, components) {
+  const servers = { context7: tool === 'claude' ? { type: 'http', url: CONTEXT7 } : { url: CONTEXT7 } };
+  if (components.includes('mcp-db')) servers['database-readonly'] = JSON.parse(template('mcp/mcp.json')).mcpServers['database-readonly'];
+  return `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`;
+}
+
+// Entries with `level` are part of that level (on whenever it is on). The others are optional.
 export const MODULES = [
   {
     id: 'mcp',
-    label: 'MCP: read-only database server',
-    description: 'Adds an MCP config with one read-only database server for each selected tool (Codex uses `codex mcp`).',
+    level: 2,
+    label: 'MCP: least-privilege config (Context7 docs)',
+    description: 'L2: an MCP config for each selected tool with Context7 (read-only docs, no key). Codex uses `codex mcp`.',
     touches: ['.mcp.json (Claude)', '.cursor/mcp.json (Cursor)', '.kiro/settings/mcp.json (Kiro)'],
-    flag: { name: 'mcp', values: { db: true, none: false } },
-    files: (ctx) => ctx.tools.map((tool) => mcpRel(tool)).filter(Boolean).map((rel) => ({ rel, content: template('mcp/mcp.json') })),
+    files: (ctx) => ctx.tools.filter((tool) => mcpRel(tool)).map((tool) => ({ rel: mcpRel(tool), content: mcpConfig(tool, ctx.components || []) })),
     readFiles: (ctx) => ctx.tools.map((tool) => mcpRel(tool)).filter(Boolean),
     offCheckIds: ['mcp'],
     check: (ctx) => {
@@ -58,9 +70,20 @@ export const MODULES = [
     },
   },
   {
+    id: 'mcp-db',
+    label: 'MCP: read-only database server',
+    description: 'Adds a read-only database server to the L2 MCP config. Add it only when a task needs the data (Level-Up L2).',
+    touches: ['database-readonly in the MCP config'],
+    flag: { name: 'mcp', values: { db: true, none: false } },
+    files: () => [],
+    offCheckIds: [],
+    check: () => [],
+  },
+  {
     id: 'devcontainer',
-    label: 'Devcontainer: sandbox with an opt-in egress firewall',
-    description: 'Adds .devcontainer/ with an image and install command for your stack, Claude Code when selected, and a firewall (off until SDK_FIREWALL=1) limited to the hosts in firewall-allow.txt.',
+    level: 2,
+    label: 'Devcontainer: sandbox on the CI image with an opt-in egress firewall',
+    description: 'L2: .devcontainer/ with the CI image and install command for your stack, Claude Code when selected, and a firewall (off until SDK_FIREWALL=1) limited to the hosts in firewall-allow.txt.',
     touches: ['.devcontainer/devcontainer.json', '.devcontainer/init-firewall.sh', '.devcontainer/firewall-allow.txt'],
     files: (ctx) => [
       { rel: DEV, content: renderDevcontainer(ctx.sandbox, ctx.tools) },
@@ -93,11 +116,18 @@ export const MODULES = [
       const dev = read(ctx.dir, DEV);
       return [`firewall: ${/"SDK_FIREWALL"\s*:\s*"1"/.test(dev) ? 'on' : 'off'}`, `ssh-agent: ${dev.includes('SSH_AUTH_SOCK') ? 'opt-in' : 'off'}`];
     },
-    offDoctor: ['firewall: n/a (devcontainer off)', 'ssh-agent: n/a (devcontainer off)'],
+    offDoctor: ['firewall: n/a (L2 off)', 'ssh-agent: n/a (L2 off)'],
   },
 ];
 
 export const MODULE_IDS = MODULES.map((entry) => entry.id);
+// Modules the user picks. The others come with their level.
+export const OPTIONAL_IDS = MODULES.filter((entry) => !entry.level).map((entry) => entry.id);
+
+// Modules in force: optional ones the user picked plus the ones of levels that are on.
+export function activeModules(components = [], levels = ALL_LEVELS) {
+  return MODULES.filter((entry) => (entry.level ? levels.includes(entry.level) : components.includes(entry.id))).map((entry) => entry.id);
+}
 
 export function moduleById(id) {
   return MODULES.find((entry) => entry.id === id) || null;
@@ -106,7 +136,9 @@ export function moduleById(id) {
 export function parseModuleList(value) {
   const list = [...new Set(String(value || '').split(',').map((part) => part.trim()).filter(Boolean))];
   for (const id of list) {
-    if (!moduleById(id)) throw new Error(`Unknown module: ${id}. Available: ${MODULE_IDS.join(', ')}.`);
+    const entry = moduleById(id);
+    if (!entry) throw new Error(`Unknown module: ${id}. Available: ${OPTIONAL_IDS.join(', ')}.`);
+    if (entry.level) throw new Error(`${id} is part of L${entry.level}. Turn it on or off with: bash scripts/sdk level add ${entry.level} | remove ${entry.level}`);
   }
   return list;
 }
@@ -114,7 +146,13 @@ export function parseModuleList(value) {
 // Modules on in this repo. Order follows the registry.
 export function enabledModules(config) {
   const list = Array.isArray(config?.components) ? config.components : [];
-  return MODULE_IDS.filter((id) => list.includes(id));
+  return activeModules(list, levelsOf(config) || ALL_LEVELS);
+}
+
+// The optional modules saved in config (components:).
+export function pickedModules(config) {
+  const list = Array.isArray(config?.components) ? config.components : [];
+  return OPTIONAL_IDS.filter((id) => list.includes(id));
 }
 
 // Turn flags into a change set: { add: [...], remove: [...] }.
@@ -122,6 +160,9 @@ export function moduleFlags(flags) {
   const add = new Set(flags.with ? parseModuleList(flags.with) : []);
   const remove = new Set(flags.without ? parseModuleList(flags.without) : []);
   for (const entry of MODULES) {
+    if (entry.level && (flags[entry.id] === true || flags[`no-${entry.id}`])) {
+      throw new Error(`${entry.id} is part of L${entry.level}. Use --levels, or: bash scripts/sdk level add ${entry.level} | remove ${entry.level}`);
+    }
     if (flags[entry.id] === true) add.add(entry.id);
     if (flags[`no-${entry.id}`]) remove.add(entry.id);
     if (entry.flag && typeof flags[entry.flag.name] === 'string') {
@@ -139,7 +180,7 @@ export function applyModuleChange(current, change) {
   const next = new Set(current);
   for (const id of change.add) next.add(id);
   for (const id of change.remove) next.delete(id);
-  return MODULE_IDS.filter((id) => next.has(id));
+  return OPTIONAL_IDS.filter((id) => next.has(id));
 }
 
 export function moduleFiles(ids, ctx) {
@@ -150,7 +191,7 @@ export function moduleChecks(enabled, ctx) {
   const items = [];
   for (const entry of MODULES) {
     if (enabled.includes(entry.id)) items.push(...entry.check(ctx));
-    else for (const id of entry.offCheckIds || []) items.push(item(id, true, '', `n/a (${entry.id} off; add: bash scripts/sdk add ${entry.id})`));
+    else for (const id of entry.offCheckIds || []) items.push(item(id, true, '', entry.level ? `n/a (L${entry.level} is off. Add: bash scripts/sdk level add ${entry.level})` : `n/a (${entry.id} off; add: bash scripts/sdk add ${entry.id})`));
   }
   return items;
 }
