@@ -61,7 +61,8 @@ function helpText() {
     'bash scripts/sdk status   Active change, phase, and the next step.',
     'bash scripts/sdk check [<id>] [--trace] [--prune] [--json]   Check the repo, the plan, and the gates.',
     'bash scripts/sdk doctor [--tool LIST]   Check the tools on this machine.',
-    'bash scripts/sdk modules | add <id> | remove <id>   List, add, or remove optional modules (mcp, devcontainer). Off by default.',
+    'bash scripts/sdk modules | add <id> | remove <id>   List, add, or remove modules. L2 adds mcp (Context7) and devcontainer; mcp-db is optional (--mcp db|none).',
+    'bash scripts/sdk ruleset   Apply the GitHub ruleset (L5). Setup does this when gh is signed in, the owner is set, and origin is GitHub. Safe to re-run.',
     'bash scripts/sdk audit [--json]   List what the repo has against what the kit adds, and files that do the same job.',
     'bash scripts/sdk decide ID=keep-theirs|replace|keep-both ...   Record the owner\'s choice for an overlap.',
     'bash scripts/sdk fix "<bug>" | - (stdin) [--files a,b] [--req REQ-x] [--hotfix]   Find the requirement a bug came from and open a tier-0 fix change.',
@@ -188,22 +189,26 @@ function detectOwner(dir) {
   return match && !match[1].includes('<') ? match[1] : '';
 }
 
+// Idempotent: GET the repo rulesets first and skip when one with the same name exists.
 function applyRuleset(dir) {
   const config = readConfig(dir);
-  if (!config || String(config.owner || '').includes('<')) {
-    return 'Ruleset not applied. Set the owner in specs-driven/config.yaml.\nFix: sdk setup';
+  if (!config || !config.owner || String(config.owner).includes('<')) {
+    return 'Ruleset not applied: owner not set. Fix: set owner: in specs-driven/config.yaml, then bash scripts/sdk ruleset';
   }
   const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: dir, encoding: 'utf8' });
-  const match = (remote.stdout || '').trim().match(/github\.com[:/]([^/]+)\/([^/.]+)/);
-  if (!match) return 'Ruleset not applied. This repo has no GitHub origin.\nFix: git remote add origin <url>';
+  const match = (remote.stdout || '').trim().match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?$/);
+  if (!match) return 'Ruleset not applied: no GitHub origin. Fix: git remote add origin <url>, then bash scripts/sdk ruleset';
   const file = path.join(dir, 'specs-driven', 'ruleset.json');
-  const result = spawnSync(
-    'gh',
-    ['api', '--method', 'POST', '-H', 'Accept: application/vnd.github+json', `repos/${match[1]}/${match[2]}/rulesets`, '--input', file],
-    { cwd: dir, encoding: 'utf8' },
-  );
-  if (result.status !== 0) return `Ruleset not applied.\nFix: gh auth login\n${(result.stderr || result.stdout || '').trim()}`;
-  return 'Applied the GitHub ruleset.';
+  if (!fs.existsSync(file)) return 'Ruleset not applied: specs-driven/ruleset.json is missing. Fix: sdk setup';
+  const name = JSON.parse(fs.readFileSync(file, 'utf8')).name;
+  const api = `repos/${match[1]}/${match[2]}/rulesets`;
+  const listed = spawnSync('gh', ['api', '-H', 'Accept: application/vnd.github+json', api, '--jq', '.[].name'], { cwd: dir, encoding: 'utf8' });
+  if (listed.error?.code === 'ENOENT') return 'Ruleset not applied: gh is not installed. Fix: install gh, gh auth login, then bash scripts/sdk ruleset';
+  if (listed.status !== 0) return `Ruleset not applied: ${(listed.stderr || '').trim() || 'gh api failed'}. Fix: gh auth login (repo admin), then bash scripts/sdk ruleset`;
+  if ((listed.stdout || '').split('\n').includes(name)) return `Ruleset ${name} already applied.`;
+  const result = spawnSync('gh', ['api', '--method', 'POST', '-H', 'Accept: application/vnd.github+json', api, '--input', file], { cwd: dir, encoding: 'utf8' });
+  if (result.status !== 0) return `Ruleset not applied: ${(result.stderr || result.stdout || '').trim()}. Fix: gh auth login (repo admin), then bash scripts/sdk ruleset`;
+  return `Applied the GitHub ruleset ${name}.`;
 }
 
 
@@ -434,6 +439,9 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     if (linked.length) stdout.write(`Linked Codex prompts into ~/.codex/prompts: ${linked.join(', ')}\n`);
   }
   ensureLabels(dir, selected[0], stdout, levels);
+  if (process.env.SDK_SKIP_GH !== '1' && (levelsOf(readConfig(dir)) || ALL_LEVELS).includes(5)) {
+    stdout.write(`${applyRuleset(dir)}\n`);
+  }
   stdout.write('Next: in the agent chat, type /sdk:init\n');
   return 0;
 }

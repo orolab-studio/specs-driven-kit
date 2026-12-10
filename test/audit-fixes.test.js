@@ -202,3 +202,24 @@ test('sdk draft on the default branch moves the plan to change/<id> and never pu
   assert.equal(remote.trim(), 'init', 'main on origin is untouched');
   assert.match(spawnSync('git', ['--git-dir', origin, 'log', '--format=%s', 'change/add-a'], { encoding: 'utf8' }).stdout, /plan add-a/);
 });
+
+test('setup at L5 applies the ruleset once: GET first, POST only when missing', () => {
+  const dir = repo();
+  git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
+  const stub = tmp();
+  const log = path.join(stub, 'calls.log');
+  const state = path.join(stub, 'applied');
+  fs.writeFileSync(
+    path.join(stub, 'gh'),
+    `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in\n  *"api --method POST"*) touch "${state}" ;;\n  *"api -H"*rulesets*) [ -f "${state}" ] && echo specs-driven-kit ;;\n  "api user"*) echo shinz ;;\nesac\nexit 0\n`,
+    { mode: 0o755 },
+  );
+  const env = { ...process.env, PATH: `${stub}:${process.env.PATH}`, SDK_SKIP_GH: '' };
+  const first = spawnSync(process.execPath, [bin, '--yes', '--owner', 'shinz', '--tool', 'claude'], { cwd: dir, encoding: 'utf8', env });
+  assert.match(first.stdout, /Applied the GitHub ruleset specs-driven-kit/);
+  const again = spawnSync(process.execPath, [bin, '--yes', '--owner', 'shinz', '--tool', 'claude'], { cwd: dir, encoding: 'utf8', env });
+  assert.match(again.stdout, /Ruleset specs-driven-kit already applied/);
+  const posts = fs.readFileSync(log, 'utf8').split('\n').filter((line) => line.includes('--method POST') && line.includes('rulesets'));
+  assert.equal(posts.length, 1);
+  assert.match(posts[0], /repos\/acme\/app\/rulesets/);
+});
