@@ -298,7 +298,7 @@ export function evaluate(dir) {
   items.push(item('agent-prompt', read(dir, `${WORKSPACE}/agent-prompt.md`).includes('DATA'), `${WORKSPACE}/agent-prompt.md`));
   const ownOwners = theirs(canonical, 'codeowners');
   const codeowners = read(dir, ownOwners || path.join('.github', 'CODEOWNERS'));
-  items.push(item('codeowners', codeowners.includes('specs-driven/config.yaml') && Boolean(ownOwners || codeowners.includes('.github/workflows/')), ownOwners || '.github/CODEOWNERS', ownOwners ? 'yours (keep-theirs)' : ''));
+  items.push(item('codeowners', codeowners.includes('specs-driven/config.yaml') && Boolean(ownOwners || codeowners.includes('.github/workflows/') || /^\/\.github\/ /m.test(codeowners)), ownOwners || '.github/CODEOWNERS', ownOwners ? 'yours (keep-theirs)' : ''));
   const ruleset = read(dir, `${WORKSPACE}/ruleset.json`);
   items.push(
     item(

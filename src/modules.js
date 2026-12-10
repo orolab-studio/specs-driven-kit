@@ -138,7 +138,6 @@ export function parseModuleList(value) {
   for (const id of list) {
     const entry = moduleById(id);
     if (!entry) throw new Error(`Unknown module: ${id}. Available: ${OPTIONAL_IDS.join(', ')}.`);
-    if (entry.level) throw new Error(`${id} is part of L${entry.level}. Turn it on or off with: bash scripts/sdk level add ${entry.level} | remove ${entry.level}`);
   }
   return list;
 }
@@ -160,9 +159,6 @@ export function moduleFlags(flags) {
   const add = new Set(flags.with ? parseModuleList(flags.with) : []);
   const remove = new Set(flags.without ? parseModuleList(flags.without) : []);
   for (const entry of MODULES) {
-    if (entry.level && (flags[entry.id] === true || flags[`no-${entry.id}`])) {
-      throw new Error(`${entry.id} is part of L${entry.level}. Use --levels, or: bash scripts/sdk level add ${entry.level} | remove ${entry.level}`);
-    }
     if (flags[entry.id] === true) add.add(entry.id);
     if (flags[`no-${entry.id}`]) remove.add(entry.id);
     if (entry.flag && typeof flags[entry.flag.name] === 'string') {
@@ -173,7 +169,13 @@ export function moduleFlags(flags) {
     }
   }
   for (const id of add) if (remove.has(id)) throw new Error(`--${id} and --no-${id} both given.`);
-  return { add: [...add], remove: [...remove], given: add.size + remove.size > 0 };
+  // A level module (mcp, devcontainer) comes with its level: asking for it turns that level on.
+  const levels = [...add].map((id) => moduleById(id).level).filter(Boolean);
+  for (const id of remove) {
+    const level = moduleById(id).level;
+    if (level) throw new Error(`${id} is part of L${level}. Remove it with: bash scripts/sdk level remove ${level}`);
+  }
+  return { add: [...add], remove: [...remove], levels, given: add.size + remove.size > 0 };
 }
 
 export function applyModuleChange(current, change) {

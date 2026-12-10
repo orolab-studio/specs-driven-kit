@@ -789,7 +789,10 @@ trace_acs() {
     feature_map_drift
     return
   fi
-  [[ -d "$changes" ]] || return 0
+  if [[ ! -d "$changes" ]]; then
+    feature_map_drift
+    return
+  fi
   local acs missing=0 ac file change_dir change_id prefix tests=()
   for change_dir in "$changes"/*; do
     [[ -d "$change_dir" ]] || continue

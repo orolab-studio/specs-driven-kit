@@ -1340,6 +1340,7 @@ function segment(seg, depth) {
     emit('S', w.v);
     const eq = w.v.indexOf('=');
     if (eq > 0) emit('S', w.v.slice(eq + 1));
+    for (const m of w.v.matchAll(/[A-Za-z0-9_./~-]*\.env(?:\.[A-Za-z0-9_-]+)?/g)) emit('S', m[0]);
     if (globHitsSecret(w.v)) emit('X', `secret read (glob ${w.v} matches a secret file)`);
   }
   while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0].v)) {

@@ -268,6 +268,12 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     levels = parseLevels(flags.levels);
     if (!levels) throw new UsageError(`Invalid --levels ${flags.levels}. Use numbers 1-8, for example 1,2,3.\nList: bash scripts/sdk level`);
   }
+  if (change.levels.length) {
+    const base = levels || levelsOf(config) || DEFAULT_LEVELS;
+    const closed = closeLevels([...base, ...change.levels]);
+    if (closed.levels.length !== base.length) stdout.write(`${closed.notes[0] || `L${change.levels[0]} turned on`} (requested module)\n`);
+    levels = closed.levels;
+  }
   // Saved levels; an install without any predates levels and keeps all eight. New installs: L1-L5.
   const defaultLevels = levelsOf(config) || DEFAULT_LEVELS;
   const defaultTools = savedTools.length ? savedTools : detectedTools.length ? detectedTools : ['claude'];
