@@ -87,7 +87,7 @@ test('claude init merges settings and installs core.hooksPath', () => {
   const settings = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
   assert.equal(settings.env.FOO, 'bar');
   const hookText = JSON.stringify(settings.hooks);
-  assert.match(hookText, /scripts\/guard\.sh claude/);
+  assert.match(hookText, /CLAUDE_PROJECT_DIR}\/scripts\/guard\.sh\\" claude/);
   assert.match(hookText, /scripts\/notify\.sh/);
   if (claude.stdout.includes('core.hooksPath=.githooks')) {
     const hooksPath = spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: dir, encoding: 'utf8' });

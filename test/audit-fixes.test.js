@@ -262,3 +262,59 @@ test('setup at L5 applies the ruleset once: GET first, POST only when missing', 
   assert.equal(posts.length, 1);
   assert.match(posts[0], /repos\/acme\/app\/rulesets/);
 });
+
+test('Claude settings add the sandbox backstop and keep every user setting', () => {
+  const dir = repo();
+  fs.mkdirSync(path.join(dir, '.claude'));
+  const mine = {
+    permissions: { allow: ['Bash(make *)'], deny: ['Read(./private/**)'] },
+    sandbox: { enabled: false, filesystem: { denyRead: ['./private'] } },
+    model: 'opus',
+  };
+  fs.writeFileSync(path.join(dir, '.claude/settings.json'), JSON.stringify(mine));
+  assert.equal(setup(dir, ['--tool', 'claude']).status, 0);
+  const once = fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8');
+  const merged = JSON.parse(once);
+  assert.equal(merged.model, 'opus');
+  assert.equal(merged.sandbox.enabled, false, 'a value the user set is kept');
+  assert.deepEqual(merged.permissions.allow, ['Bash(make *)']);
+  for (const rule of ['Read(./private/**)', 'Read(./**/.env)', 'Bash(gh pr merge *)']) assert.ok(merged.permissions.deny.includes(rule), rule);
+  assert.deepEqual(merged.permissions.ask, ['Bash(git push *)']);
+  assert.equal(merged.permissions.disableBypassPermissionsMode, 'disable');
+  for (const entry of ['./private', './.env', './**/.env.*', './secrets']) assert.ok(merged.sandbox.filesystem.denyRead.includes(entry), entry);
+  assert.ok(merged.sandbox.filesystem.denyWrite.includes('./scripts'));
+  assert.ok(merged.sandbox.network.allowedDomains.includes('github.com'));
+  assert.equal(setup(dir, ['--tool', 'claude']).status, 0);
+  assert.equal(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'), once, 'a re-run changes nothing');
+
+  const fresh = repo();
+  assert.equal(setup(fresh, ['--tool', 'claude']).status, 0);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(fresh, '.claude/settings.json'), 'utf8')).sandbox.enabled, true);
+});
+
+test('Claude hooks use ${CLAUDE_PROJECT_DIR}; an old relative hook is upgraded, not duplicated', () => {
+  const dir = repo();
+  fs.mkdirSync(path.join(dir, '.claude'));
+  const old = { hooks: { PreToolUse: [{ matcher: 'Bash|Edit|Write|MultiEdit|Read', hooks: [{ type: 'command', command: 'bash scripts/guard.sh claude' }] }] } };
+  fs.writeFileSync(path.join(dir, '.claude/settings.json'), JSON.stringify(old));
+  assert.equal(setup(dir, ['--tool', 'claude']).status, 0);
+  const pre = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8')).hooks.PreToolUse;
+  const guards = pre.flatMap((group) => group.hooks).filter((hook) => hook.command.includes('guard.sh'));
+  assert.deepEqual(guards.map((hook) => hook.command), ['bash "${CLAUDE_PROJECT_DIR}/scripts/guard.sh" claude']);
+  assert.match(pre[0].matcher, /Grep/);
+  assert.match(pre[0].matcher, /NotebookEdit/);
+});
+
+test('the guard runs from the checkout in the hook input cwd, also from a subdirectory', () => {
+  const dir = planned();
+  fs.mkdirSync(path.join(dir, 'src'));
+  const elsewhere = tmp();
+  const out = spawnSync('bash', [guard, 'claude'], {
+    cwd: elsewhere,
+    input: JSON.stringify({ cwd: path.join(dir, 'src'), tool_name: 'Bash', tool_input: { command: 'echo x > ../src/app.js' } }),
+    encoding: 'utf8',
+    env: { ...process.env, ...OWNER_OK },
+  });
+  assert.equal(out.status, 2, out.stderr);
+  assert.match(out.stderr, /outside plan src\/app\.js/);
+});

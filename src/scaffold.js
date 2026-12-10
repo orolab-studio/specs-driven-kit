@@ -73,6 +73,23 @@ function pushFile(plan, dir, rel, content, extra = {}) {
   });
 }
 
+const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+// Adds the kit's settings without changing the user's: lists are unioned, a key the user
+// already set (even to false) keeps their value.
+function fillIn(target, source) {
+  for (const [key, value] of Object.entries(source)) {
+    if (Array.isArray(value)) {
+      target[key] = Array.isArray(target[key]) ? [...new Set([...target[key], ...value])] : target[key] === undefined ? [...value] : target[key];
+    } else if (isObject(value)) {
+      if (target[key] === undefined) target[key] = {};
+      if (isObject(target[key])) fillIn(target[key], value);
+    } else if (target[key] === undefined) {
+      target[key] = value;
+    }
+  }
+}
+
 function mergeClaudeSettings(existingText, incomingText) {
   const incoming = JSON.parse(incomingText);
   if (!existingText) return { content: `${JSON.stringify(incoming, null, 2)}\n` };
@@ -88,6 +105,15 @@ function mergeClaudeSettings(existingText, incomingText) {
     const current = Array.isArray(existing.hooks[event]) ? existing.hooks[event] : [];
     for (const group of groups) {
       const commands = (group.hooks || []).map((hook) => hook.command);
+      const legacy = commands.map((command) => command.replace('"${CLAUDE_PROJECT_DIR}/scripts/', 'scripts/').replace(/(scripts\/[a-z-]+\.sh)" /, '$1 '));
+      for (const item of current) {
+        if (!Array.isArray(item.hooks)) continue;
+        const index = item.hooks.findIndex((hook) => legacy.includes(hook.command) && !commands.includes(hook.command));
+        if (index >= 0) {
+          item.hooks[index] = { ...item.hooks[index], command: commands[legacy.indexOf(item.hooks[index].command)] };
+          if (group.matcher && item.matcher !== undefined) item.matcher = group.matcher;
+        }
+      }
       // Claude nests commands under `hooks`; Cursor and Codex list them flat. Re-runs must not duplicate either.
       const same = JSON.stringify(group);
       const present = current.some((item) => JSON.stringify(item) === same || (item.hooks || []).some((hook) => commands.includes(hook.command)));
@@ -96,12 +122,10 @@ function mergeClaudeSettings(existingText, incomingText) {
     existing.hooks[event] = current;
   }
   if (incoming.version && !existing.version) existing.version = incoming.version;
-  if (Array.isArray(incoming.permissions?.deny)) {
-    if (!existing.permissions || typeof existing.permissions !== 'object' || Array.isArray(existing.permissions)) {
-      existing.permissions = {};
-    }
-    const deny = new Set([...(existing.permissions.deny || []), ...incoming.permissions.deny]);
-    existing.permissions.deny = [...deny];
+  for (const key of ['permissions', 'sandbox']) {
+    if (!incoming[key]) continue;
+    if (!isObject(existing[key])) existing[key] = {};
+    fillIn(existing[key], incoming[key]);
   }
   return { content: `${JSON.stringify(existing, null, 2)}\n` };
 }

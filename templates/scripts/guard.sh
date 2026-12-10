@@ -135,7 +135,7 @@ normalize_repo_path() {
   if [[ "$raw" == /* ]]; then
     abs="$raw"
   else
-    abs="$root/$raw"
+    abs="${work_dir:-$root}/$raw"
   fi
   collapsed="$(collapse_abs "$abs")" || return 1
   resolved="$(follow_links "$collapsed" "$root" 0)" || return 1
@@ -752,7 +752,8 @@ shell_write() {
       block "shell write to $path. Fix: write change files with the Edit tool, or run bash scripts/sdk change|fix"
     fi
   fi
-  check_edit "$path"
+  # Absolute, so check_edit does not resolve the repo path against the agent's directory again.
+  check_edit "$(repo_root)/$path"
 }
 
 shell_delete_tree() {
@@ -765,7 +766,7 @@ shell_delete_tree() {
     found="$(find "$path" -type f 2>/dev/null | while IFS= read -r f; do is_test_path "$f" && { printf '%s' "$f"; break; }; done)"
     [[ -n "$found" ]] && block "test edit $found"
   fi
-  shell_write "$path"
+  shell_write "$(repo_root)/$path"
 }
 
 check_worktree_add() {
@@ -1510,6 +1511,18 @@ case "$mode" in
   claude | kiro | codex | cursor)
     block_code=2
     input="$(cat || true)"
+    # Run from the root of the checkout the agent works in. Claude's hook input `cwd` follows
+    # it into a worktree or after `cd`; hooks may start elsewhere (e.g. ${CLAUDE_PROJECT_DIR}).
+    hook_cwd="$(printf '%s' "$input" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{const c=JSON.parse(s).cwd;if(typeof c==="string")process.stdout.write(c)}catch{}})' 2>/dev/null || true)"
+    if [[ -n "$hook_cwd" && -d "$hook_cwd" ]]; then
+      cd "$hook_cwd" || exit 2
+    fi
+    # Relative paths in the tool input are relative to where the agent is; kit files to the root.
+    work_dir="$(pwd -P)"
+    top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    if [[ -n "$top" ]]; then
+      cd "$top" || exit 2
+    fi
     parse_hook "$input"
     dispatch_tool
     ;;
