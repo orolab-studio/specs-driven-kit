@@ -2,6 +2,10 @@
 
 Owner: `<OWNER>`. The README covers install, commands, the task flow, and labels. This file is the technical detail.
 
+## Levels
+
+`levels: [1, 2, 3, 4, 5]` in `specs-driven/config.yaml` (missing means all eight). A level that is off has no files and no gates. `bash scripts/sdk level` lists them; `bash scripts/sdk level add 6,8`, `remove 4`, `set 1,2,3` change them. L5–L8 need L3.
+
 ## Plan
 
 - `/sdk:new` runs `bash scripts/sdk change <id> --capability <name>`, then `sdk draft <id>` pushes and opens a draft PR.
@@ -16,7 +20,7 @@ Owner: `<OWNER>`. The README covers install, commands, the task flow, and labels
 
 | Blocks | Detail |
 | --- | --- |
-| Source edits before `plan-approved` | Label actor must be an owner (read with `gh pr view` + PR events, cached ~30 s) |
+| Source edits before `plan-approved` | Label actor must be an owner (read with `gh pr view` + PR events, cached ~30 s). A `Kind: fix` tier-0 change from `sdk fix` with no delta skips this unless it edits CI, lint or kit files |
 | Edits outside the plan | Only paths, dirs, and globs in `design.md` (`apps/api/**`, `lib/*.ts`) |
 | Source edits after tests are written, until `tests-approved` | `/sdk:code` sets `.sdk/phase=tests`; new tests and the plan stay editable |
 | Existing tests, applied migrations | Always |

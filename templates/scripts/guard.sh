@@ -20,6 +20,21 @@ block() {
   exit "$block_code"
 }
 
+# Adoption levels (specs-driven/config.yaml `levels: [1, 2, 3]`). Missing or invalid: all eight on.
+kit_levels=""
+level_on() {
+  if [[ -z "$kit_levels" ]]; then
+    kit_levels="$(sed -n 's/^levels:[[:space:]]*//p' "$(repo_root)/specs-driven/config.yaml" 2>/dev/null | head -n 1 | sed 's/[^0-9,]//g')"
+    [[ "$kit_levels" =~ ^[1-8](,[1-8])*$ ]] || kit_levels=1,2,3,4,5,6,7,8
+  fi
+  [[ ",$kit_levels," == *",$1,"* ]]
+}
+
+# L5 (TDD): existing tests are frozen and the tests phase waits for tests-approved.
+tdd_on() {
+  level_on 5
+}
+
 trim() {
   local value="$1"
   value="${value#"${value%%[![:space:]]*}"}"
@@ -319,6 +334,86 @@ change_approved() {
   return 1
 }
 
+# A bug fix opened by `sdk fix` (Kind: fix) edits code without plan-approved; the PR review approves it.
+# Only a tier-0, low-risk fix with no spec delta and no tasks qualifies. Any other change still waits for an owner.
+fix_field() {
+  sed -n "s/^$1:[[:space:]]*//p" "$2" | head -n 1 | tr -d '[:space:]'
+}
+
+change_is_fast_fix() {
+  local folder proposal
+  [[ -n "$design" && -f "$design" ]] || return 1
+  folder="${design%/design.md}"
+  proposal="$folder/proposal.md"
+  [[ -f "$proposal" ]] || return 1
+  [[ "$(fix_field Kind "$proposal")" == fix ]] || return 1
+  [[ "$(fix_field Tier "$proposal")" == tier-0 ]] || return 1
+  [[ "$(fix_field Risk "$proposal")" == low ]] || return 1
+  [[ -e "$folder/tasks.md" ]] && return 1
+  if [[ -d "$folder/specs" ]] && [[ -n "$(find "$folder/specs" -type f 2>/dev/null | head -n 1)" ]]; then
+    return 1
+  fi
+  return 0
+}
+
+# CI, lint and type config, agent and kit files, and current specs: a fix that edits them waits for plan-approved.
+fix_needs_plan() {
+  is_protected_config "$1" && return 0
+  case "$1" in
+    .github/* | .gitattributes | .gitleaks.toml | .gitleaksignore | .semgrep* | .devcontainer/* | .mcp.json) return 0 ;;
+    AGENTS.md | CLAUDE.md | GEMINI.md | REVIEW.md | GOVERNANCE.md | .claude/* | .cursor/* | .kiro/* | .codex/* | .agents/* | skills/*) return 0 ;;
+    specs-driven/specs/* | specs-driven/*.md | specs-driven/*.yaml) return 0 ;;
+    eslint.config.* | */eslint.config.* | .eslintrc* | */.eslintrc* | tsconfig*.json | */tsconfig*.json) return 0 ;;
+    .prettierrc* | */.prettierrc* | prettier.config.* | biome.json | biome.jsonc | */biome.json | */biome.jsonc) return 0 ;;
+    ruff.toml | */ruff.toml | .golangci* | .stylelintrc* | .rubocop.yml | phpstan*.neon* | .dependency-cruiser* | stryker.conf* | .importlinter) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+FIX_MAX_FILES=10
+
+# A fix lists each file it touches under ## Files in design.md; the guard adds a missing one instead of blocking.
+fix_add_file() {
+  local path="$1" count tmp
+  [[ "$mode" == ci ]] && return 0
+  count="$(awk '/^## /{ f = ($0 == "## Files") ; next } f && /`[^`]+`/ { n++ } END { print n + 0 }' "$design")"
+  if [[ "$count" -ge "$FIX_MAX_FILES" ]]; then
+    block "fix touches more than ${FIX_MAX_FILES} files $path. Fix: split it, or open a normal change with /sdk:new for an owner to approve"
+  fi
+  tmp="${design}.tmp.$$"
+  if ! FIX_LINE="- \`${path}\`: touched by the fix" awk '
+    { l[NR] = $0 }
+    END {
+      line = ENVIRON["FIX_LINE"]
+      start = 0
+      stop = NR + 1
+      for (i = 1; i <= NR; i++) if (l[i] == "## Files") { start = i; break }
+      if (!start) {
+        for (i = 1; i <= NR; i++) print l[i]
+        print ""; print "## Files"; print ""; print line
+        exit
+      }
+      for (i = start + 1; i <= NR; i++) if (l[i] ~ /^## /) { stop = i; break }
+      last = start
+      for (i = start + 1; i < stop; i++) if (l[i] !~ /^[[:space:]]*$/ && l[i] !~ /^- Add each file you change here/) last = i
+      for (i = 1; i <= NR; i++) {
+        if (i > start && i < stop && l[i] ~ /^- Add each file you change here/) continue
+        print l[i]
+        if (i == last) {
+          if (last == start) print ""
+          print line
+        }
+      }
+    }
+  ' "$design" > "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mv "$tmp" "$design" || return 1
+  printf 'notice: added %s to %s\n' "$path" "$design" >&2
+  return 0
+}
+
 phase_is_ask() {
   [[ "${SDK_PHASE:-}" == ask ]] && return 0
   [[ -f .sdk/phase ]] || return 1
@@ -326,6 +421,7 @@ phase_is_ask() {
 }
 
 phase_is_tests() {
+  tdd_on || return 1
   [[ "${SDK_PHASE:-}" == tests ]] && return 0
   [[ -f .sdk/phase ]] || return 1
   [[ "$(tr -d '[:space:]' < .sdk/phase)" == tests ]]
@@ -436,10 +532,13 @@ check_edit() {
   if is_agent_mode && [[ "$edit_text" == *"Approved-by:"* ]]; then
     block "Approved-by change"
   fi
+  if is_agent_mode && [[ "$path" == */proposal.md && "$edit_text" =~ Kind:[[:space:]]*fix ]]; then
+    block "Kind: fix change. Only sdk fix sets it"
+  fi
   if is_secret_path "$path"; then
     block "secret read $path"
   fi
-  if is_test_path "$path" && [[ -e "$path" ]] && ! allow_existing_tests; then
+  if tdd_on && is_test_path "$path" && [[ -e "$path" ]] && ! allow_existing_tests; then
     block "test edit $path"
   fi
   if is_migration_path "$path" && ! allow_migrations; then
@@ -471,11 +570,21 @@ check_edit() {
   fi
   read_only_edit "$path"
   resolve_design
-  if ! change_approved; then
+  local fast=0
+  change_is_fast_fix && fast=1
+  if [[ "$fast" -eq 1 ]] && ! fix_needs_plan "$path"; then
+    :
+  elif ! change_approved; then
+    if [[ "$fast" -eq 1 ]]; then
+      block "not approved $path. A fix that edits CI, lint, or kit files needs plan-approved. Fix: an owner adds the plan-approved label"
+    fi
     block "not approved $path. ${GH_APPROVAL_NOTE:-Fix: an owner adds the plan-approved label}"
   fi
   if [[ -n "$design" && -f "$design" ]]; then
     if ! path_allowed "$path"; then
+      if [[ "$fast" -eq 1 ]] && fix_add_file "$path"; then
+        return 0
+      fi
       block "outside plan $path"
     fi
   fi
@@ -601,8 +710,13 @@ check_bash() {
   if is_agent_mode && [[ "$command" == *"Approved-by:"* ]]; then
     block "Approved-by change"
   fi
+  if is_agent_mode && [[ "$command" =~ Kind:[[:space:]]*fix ]]; then
+    block "Kind: fix change. Only sdk fix sets it"
+  fi
   if [[ "$command" =~ (^|[[:space:];|&])(sed|tee|cp|rm|truncate|touch|mv|dd|python|python3|node|ruby|perl)([[:space:]]|$) ]] || [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+rm([[:space:]]|$) ]]; then
-    block_existing_test_args "$command"
+    if tdd_on; then
+      block_existing_test_args "$command"
+    fi
   fi
   if [[ "$command" =~ (^|[^0-9A-Za-z])(\>{1,2})[[:space:]]*([^[:space:];|&]+) ]]; then
     target="${BASH_REMATCH[3]}"
@@ -668,6 +782,9 @@ bash_needs_allowlist() {
     return 0
   fi
   resolve_design
+  if change_is_fast_fix; then
+    return 1
+  fi
   if change_approved; then
     return 1
   fi
@@ -678,6 +795,9 @@ check_patch() {
   local line path
   if is_agent_mode && [[ "$cmd" == *"Approved-by:"* ]]; then
     block "Approved-by change"
+  fi
+  if is_agent_mode && [[ "$cmd" == *proposal.md* && "$cmd" =~ Kind:[[:space:]]*fix ]]; then
+    block "Kind: fix change. Only sdk fix sets it"
   fi
   while IFS= read -r line; do
     if [[ "$line" =~ ^\*\*\*\ (Update|Add|Delete)\ File:\ (.*)$ ]]; then

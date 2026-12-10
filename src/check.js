@@ -7,6 +7,7 @@ import { enabledModules, moduleChecks, moduleReadFiles } from './modules.js';
 import { CORE_SKILLS, DEFAULT_MODULES, LEGACY_SKILLS, MARKER, WORKSPACE } from './constants.js';
 import { featureMapDrift } from './feature-map.js';
 import { staleHotfixes } from './fix.js';
+import { ALL_LEVELS, levelsOf } from './levels.js';
 import { mcpRel, ruleRel, skillPath, skillRoot } from './layout.js';
 import { commandRel } from './scaffold.js';
 import { boundarySuggestion, detectStack, mutationSuggestion } from './stack.js';
@@ -27,6 +28,38 @@ function read(dir, rel) {
 
 function item(id, ok, rel, detail) {
   return { id, ok, path: rel || '', detail: detail || '' };
+}
+
+// Checks that belong to levels (src/levels.js): any one of them on keeps the check; otherwise n/a.
+const CHECK_LEVELS = {
+  guard: [2, 3],
+  'guard-tests': [2, 3],
+  gitleaks: [2, 3],
+  'ci-gates': [2, 3],
+  'pre-commit': [2],
+  'git-hooks': [2],
+  ci: [3],
+  ruleset: [3],
+  'ruleset-api': [3],
+  hooks: [3],
+  notify: [3],
+  'worktree-new': [4],
+  'worktree-prune': [4],
+  'skill:parallel-batch': [4],
+  mutation: [6],
+  boundary: [6],
+  'agent-ready': [8],
+  'agent-review': [8],
+  'agent-prompt': [8],
+  'feature-map-drift': [8],
+};
+
+function atLevels(items, levels) {
+  return items.map((entry) => {
+    const rule = CHECK_LEVELS[entry.id];
+    if (!rule || rule.some((level) => levels.includes(level))) return entry;
+    return item(entry.id, true, entry.path, `n/a (L${rule[0]} is off. Add: bash scripts/sdk level add ${rule[0]})`);
+  });
 }
 
 function hookFile(name) {
@@ -327,6 +360,8 @@ export function evaluate(dir) {
   for (const stale of staleHotfixes(dir)) {
     items.push(item('hotfix-followup', true, `${WORKSPACE}/changes/${stale.id}/proposal.md`, `warn: hotfix ${stale.id} is over 1 day old with no follow-up spec. Set "Follow-up: <change-id>" in its proposal.`));
   }
-  const ok = items.every((entry) => entry.ok);
-  return { ok, tool, items };
+  const levels = levelsOf(config) || ALL_LEVELS;
+  const leveled = atLevels(items, levels);
+  const ok = leveled.every((entry) => entry.ok);
+  return { ok, tool, levels, items: leveled };
 }

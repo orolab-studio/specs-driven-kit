@@ -18,7 +18,7 @@ export function changeStage(dir, id) {
   const folder = path.join(dir, WORKSPACE, 'changes', id);
   const proposal = read(path.join(folder, 'proposal.md'));
   const tasks = read(path.join(folder, 'tasks.md'));
-  const approval = planApproval(dir, proposal);
+  const approval = planApproval(dir, proposal, id);
   const open = (tasks.match(/^- \[ \] /gm) || []).length;
   const done = (tasks.match(/^- \[[xX]\] /gm) || []).length;
   let stage = 'proposed';

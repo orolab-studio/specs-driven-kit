@@ -44,7 +44,7 @@ test('setup detects the tool and stack, writes commands, and keeps edited comman
     JSON.stringify({ scripts: { test: 'node --test', lint: 'eslint .', build: 'node build.js' }, dependencies: { react: '1', express: '1' } }),
   );
   fs.mkdirSync(path.join(dir, '.cursor'));
-  const setup = run(['setup', '--yes', '--dir', dir]);
+  const setup = run(['setup', '--yes', '--levels', '1,2,3,4,5,6,7,8', '--dir', dir]);
   assert.equal(setup.status, 0, setup.stderr);
   const config = fs.readFileSync(path.join(dir, 'specs-driven/config.yaml'), 'utf8');
   assert.match(config, /tool: cursor/);
@@ -104,7 +104,7 @@ const skillDir = { claude: '.claude/skills', codex: '.agents/skills', kiro: '.ki
 test('each tool gets slash commands and a workflow without placeholders', () => {
   for (const tool of ['claude', 'codex', 'kiro', 'cursor']) {
     const dir = tmp();
-    assert.equal(run(['init', '--yes', '--tool', tool, '--areas', 'web', '--dir', dir]).status, 0, tool);
+    assert.equal(run(['init', '--yes', '--tool', tool, '--areas', 'web', '--levels', '1,2,3,4,5,6,7,8', '--dir', dir]).status, 0, tool);
     const review = fs.readFileSync(path.join(dir, '.github/workflows/agent-review.yml'), 'utf8');
     const ready = fs.readFileSync(path.join(dir, '.github/workflows/agent-ready.yml'), 'utf8');
     assert.doesNotMatch(review, /<(KIRO_CMD|CURSOR_AGENT_CMD)>/);

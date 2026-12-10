@@ -15,6 +15,15 @@ if [[ -f "$root/.worktree.env" ]]; then
   set +a
 fi
 
+# Adoption levels (specs-driven/config.yaml `levels: [1, 2, 3]`). Missing or invalid: all eight on.
+# L5 adds the test freeze and the AC trace, L6 mutation, boundary and lint-config-approved,
+# L8 the feature-map drift check.
+kit_levels="$(sed -n 's/^levels:[[:space:]]*//p' "$root/specs-driven/config.yaml" 2>/dev/null | head -n 1 | sed 's/[^0-9,]//g')"
+[[ "$kit_levels" =~ ^[1-8](,[1-8])*$ ]] || kit_levels=1,2,3,4,5,6,7,8
+level_on() {
+  [[ ",$kit_levels," == *",$1,"* ]]
+}
+
 run_cmd() {
   local label="$1"
   local value="$2"
@@ -276,6 +285,47 @@ if [[ "$part" == prune ]]; then
   exit 0
 fi
 
+fix_field() {
+  sed -n "s/^$1:[[:space:]]*//p" "$2" | head -n 1 | tr -d '[:space:]'
+}
+
+# Same rule as guard.sh: a tier-0, low-risk `sdk fix` change (Kind: fix) with no spec delta and no tasks
+# needs no plan-approved label; the PR review approves it.
+change_is_fast_fix() {
+  local folder="$1" proposal="$1/proposal.md"
+  [[ -f "$proposal" && -f "$folder/design.md" ]] || return 1
+  [[ "$(fix_field Kind "$proposal")" == fix ]] || return 1
+  [[ "$(fix_field Tier "$proposal")" == tier-0 ]] || return 1
+  [[ "$(fix_field Risk "$proposal")" == low ]] || return 1
+  [[ -e "$folder/tasks.md" ]] && return 1
+  if [[ -d "$folder/specs" ]] && [[ -n "$(find "$folder/specs" -type f 2>/dev/null | head -n 1)" ]]; then
+    return 1
+  fi
+  return 0
+}
+
+# CI, lint and type config, agent and kit files, and current specs.
+fix_needs_plan() {
+  case "$1" in
+    scripts/* | lefthook.yml | .githooks/* | CODEOWNERS | .github/* | .gitattributes | .gitleaks.toml | .gitleaksignore | .semgrep* | .devcontainer/* | .mcp.json) return 0 ;;
+    AGENTS.md | CLAUDE.md | GEMINI.md | REVIEW.md | GOVERNANCE.md | .claude/* | .cursor/* | .kiro/* | .codex/* | .agents/* | skills/*) return 0 ;;
+    specs-driven/changes/*) return 1 ;;
+    specs-driven/specs/* | specs-driven/*.md | specs-driven/*.yaml) return 0 ;;
+    eslint.config.* | */eslint.config.* | .eslintrc* | */.eslintrc* | tsconfig*.json | */tsconfig*.json) return 0 ;;
+    .prettierrc* | */.prettierrc* | prettier.config.* | biome.json | biome.jsonc | */biome.json | */biome.jsonc) return 0 ;;
+    ruff.toml | */ruff.toml | .golangci* | .stylelintrc* | .rubocop.yml | phpstan*.neon* | .dependency-cruiser* | stryker.conf* | .importlinter) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+fix_plan_ok() {
+  if [[ -z "${LABEL_ACTORS:-}" && -z "${GH_TOKEN:-}" ]]; then
+    has_label plan-approved
+    return
+  fi
+  plan_ok
+}
+
 plan_gate() {
   local changes="$root/specs-driven/changes" change_dir id file failed=0 real=0 proposal
   [[ -d "$changes" ]] || return 0
@@ -302,6 +352,9 @@ plan_gate() {
       fi
     done < <(find "$change_dir" -type f -name '*.md')
     [[ "$real" -eq 0 ]] && continue
+    if change_is_fast_fix "$change_dir"; then
+      printf 'notice: %s is a tier-0 fix; the PR review is its approval\n' "$id"
+    fi
     proposal="$change_dir/proposal.md"
     if [[ -f "$proposal" ]] && grep -q -E '^Risk:[[:space:]]*(med|high)[[:space:]]*$' "$proposal"; then
       if ! grep -R -q -E '^Flag:[[:space:]]*(none|[A-Za-z0-9_-]+)[[:space:]]*$' "$change_dir"; then
@@ -386,7 +439,7 @@ else
         exit 1
       fi
     fi
-    if is_test_path "$file"; then
+    if level_on 5 && is_test_path "$file"; then
       actor="$(actor_for tests-approved || true)"
       if has_label tests-approved && human_login "$actor"; then
         sha="${TESTS_APPROVED_SHA:-}"
@@ -415,7 +468,7 @@ else
     fi
   done <<< "$names"
 
-  if printf '%s\n' "$names" | grep -E -q '(^|/)(eslint\.config\.|tsconfig.*\.json|\.eslintrc|ruff\.toml|lefthook\.yml)'; then
+  if level_on 6 && printf '%s\n' "$names" | grep -E -q '(^|/)(eslint\.config\.|tsconfig.*\.json|\.eslintrc|ruff\.toml|lefthook\.yml)'; then
     if ! has_label lint-config-approved; then
       printf 'lint config changed without label lint-config-approved\n' >&2
       exit 1
@@ -428,6 +481,25 @@ else
         exit 1
       fi
     fi
+  fi
+
+  # A tier-0 fix skips plan-approved, so CI checks it does not also edit CI, lint, or kit files.
+  fix_ids=""
+  while IFS= read -r file; do
+    [[ "$file" =~ ^specs-driven/changes/([^/]+)/ ]] || continue
+    fix_id="${BASH_REMATCH[1]}"
+    [[ "$fix_id" == archive || " $fix_ids " == *" $fix_id "* ]] && continue
+    change_is_fast_fix "$root/specs-driven/changes/$fix_id" && fix_ids+=" $fix_id"
+  done <<< "$names"
+  if [[ -n "$fix_ids" ]] && ! fix_plan_ok; then
+    while IFS= read -r file; do
+      [[ -n "$file" ]] || continue
+      if fix_needs_plan "$file"; then
+        printf 'fix%s edits %s without plan-approved\n' "$fix_ids" "$file" >&2
+        printf 'Fix: an owner adds the plan-approved label, or move that edit to its own change\n' >&2
+        exit 1
+      fi
+    done <<< "$names"
   fi
 
   while IFS= read -r file; do
@@ -455,7 +527,9 @@ if [[ "$part" != all && "$part" != mutation && "$part" != trace && "$part" != bo
   exit 0
 fi
 
-if [[ "$part" == all || "$part" == boundary ]]; then
+if [[ ("$part" == all || "$part" == boundary) ]] && ! level_on 6; then
+  printf 'notice: skip boundary (L6 is off)\n'
+elif [[ "$part" == all || "$part" == boundary ]]; then
   if [[ "${CI_LANE:-}" == hotfix ]]; then
     if [[ -n "${LABEL_ACTORS:-}${GH_TOKEN:-}" ]]; then
       load_review_state
@@ -485,7 +559,11 @@ mutation_min="${MUTATION_MIN:-$(read_env MUTATION_MIN)}"
 if [[ -z "$mutation_min" || "$mutation_min" == "<MUTATION_MIN>" ]]; then
   mutation_min=70
 fi
-if [[ "${CI_LANE:-}" == hotfix && ("$part" == all || "$part" == mutation) ]]; then
+if ! level_on 6; then
+  printf 'notice: skip mutation (L6 is off)\n'
+  mutation_cmd=""
+  mutation_off=1
+elif [[ "${CI_LANE:-}" == hotfix && ("$part" == all || "$part" == mutation) ]]; then
   if [[ -n "${LABEL_ACTORS:-}${GH_TOKEN:-}" ]]; then
     load_review_state
     if ! owner_login "$(actor_for hotfix || true)"; then
@@ -498,7 +576,7 @@ if [[ "${CI_LANE:-}" == hotfix && ("$part" == all || "$part" == mutation) ]]; th
   mutation_cmd=""
 fi
 if [[ -z "$mutation_cmd" || "$mutation_cmd" == "<MUTATION_CMD>" ]]; then
-  if [[ "${CI_LANE:-}" != hotfix ]]; then
+  if [[ "${CI_LANE:-}" != hotfix && -z "${mutation_off:-}" ]]; then
     printf 'notice: skip mutation (empty). Suggested: %s\n' "$(suggest_mutation)"
   fi
 else
@@ -542,6 +620,11 @@ untouched_template() {
 
 trace_acs() {
   local changes="$root/specs-driven/changes"
+  # AC ids in test names are L5; without it only the feature-map drift check (L8) runs.
+  if ! level_on 5; then
+    feature_map_drift
+    return
+  fi
   [[ -d "$changes" ]] || return 0
   local acs missing=0 ac file change_dir change_id prefix tests=()
   for change_dir in "$changes"/*; do
@@ -607,6 +690,7 @@ trace_acs() {
 
 feature_map_drift() {
   local map="$root/specs-driven/feature-map.md" req
+  level_on 8 || return 0
   [[ -f "$map" ]] || return 0
   [[ -d "$root/specs-driven/specs" ]] || return 0
   while IFS= read -r req; do
@@ -642,6 +726,8 @@ ac_in_title() {
 if [[ "$part" == all || "$part" == plan ]]; then
   plan_gate || exit 1
 fi
-if [[ "$part" == all || "$part" == trace ]]; then
+if [[ "$part" == all || "$part" == trace ]] && ! level_on 5 && ! level_on 8; then
+  printf 'notice: skip trace (L5 and L8 are off)\n'
+elif [[ "$part" == all || "$part" == trace ]]; then
   trace_acs || exit 1
 fi
