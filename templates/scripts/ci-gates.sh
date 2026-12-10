@@ -15,13 +15,25 @@ if [[ -f "$root/.worktree.env" ]]; then
   set +a
 fi
 
-# Adoption levels (specs-driven/config.yaml `levels: [1, 2, 3]`). Missing or invalid: all eight on.
-# L5 adds the test freeze and the AC trace, L6 mutation, boundary and lint-config-approved,
-# L8 the feature-map drift check.
-kit_levels="$(sed -n 's/^levels:[[:space:]]*//p' "$root/specs-driven/config.yaml" 2>/dev/null | head -n 1 | sed 's/[^0-9,]//g')"
+# Level-Up levels (specs-driven/config.yaml `levels: [1, 2, 3]`, schema level-up-2).
+# Missing, invalid, or an older schema: all eight on.
+# L3: multi-file PRs need an approved plan, plan fits one screen. L5: hotfix lane, suppressions,
+# lint-config-approved. L6: test freeze, tests-approved before code, AC trace, mutation.
+# L8: boundary check and feature-map drift.
+kit_levels=""
+if grep -q '^schema:[[:space:]]*level-up-2' "$root/specs-driven/config.yaml" 2>/dev/null; then
+  kit_levels="$(sed -n 's/^levels:[[:space:]]*//p' "$root/specs-driven/config.yaml" 2>/dev/null | head -n 1 | sed 's/[^0-9,]//g')"
+fi
 [[ "$kit_levels" =~ ^[1-8](,[1-8])*$ ]] || kit_levels=1,2,3,4,5,6,7,8
 level_on() {
   [[ ",$kit_levels," == *",$1,"* ]]
+}
+
+# [estimate] limits from specs-driven/config.yaml `limits:`.
+limit_of() {
+  local value
+  value="$(awk -v k="$1" '/^limits:/ { f = 1; next } f && /^[^ ]/ { f = 0 } f { line = $0; sub(/#.*/, "", line); if (line ~ "^  " k ":") { sub("^  " k ":[[:space:]]*", "", line); gsub(/[^0-9]/, "", line); print line; exit } }' "$root/specs-driven/config.yaml" 2>/dev/null)"
+  [[ "$value" =~ ^[1-9][0-9]*$ ]] && printf '%s' "$value" || printf '%s' "$2"
 }
 
 run_cmd() {
@@ -103,18 +115,36 @@ list_owners() {
   fi
 }
 
+# True only for a listed owner. No owner set means nobody can approve: set `owner:` in
+# specs-driven/config.yaml (or OWNERS) first.
 owner_login() {
-  local name="$1" owner known=0
+  local name="$1" owner
   name="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
   name="${name#@}"
   human_login "$name" || return 1
   while IFS= read -r owner; do
     owner="$(trim "$owner")"
     [[ -n "$owner" && "$owner" != *'<'* ]] || continue
-    known=1
     [[ "$owner" == "$name" ]] && return 0
   done < <(list_owners)
-  [[ "$known" -eq 0 ]]
+  return 1
+}
+
+owners_known() {
+  local owner
+  while IFS= read -r owner; do
+    owner="$(trim "$owner")"
+    [[ -n "$owner" && "$owner" != *'<'* ]] && return 0
+  done < <(list_owners)
+  return 1
+}
+
+owner_hint() {
+  if owners_known; then
+    printf 'Fix: an owner adds the %s label\n' "$1" >&2
+  else
+    printf 'No owner is set, so no label counts. Fix: set owner: <github-login> in specs-driven/config.yaml\n' >&2
+  fi
 }
 
 actor_for() {
@@ -215,12 +245,42 @@ case "$part" in
   typecheck) run_typecheck || exit $? ;;
   test) run_test || exit $? ;;
   build) run_build || exit $? ;;
-  diff | mutation | trace | boundary | prune | plan | all) ;;
+  diff | mutation | trace | boundary | prune | plan | lane | all) ;;
   *)
-    printf 'usage: ci-gates.sh [format|lint|typecheck|test|build|diff|mutation|trace|boundary|prune]\n' >&2
+    printf 'usage: ci-gates.sh [format|lint|typecheck|test|build|lane|plan|diff|mutation|trace|boundary|prune|all]\n' >&2
     exit 2
     ;;
 esac
+
+# L5 hotfix lane. Only the exact `hotfix` label added by an owner opens it; the branch name
+# never does. Writes CI_LANE to $GITHUB_ENV for the later steps.
+lane_gate() {
+  local lane="" actor
+  if has_label hotfix; then
+    if ! level_on 5; then
+      printf 'notice: hotfix label ignored (L5 is off)\n'
+    else
+      load_review_state
+      actor="$(actor_for hotfix || true)"
+      if ! owner_login "$actor"; then
+        printf 'hotfix label was added by %s, not an owner\n' "${actor:-an unknown user}" >&2
+        owner_hint hotfix
+        return 1
+      fi
+      lane=hotfix
+      printf 'hotfix lane (label by %s). Open the follow-up PR (typecheck, build, mutation, boundary) within %s day(s).\n' "$actor" "$(limit_of hotfixFollowupDays 1)"
+    fi
+  fi
+  [[ -n "$lane" ]] || printf 'lane: normal\n'
+  if [[ -n "${GITHUB_ENV:-}" ]]; then
+    printf 'CI_LANE=%s\n' "$lane" >> "$GITHUB_ENV"
+  fi
+}
+
+if [[ "$part" == lane ]]; then
+  lane_gate || exit 1
+  exit 0
+fi
 
 suggest_mutation() {
   if [[ -f package.json ]]; then
@@ -318,6 +378,20 @@ fix_needs_plan() {
   esac
 }
 
+change_folder() {
+  local id="$1" dir
+  if [[ -d "$root/specs-driven/changes/$id" ]]; then
+    printf '%s' "$root/specs-driven/changes/$id"
+    return 0
+  fi
+  for dir in "$root"/specs-driven/changes/archive/*-"$id"; do
+    if [[ -d "$dir" ]]; then
+      printf '%s' "$dir"
+      return 0
+    fi
+  done
+}
+
 fix_plan_ok() {
   if [[ -z "${LABEL_ACTORS:-}" && -z "${GH_TOKEN:-}" ]]; then
     has_label plan-approved
@@ -352,6 +426,29 @@ plan_gate() {
       fi
     done < <(find "$change_dir" -type f -name '*.md')
     [[ "$real" -eq 0 ]] && continue
+    if level_on 3; then
+      local lines max_lines
+      max_lines="$(limit_of planLines 70)"
+      lines="$(cat "$change_dir/proposal.md" "$change_dir/design.md" 2>/dev/null | grep -c '[^[:space:]]' || true)"
+      if [[ "${lines:-0}" -gt "$max_lines" ]]; then
+        printf 'plan: %s proposal + design is %s lines; one screen is %s (limits.planLines)\n' "$id" "$lines" "$max_lines" >&2
+        printf 'Fix: cut the plan to files, interfaces, and how to verify; split the change if it still does not fit\n' >&2
+        failed=1
+      fi
+    fi
+    if level_on 6; then
+      local max_ac
+      max_ac="$(limit_of maxCriteria 7)"
+      while IFS= read -r file; do
+        if ! awk -v max="$max_ac" -v id="$id" '
+          /^### REQ-/ { if (n > max) { print "plan: " id " " req " has " n " acceptance criteria; split it (limits.maxCriteria " max ")" > "/dev/stderr"; bad = 1 } req = $2; n = 0; next }
+          /^- AC-/ { n++ }
+          END { if (n > max) { print "plan: " id " " req " has " n " acceptance criteria; split it (limits.maxCriteria " max ")" > "/dev/stderr"; bad = 1 } exit bad }
+        ' "$file"; then
+          failed=1
+        fi
+      done < <(find "$change_dir/specs" -type f -name '*.md' 2>/dev/null)
+    fi
     if change_is_fast_fix "$change_dir"; then
       printf 'notice: %s is a tier-0 fix; the PR review is its approval\n' "$id"
     fi
@@ -439,9 +536,9 @@ else
         exit 1
       fi
     fi
-    if level_on 5 && is_test_path "$file"; then
+    if level_on 6 && is_test_path "$file"; then
       actor="$(actor_for tests-approved || true)"
-      if has_label tests-approved && human_login "$actor"; then
+      if has_label tests-approved && owner_login "$actor"; then
         sha="${TESTS_APPROVED_SHA:-}"
         if [[ -n "$sha" ]]; then
           if git cat-file -e "${sha}:${file}" 2>/dev/null; then
@@ -458,7 +555,7 @@ else
         continue
       fi
       if git diff --diff-filter=D --name-only "$range" -- "$file" | grep -q .; then
-        printf 'deleted test %s without a human tests-approved label\n' "$file" >&2
+        printf 'deleted test %s without an owner tests-approved label\n' "$file" >&2
         exit 1
       fi
       if git cat-file -e "${base_commit}:${file}" 2>/dev/null; then
@@ -468,7 +565,7 @@ else
     fi
   done <<< "$names"
 
-  if level_on 6 && printf '%s\n' "$names" | grep -E -q '(^|/)(eslint\.config\.|tsconfig.*\.json|\.eslintrc|ruff\.toml|lefthook\.yml)'; then
+  if level_on 5 && printf '%s\n' "$names" | grep -E -q '(^|/)(eslint\.config\.|tsconfig.*\.json|\.eslintrc|ruff\.toml|lefthook\.yml|biome\.jsonc?|\.prettierrc|prettier\.config\.|\.golangci|\.stylelintrc|\.rubocop\.yml|phpstan.*\.neon|\.dependency-cruiser|stryker\.conf|\.importlinter|\.gitleaks\.toml)'; then
     if ! has_label lint-config-approved; then
       printf 'lint config changed without label lint-config-approved\n' >&2
       exit 1
@@ -477,7 +574,70 @@ else
       actor="$(actor_for lint-config-approved || true)"
       if ! owner_login "$actor"; then
         printf 'lint-config-approved must be added by an owner\n' >&2
-        printf 'Fix: an owner adds the lint-config-approved label\n' >&2
+        owner_hint lint-config-approved
+        exit 1
+      fi
+    fi
+  fi
+
+  # Source files: not tests, not docs, not kit or change files, not lockfiles.
+  source_files="$(printf '%s\n' "$names" | while IFS= read -r file; do
+    [[ -n "$file" ]] || continue
+    is_test_path "$file" && continue
+    case "$file" in
+      specs-driven/* | *.md | *.lock | package-lock.json | pnpm-lock.yaml | go.sum) continue ;;
+    esac
+    printf '%s\n' "$file"
+  done)"
+  source_count="$(printf '%s\n' "$source_files" | grep -c . || true)"
+  pr_context=0
+  [[ -n "${PR_NUMBER:-}${PR_LABELS:-}${LABEL_ACTORS:-}" ]] && pr_context=1
+  # Changes this PR touches (open or just archived).
+  diff_changes=""
+  while IFS= read -r file; do
+    if [[ "$file" =~ ^specs-driven/changes/archive/[0-9-]+-([^/]+)/ ]] || [[ "$file" =~ ^specs-driven/changes/([^/]+)/ ]]; then
+      cid="${BASH_REMATCH[1]}"
+      [[ "$cid" == archive || " $diff_changes " == *" $cid "* ]] || diff_changes+=" $cid"
+    fi
+  done <<< "$names"
+
+  # L3: a PR that edits two or more source files needs an approved plan (or is a tier-0 fix).
+  if level_on 3 && [[ "$pr_context" -eq 1 && "${source_count:-0}" -ge 2 && "${CI_LANE:-}" != hotfix && "${PR_AUTHOR:-}" != *'[bot]' ]]; then
+    planned=0
+    for cid in $diff_changes; do
+      folder="$(change_folder "$cid")"
+      [[ -n "$folder" && -f "$folder/design.md" ]] || continue
+      if change_is_fast_fix "$folder" || plan_ok; then
+        planned=1
+      fi
+    done
+    if [[ "$planned" -eq 0 ]]; then
+      printf 'plan-first: this PR edits %s source files without an approved plan\n' "$source_count" >&2
+      if [[ -z "$diff_changes" ]]; then
+        printf 'Fix: /sdk:new (or /sdk:fix for a tier-0 fix), then an owner adds plan-approved\n' >&2
+      else
+        owner_hint plan-approved
+      fi
+      exit 1
+    fi
+  fi
+
+  # L6: a change with acceptance criteria writes tests first; code needs an owner tests-approved.
+  if level_on 6 && [[ "$pr_context" -eq 1 && "${source_count:-0}" -ge 1 && "${CI_LANE:-}" != hotfix ]]; then
+    with_acs=""
+    for cid in $diff_changes; do
+      folder="$(change_folder "$cid")"
+      [[ -n "$folder" ]] || continue
+      change_is_fast_fix "$folder" && continue
+      if [[ -d "$folder/specs" ]] && grep -rqsE '(^|[^A-Za-z0-9])AC-[A-Za-z0-9]' "$folder/specs"; then
+        with_acs+=" $cid"
+      fi
+    done
+    if [[ -n "$with_acs" ]]; then
+      actor="$(actor_for tests-approved || true)"
+      if ! has_label tests-approved || { [[ -n "${LABEL_ACTORS:-}${GH_TOKEN:-}" ]] && ! owner_login "$actor"; }; then
+        printf 'tests-approved required:%s has acceptance criteria and this PR edits code\n' "$with_acs" >&2
+        owner_hint tests-approved
         exit 1
       fi
     fi
@@ -527,18 +687,22 @@ if [[ "$part" != all && "$part" != mutation && "$part" != trace && "$part" != bo
   exit 0
 fi
 
-if [[ ("$part" == all || "$part" == boundary) ]] && ! level_on 6; then
-  printf 'notice: skip boundary (L6 is off)\n'
+hotfix_owner_ok() {
+  if [[ -n "${LABEL_ACTORS:-}${GH_TOKEN:-}" ]]; then
+    load_review_state
+    if ! has_label hotfix || ! owner_login "$(actor_for hotfix || true)"; then
+      printf 'hotfix lane needs the hotfix label from an owner\n' >&2
+      owner_hint hotfix
+      exit 1
+    fi
+  fi
+}
+
+if [[ ("$part" == all || "$part" == boundary) ]] && ! level_on 8; then
+  printf 'notice: skip boundary (L8 is off)\n'
 elif [[ "$part" == all || "$part" == boundary ]]; then
   if [[ "${CI_LANE:-}" == hotfix ]]; then
-    if [[ -n "${LABEL_ACTORS:-}${GH_TOKEN:-}" ]]; then
-      load_review_state
-      if ! owner_login "$(actor_for hotfix || true)"; then
-        printf 'hotfix lane needs the hotfix label from an owner\n' >&2
-        printf 'Fix: an owner adds the hotfix label\n' >&2
-        exit 1
-      fi
-    fi
+    hotfix_owner_ok
     printf 'notice: skip boundary (hotfix)\n'
   else
     boundary_cmd="${BOUNDARY_CMD:-$(read_env BOUNDARY_CMD)}"
@@ -554,24 +718,19 @@ if [[ "$part" == boundary ]]; then
   exit 0
 fi
 
+# Mutation runs for `mutation` and `all` only (never for `trace`).
+run_mutation() {
 mutation_cmd="${MUTATION_CMD:-$(read_env MUTATION_CMD)}"
 mutation_min="${MUTATION_MIN:-$(read_env MUTATION_MIN)}"
 if [[ -z "$mutation_min" || "$mutation_min" == "<MUTATION_MIN>" ]]; then
-  mutation_min=70
+  mutation_min="$(limit_of mutationMin 70)"
 fi
 if ! level_on 6; then
   printf 'notice: skip mutation (L6 is off)\n'
   mutation_cmd=""
   mutation_off=1
-elif [[ "${CI_LANE:-}" == hotfix && ("$part" == all || "$part" == mutation) ]]; then
-  if [[ -n "${LABEL_ACTORS:-}${GH_TOKEN:-}" ]]; then
-    load_review_state
-    if ! owner_login "$(actor_for hotfix || true)"; then
-      printf 'hotfix lane needs the hotfix label from an owner\n' >&2
-      printf 'Fix: an owner adds the hotfix label\n' >&2
-      exit 1
-    fi
-  fi
+elif [[ "${CI_LANE:-}" == hotfix ]]; then
+  hotfix_owner_ok
   printf 'notice: skip mutation (hotfix)\n'
   mutation_cmd=""
 fi
@@ -612,6 +771,11 @@ else
     exit 1
   fi
 fi
+}
+
+if [[ "$part" == all || "$part" == mutation ]]; then
+  run_mutation
+fi
 
 untouched_template() {
   [[ -f "$1" ]] || return 1
@@ -620,8 +784,8 @@ untouched_template() {
 
 trace_acs() {
   local changes="$root/specs-driven/changes"
-  # AC ids in test names are L5; without it only the feature-map drift check (L8) runs.
-  if ! level_on 5; then
+  # AC ids in test names are L6; without it only the feature-map drift check (L8) runs.
+  if ! level_on 6; then
     feature_map_drift
     return
   fi
@@ -726,8 +890,8 @@ ac_in_title() {
 if [[ "$part" == all || "$part" == plan ]]; then
   plan_gate || exit 1
 fi
-if [[ "$part" == all || "$part" == trace ]] && ! level_on 5 && ! level_on 8; then
-  printf 'notice: skip trace (L5 and L8 are off)\n'
+if [[ "$part" == all || "$part" == trace ]] && ! level_on 6 && ! level_on 8; then
+  printf 'notice: skip trace (L6 and L8 are off)\n'
 elif [[ "$part" == all || "$part" == trace ]]; then
   trace_acs || exit 1
 fi
