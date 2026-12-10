@@ -175,32 +175,71 @@ test('archive without an owner says how to set one', () => {
   assert.match(archived.stderr, /owner not set\. Fix: set owner: <github-login> in specs-driven\/config\.yaml/);
 });
 
-test('sdk draft on the default branch moves the plan to change/<id> and never pushes main', async () => {
-  const { openDraft } = await import('../src/github.js');
+// A repo on main with a bare origin, an open plan, and a stub gh that prints a PR URL.
+function draftRepo(levels) {
   const origin = tmp();
   spawnSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
   const dir = repo();
-  fs.writeFileSync(path.join(dir, 'README.md'), 'hi\n');
+  fs.mkdirSync(path.join(dir, 'specs-driven'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'specs-driven/config.yaml'), `schema: level-up-2\nowner: "shinz"\nlevels: [${levels.join(', ')}]\n`);
+  fs.mkdirSync(path.join(dir, 'scripts'));
+  fs.copyFileSync(path.join(root, 'templates/scripts/worktree-new.sh'), path.join(dir, 'scripts/worktree-new.sh'));
+  fs.writeFileSync(path.join(dir, '.gitignore'), '.worktrees/\n.worktree.env\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-q', '-m', 'init');
   git(dir, 'remote', 'add', 'origin', origin);
   git(dir, 'push', '-q', 'origin', 'main');
   fs.mkdirSync(path.join(dir, 'specs-driven/changes/add-a'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-a/proposal.md'), '# plan\n');
+  return { dir, origin };
+}
+
+async function draft(dir, id) {
+  const { openDraft } = await import('../src/github.js');
   const stub = tmp();
   fs.writeFileSync(path.join(stub, 'gh'), '#!/bin/sh\necho https://example.test/pr/1\n', { mode: 0o755 });
   const oldPath = process.env.PATH;
   process.env.PATH = `${stub}:${oldPath}`;
   try {
-    const out = openDraft(dir, 'add-a');
-    assert.equal(out.ok, true, out.message);
+    return openDraft(dir, id);
   } finally {
     process.env.PATH = oldPath;
   }
+}
+
+const originLog = (origin, branch) => spawnSync('git', ['--git-dir', origin, 'log', '--format=%s', branch], { encoding: 'utf8' }).stdout.trim();
+
+test('below L4, sdk draft on the default branch switches to change/<id> and never pushes main', async () => {
+  const { dir, origin } = draftRepo([1, 2, 3]);
+  const out = await draft(dir, 'add-a');
+  assert.equal(out.ok, true, out.message);
   assert.equal(git(dir, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim(), 'change/add-a');
-  const remote = spawnSync('git', ['--git-dir', origin, 'log', '--format=%s', 'main'], { encoding: 'utf8' }).stdout;
-  assert.equal(remote.trim(), 'init', 'main on origin is untouched');
-  assert.match(spawnSync('git', ['--git-dir', origin, 'log', '--format=%s', 'change/add-a'], { encoding: 'utf8' }).stdout, /plan add-a/);
+  assert.equal(originLog(origin, 'main'), 'init', 'main on origin is untouched');
+  assert.match(originLog(origin, 'change/add-a'), /plan add-a/);
+});
+
+test('at L4, sdk draft on the default branch opens change/<id> in its own worktree', async () => {
+  const { dir, origin } = draftRepo([1, 2, 3, 4]);
+  const out = await draft(dir, 'add-a');
+  assert.equal(out.ok, true, out.message);
+  assert.match(out.message, /Continue in \.worktrees\/change\/add-a/);
+  assert.equal(git(dir, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim(), 'main', 'the main checkout stays on main');
+  const tree = path.join(dir, '.worktrees/change/add-a');
+  assert.equal(git(tree, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim(), 'change/add-a');
+  assert.equal(fs.readFileSync(path.join(tree, 'specs-driven/changes/add-a/proposal.md'), 'utf8'), '# plan\n');
+  assert.equal(originLog(origin, 'main'), 'init');
+  assert.match(originLog(origin, 'change/add-a'), /plan add-a/);
+});
+
+test('at L4, sdk draft refuses when the main checkout has other uncommitted work', async () => {
+  const { dir } = draftRepo([1, 2, 3, 4]);
+  fs.writeFileSync(path.join(dir, 'wip.js'), 'mine\n');
+  const out = await draft(dir, 'add-a');
+  assert.equal(out.ok, false);
+  assert.match(out.message, /uncommitted work outside specs-driven\/changes\/add-a:\n {2}wip\.js\nNothing was moved/);
+  assert.equal(fs.readFileSync(path.join(dir, 'wip.js'), 'utf8'), 'mine\n');
+  assert.ok(fs.existsSync(path.join(dir, 'specs-driven/changes/add-a/proposal.md')));
+  assert.equal(fs.existsSync(path.join(dir, '.worktrees/change/add-a')), false);
 });
 
 test('setup at L5 applies the ruleset once: GET first, POST only when missing', () => {
