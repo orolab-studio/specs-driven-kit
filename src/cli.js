@@ -100,11 +100,15 @@ function emit(stdout, flags, payload, text) {
   else if (text) stdout.write(text.endsWith('\n') ? text : `${text}\n`);
 }
 
-function resolveWorkdir(flags, rest, cwd) {
+const ID_COMMANDS = new Set(['change', 'validate', 'apply', 'archive', 'draft']);
+
+function resolveWorkdir(flags, rest, cwd, command) {
   const positionals = [...rest];
   if (flags.dir) return { dir: path.resolve(cwd, flags.dir), positionals };
   if (positionals.length) {
     const last = positionals[positionals.length - 1];
+    // An id like "a/b" is a bad id, not a missing directory: let the command say so.
+    if (ID_COMMANDS.has(command) && last !== '.' && last !== '..' && !fs.existsSync(path.resolve(cwd, last))) return { dir: cwd, positionals };
     if (last === '.' || last === '..' || last.includes('/') || last.startsWith('.')) {
       positionals.pop();
       return { dir: path.resolve(cwd, last), positionals };
@@ -425,7 +429,7 @@ export async function main(argv, io = {}) {
       throw new UsageError(`Unknown command: ${command}\nDid you mean: sdk ${suggestCommand(command)}`);
     }
     // A bug description may contain "/" or start with "."; it is never a directory.
-    const resolved = normalized === 'fix' ? { dir: path.resolve(cwd, flags.dir || '.'), positionals: positionals.slice(1) } : resolveWorkdir(flags, positionals.slice(1), cwd);
+    const resolved = normalized === 'fix' ? { dir: path.resolve(cwd, flags.dir || '.'), positionals: positionals.slice(1) } : resolveWorkdir(flags, positionals.slice(1), cwd, normalized);
     let { dir } = resolved;
     const rest = resolved.positionals;
     if (!fs.existsSync(dir)) throw new UsageError(`Directory not found: ${dir}`);

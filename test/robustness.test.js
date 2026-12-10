@@ -89,3 +89,18 @@ test('-v prints the version and --help lists the everyday commands', () => {
     assert.ok(help.includes(word), `help mentions ${word}`);
   }
 });
+
+test('an id with a slash is reported as a bad id, not as a missing directory', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-slash-'));
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"a"}\n');
+  const bin = fileURLToPath(new URL('../bin/specs-driven-kit.js', import.meta.url));
+  const run = (args) => spawnSync(process.execPath, [bin, ...args], { cwd: dir, encoding: 'utf8' });
+  assert.equal(run(['setup', '--yes', '--tool', 'claude']).status, 0);
+  for (const command of ['change', 'validate', 'apply', 'archive']) {
+    const result = run([command, 'a/b']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /kebab-case: a\/b/, `${command}: ${result.stderr}`);
+    assert.doesNotMatch(result.stderr, /Directory not found/);
+  }
+  assert.match(run(['setup', 'nope/dir']).stderr, /Directory not found/);
+});
