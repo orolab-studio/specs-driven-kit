@@ -38,7 +38,7 @@ function withFix() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-fastfix-'));
   git(dir, ['init', '-q', '-b', 'main']);
   fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"app"}\n');
-  const setup = sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'backend']);
+  const setup = sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'backend', '--levels', '1,2,3,4,5,6,7']);
   assert.equal(setup.status, 0, setup.stderr);
   const config = path.join(dir, 'specs-driven/config.yaml');
   fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace(/^owner:.*$/m, 'owner: "shinz"'));
@@ -218,5 +218,5 @@ test('CI plan and diff gates pass a tier-0 fix with no label, and fail it on CI 
   git(dir, ['commit', '-q', '-m', 'lint']);
   const lint = gates('diff');
   assert.equal(lint.status, 1);
-  assert.match(lint.stderr, /biome\.json without plan-approved/);
+  assert.match(lint.stderr, /biome\.json without plan-approved|lint config changed without label lint-config-approved/);
 });

@@ -23,7 +23,10 @@ function repo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gates-'));
   git(dir, ['init']);
   fs.writeFileSync(path.join(dir, 'README.md'), 'hi\n');
-  git(dir, ['add', 'README.md']);
+  // Approvals count only from a listed owner.
+  fs.mkdirSync(path.join(dir, 'specs-driven'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'specs-driven/config.yaml'), 'owner: "shinz"\n');
+  git(dir, ['add', 'README.md', 'specs-driven/config.yaml']);
   git(dir, ['commit', '-m', 'init']);
   return dir;
 }

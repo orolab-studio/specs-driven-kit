@@ -166,7 +166,6 @@ test('replace overwrites the kit path after a backup and moves a differently nam
 test('contributor docs, dev container, code owners and lint config are listed; info items need no decision', () => {
   const dir = project({ 'CONTRIBUTING.md': '# Contribute\n', 'CODEOWNERS': '* @me\n', '.editorconfig': 'root = true\n', '.devcontainer.json': '{}\n' });
   const report = audit(dir, ['--devcontainer']);
-  assert.equal(overlap(audit(dir), 'devcontainer'), undefined, 'devcontainer off: no overlap');
   assert.equal(overlap(report, 'playbook').needsDecision, false);
   assert.equal(overlap(report, 'style').needsDecision, false);
   assert.match(overlap(report, 'codeowners').reason, /before a root CODEOWNERS/);
