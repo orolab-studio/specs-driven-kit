@@ -266,7 +266,7 @@ export function evaluate(dir) {
         agent.includes('git status') &&
         agent.includes('scripts/guard.sh') &&
         agent.includes('--permission-mode default') &&
-        !agent.includes('Bash(git:*)')));
+        !agent.includes('Bash(git:*)') && !agent.includes('Bash(git *)')));
   items.push(item('agent-ready', agentReadyOk, '.github/workflows/agent-ready.yml'));
   const review = read(dir, '.github/workflows/agent-review.yml');
   const reviewCommon =
