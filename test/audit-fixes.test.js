@@ -174,3 +174,31 @@ test('archive without an owner says how to set one', () => {
   assert.notEqual(archived.status, 0);
   assert.match(archived.stderr, /owner not set\. Fix: set owner: <github-login> in specs-driven\/config\.yaml/);
 });
+
+test('sdk draft on the default branch moves the plan to change/<id> and never pushes main', async () => {
+  const { openDraft } = await import('../src/github.js');
+  const origin = tmp();
+  spawnSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+  const dir = repo();
+  fs.writeFileSync(path.join(dir, 'README.md'), 'hi\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'init');
+  git(dir, 'remote', 'add', 'origin', origin);
+  git(dir, 'push', '-q', 'origin', 'main');
+  fs.mkdirSync(path.join(dir, 'specs-driven/changes/add-a'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-a/proposal.md'), '# plan\n');
+  const stub = tmp();
+  fs.writeFileSync(path.join(stub, 'gh'), '#!/bin/sh\necho https://example.test/pr/1\n', { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${stub}:${oldPath}`;
+  try {
+    const out = openDraft(dir, 'add-a');
+    assert.equal(out.ok, true, out.message);
+  } finally {
+    process.env.PATH = oldPath;
+  }
+  assert.equal(git(dir, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim(), 'change/add-a');
+  const remote = spawnSync('git', ['--git-dir', origin, 'log', '--format=%s', 'main'], { encoding: 'utf8' }).stdout;
+  assert.equal(remote.trim(), 'init', 'main on origin is untouched');
+  assert.match(spawnSync('git', ['--git-dir', origin, 'log', '--format=%s', 'change/add-a'], { encoding: 'utf8' }).stdout, /plan add-a/);
+});

@@ -87,6 +87,18 @@ export function openDraft(dir, id) {
   if (!fs.existsSync(path.join(dir, folder))) {
     return { ok: false, message: `No change ${id}.\nFix: /sdk:new ${id}` };
   }
+  // Never commit or push a plan on the default branch: move to a branch for this change first.
+  const current = git(['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim();
+  const originHead = git(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']).stdout.trim().replace(/^origin\//, '');
+  const defaults = new Set(['main', 'master', 'HEAD', originHead].filter(Boolean));
+  if (defaults.has(current)) {
+    const branch = `change/${id}`;
+    const exists = git(['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).status === 0;
+    const switched = git(exists ? ['switch', branch] : ['switch', '-c', branch]);
+    if (switched.status !== 0) {
+      return { ok: false, message: `Could not switch to ${branch}.\n${(switched.stderr || '').trim()}\nFix: commit or stash your work, then bash scripts/worktree-new.sh ${branch}` };
+    }
+  }
   git(['add', '--', folder]);
   const staged = git(['diff', '--cached', '--quiet']);
   if (staged.status !== 0) {
