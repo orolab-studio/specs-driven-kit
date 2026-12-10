@@ -142,7 +142,7 @@ test('a lower maxAutoRuns is read from config and record posts the marker only f
 
 test('generated review workflow keeps automatic triggers and adds manual bypasses', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cap-wf-'));
-  const setup = spawnSync(process.execPath, [bin, 'init', '--yes', '--tool', 'claude', '--areas', 'web', '--dir', dir], {
+  const setup = spawnSync(process.execPath, [bin, 'init', '--yes', '--tool', 'claude', '--areas', 'web', '--level', '8', '--dir', dir], {
     encoding: 'utf8',
   });
   assert.equal(setup.status, 0, setup.stderr);
@@ -160,7 +160,7 @@ test('generated review workflow keeps automatic triggers and adds manual bypasse
   assert.match(fs.readFileSync(path.join(dir, 'specs-driven/config.yaml'), 'utf8'), /maxAutoRuns: 3/);
   const codex = fs.mkdtempSync(path.join(os.tmpdir(), 'cap-wf-'));
   assert.equal(
-    spawnSync(process.execPath, [bin, 'init', '--yes', '--tool', 'codex', '--areas', 'web', '--dir', codex], { encoding: 'utf8' }).status,
+    spawnSync(process.execPath, [bin, 'init', '--yes', '--tool', 'codex', '--areas', 'web', '--level', '8', '--dir', codex], { encoding: 'utf8' }).status,
     0,
   );
   const codexReview = fs.readFileSync(path.join(codex, '.github/workflows/agent-review.yml'), 'utf8');

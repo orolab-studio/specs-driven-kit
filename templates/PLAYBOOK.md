@@ -2,6 +2,10 @@
 
 Owner: `<OWNER>`. The README covers install, commands, the task flow, and labels. This file is the technical detail.
 
+## Level
+
+`level:` in `specs-driven/config.yaml` (1-8, cumulative; missing means 8). Gates above it are not installed and not enforced. `bash scripts/sdk level` lists what each level adds; `bash scripts/sdk level <N>` changes it.
+
 ## Plan
 
 - `/sdk:new` runs `bash scripts/sdk change <id> --capability <name>`, then `sdk draft <id>` pushes and opens a draft PR.

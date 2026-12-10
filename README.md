@@ -16,6 +16,21 @@ Pick tools and platforms (↑/↓, Space, Enter). Then type `/sdk:init` in the a
 
 Only the tool and platform you pick are installed. Re-run setup with a different choice and the kit removes the files of what you dropped, but only files it wrote that you have not edited (`specs-driven/manifest.json` records their hashes). Edited files stay and are listed as `kept`. The summary line shows `N removed`. Flags: `--exact` makes `--tool` the full list (drops other tools), `--no-prune` skips removal, `--dry-run` lists what would go.
 
+Levels L1–L8 are cumulative. Setup asks for one after the modules (saved level preselected; new installs L3). Gates and files above your level are not installed and not enforced.
+
+| Level | Adds |
+| --- | --- |
+| L1 Spec | `specs-driven/`, AGENTS.md block, rules, skills, `/sdk` commands, chat-first bug fix, PR template, CODEOWNERS. `sdk check` validates the plan (EARS, risk, flag) |
+| L2 Sandbox | Git hooks: pre-commit secret scan (gitleaks) and format/lint, pre-push tests. `sdk check --prune` |
+| L3 Guard (default) | Agent hooks run `guard.sh`: no source edits before `plan-approved`, ask mode read-only, secret reads, destructive commands. `ci.yml` gates, gitleaks action, ruleset |
+| L4 Worktrees | `worktree-new.sh`, `worktree-prune.sh`, `parallel-batch` skill |
+| L5 Tests (TDD) | Test-first step, `tests-approved` freeze, AC ids required in test names |
+| L6 Mutation and boundaries | `MUTATION_CMD`, `BOUNDARY_CMD`, `lint-config-approved` |
+| L7 Notify | `notify.sh` posts guard blocks and agent stops to Slack |
+| L8 Agent CI | `agent-review.yml`, `agent-ready.yml`, review cap, feature-map drift in CI |
+
+`--level N` picks it in CI; `bash scripts/sdk level` shows it, `bash scripts/sdk level <N>` changes it. Lowering removes unedited files of higher levels and keeps edited ones. An install without `level:` in `specs-driven/config.yaml` (before levels) stays L8.
+
 Optional modules are off by default: `mcp` (read-only database MCP server) and `devcontainer` (sandbox with an opt-in firewall). Pick them in the setup prompt, or later: `bash scripts/sdk add devcontainer`, `bash scripts/sdk remove mcp`, `bash scripts/sdk modules` to list. Flags: `--mcp db|none`, `--devcontainer` / `--no-devcontainer`, `--with mcp,devcontainer`, `--without …`. Re-running setup keeps the modules you added (`components:` in `specs-driven/config.yaml`).
 
 With the devcontainer module, `.devcontainer/` is committed. setup fills the image and install command from your stack and writes `firewall-allow.txt` for your registry and agent. Machine-local state (`.worktrees/`, `.env*`, `.local/`, `.sdk/`, `.npm-cache/`, `.pnpm-store/`, `.claude/settings.local.json`) is added to `.gitignore` without touching your own lines. How to run the container and turn on the firewall: `specs-driven/PLAYBOOK.md`.
@@ -28,6 +43,7 @@ With the devcontainer module, `.devcontainer/` is committed. setup fills the ima
 | --- | --- |
 | `--tool claude,cursor,codex,kiro` | Skip the tool question (CI, scripts). The first is primary and holds the skills |
 | `--platform frontend,backend,fullstack,mobile` | Skip the platform question. Only matching rules and skills are installed |
+| `--level 1-8` | Skip the level question. Default L3 for a new install, else the saved level |
 | `--force` | Rewrite kit files with this version. Edited skills, `REVIEW.md`, and your text outside the kit block are kept |
 | `--verbose` | List every file |
 
@@ -39,7 +55,7 @@ With the devcontainer module, `.devcontainer/` is committed. setup fills the ima
 | `/sdk:init` | Once after install: fill build/test/lint commands, module paths, rules, `REVIEW.md`, baseline specs |
 | `/sdk:ask` | Read-only questions about the code |
 | `/sdk:new <id> <goal>` | Write the plan, open a draft PR, stop |
-| `/sdk:code` | Write failing tests and stop; after `tests-approved`, implement |
+| `/sdk:code` | Write failing tests and stop; after `tests-approved`, implement (below L5: tests and code together, no stop) |
 | `/sdk:check` | Gates (lint, test, secrets, AC↔test trace) and local review; update the PR |
 | Just describe the bug in chat | Any language; a pasted stack trace is fine. The `fix` skill starts on its own, tells you which existing requirement the bug breaks (or asks one short question if unsure), writes a failing repro test and a minimal fix. `/sdk:fix` is an optional shortcut |
 | `/sdk:done` | After merge: archive the change, update specs and the feature map |
@@ -49,7 +65,7 @@ Codex: `/prompts:sdk-new` and so on. Kiro: `.kiro/prompts/`.
 
 ## One task end to end
 
-One branch and one PR per task.
+One branch and one PR per task. This is the L8 flow; below L5 steps 3–4 are skipped.
 
 1. Chat: `/sdk:new forgot-password: email a reset link valid 15 minutes`. The agent writes the plan and opens a draft PR.
 2. GitHub: the owner reads the plan and adds `plan-approved`.

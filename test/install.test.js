@@ -68,7 +68,7 @@ const hasScript = spawnSync('script', ['--version'], { encoding: 'utf8' }).statu
 test('install screen: tool, platform and optional-module selects on a TTY, detected tool preselected, modules off', { skip: !hasScript }, async () => {
   const dir = tmp();
   fs.mkdirSync(path.join(dir, '.cursor'));
-  const { out } = await pty(dir, ['\r', '\u001b[B\u001b[B\u001b[B ', '\r', '\r']);
+  const { out } = await pty(dir, ['\r', '\u001b[B\u001b[B\u001b[B ', '\r', '\r', '\r']);
   assert.match(out, /\? Tool/);
   assert.match(out, /◉ Cursor/);
   assert.match(out, /◯ Claude Code/);
@@ -77,6 +77,9 @@ test('install screen: tool, platform and optional-module selects on a TTY, detec
   assert.match(out, /\? Optional modules \(none by default\)/);
   assert.match(out, /◯ MCP: read-only database server/);
   assert.match(out, /✔ Optional modules \(none by default\): none/);
+  assert.match(out, /\? Level/);
+  assert.match(out, /❯ ● L3 Guard/, 'new installs default to L3');
+  assert.match(out, /✔ Level \(each adds to the ones above\): L3 Guard/);
   assert.equal(fs.existsSync(path.join(dir, '.cursor/mcp.json')), false);
   assert.equal(fs.existsSync(path.join(dir, '.devcontainer')), false);
   assert.match(out, /Next: in the agent chat, type \/sdk:init/);
@@ -88,8 +91,10 @@ test('install screen: tool, platform and optional-module selects on a TTY, detec
 
 test('re-run on a TTY asks the modules question again with the saved modules preselected', { skip: !hasScript }, async () => {
   const dir = tmp();
-  assert.equal(run(['--tool', 'claude', '--platform', 'frontend', '--devcontainer', '--dir', dir]).status, 0);
-  const { out } = await pty(dir, ['\r', '\r', '\r']);
+  assert.equal(run(['--tool', 'claude', '--platform', 'frontend', '--devcontainer', '--level', '5', '--dir', dir]).status, 0);
+  const { out } = await pty(dir, ['\r', '\r', '\r', '\r']);
+  assert.match(out, /❯ ● L5 Tests \(TDD\)/, 'saved level preselected');
+  assert.match(out, /Level: L5/);
   assert.match(out, /specs-driven-kit \d+\.\d+\.\d+ setup/);
   assert.match(out, /\? Optional modules \(none by default\)/);
   assert.match(out, /◯ MCP: read-only database server/);
@@ -100,12 +105,12 @@ test('re-run on a TTY asks the modules question again with the saved modules pre
 
 test('--tool and --platform on a TTY still ask the modules question', { skip: !hasScript }, async () => {
   const dir = tmp();
-  const { out } = await pty(dir, ['\r'], ['--tool', 'claude', '--platform', 'frontend']);
+  const { out } = await pty(dir, ['\r', '\r'], ['--tool', 'claude', '--platform', 'frontend']);
   assert.doesNotMatch(out, /\? Tool|\? Platform/);
   assert.match(out, /\? Optional modules \(none by default\)/);
   assert.match(out, /◯ Devcontainer/);
   assert.match(out, /Next: in the agent chat/);
-  const flagged = await pty(tmp(), [], ['--tool', 'claude', '--platform', 'frontend', '--mcp', 'db']);
+  const flagged = await pty(tmp(), [], ['--tool', 'claude', '--platform', 'frontend', '--mcp', 'db', '--level', '3']);
   assert.doesNotMatch(flagged.out, /\? Optional modules/, 'a module flag answers the question');
 });
 

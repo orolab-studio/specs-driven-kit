@@ -20,6 +20,21 @@ block() {
   exit "$block_code"
 }
 
+# Adoption level (specs-driven/config.yaml `level:`, 1-8). Missing or invalid: 8, everything on.
+kit_level=""
+level_of_kit() {
+  if [[ -z "$kit_level" ]]; then
+    kit_level="$(sed -n 's/^level:[[:space:]]*//p' "$(repo_root)/specs-driven/config.yaml" 2>/dev/null | head -n 1 | tr -d "\"' \r")"
+    [[ "$kit_level" =~ ^[1-8]$ ]] || kit_level=8
+  fi
+  printf '%s' "$kit_level"
+}
+
+# L5 (TDD): existing tests are frozen and the tests phase waits for tests-approved.
+tdd_on() {
+  [[ "$(level_of_kit)" -ge 5 ]]
+}
+
 trim() {
   local value="$1"
   value="${value#"${value%%[![:space:]]*}"}"
@@ -326,6 +341,7 @@ phase_is_ask() {
 }
 
 phase_is_tests() {
+  tdd_on || return 1
   [[ "${SDK_PHASE:-}" == tests ]] && return 0
   [[ -f .sdk/phase ]] || return 1
   [[ "$(tr -d '[:space:]' < .sdk/phase)" == tests ]]
@@ -439,7 +455,7 @@ check_edit() {
   if is_secret_path "$path"; then
     block "secret read $path"
   fi
-  if is_test_path "$path" && [[ -e "$path" ]] && ! allow_existing_tests; then
+  if tdd_on && is_test_path "$path" && [[ -e "$path" ]] && ! allow_existing_tests; then
     block "test edit $path"
   fi
   if is_migration_path "$path" && ! allow_migrations; then
@@ -602,7 +618,9 @@ check_bash() {
     block "Approved-by change"
   fi
   if [[ "$command" =~ (^|[[:space:];|&])(sed|tee|cp|rm|truncate|touch|mv|dd|python|python3|node|ruby|perl)([[:space:]]|$) ]] || [[ "$command" =~ (^|[[:space:];|&])git[[:space:]]+rm([[:space:]]|$) ]]; then
-    block_existing_test_args "$command"
+    if tdd_on; then
+      block_existing_test_args "$command"
+    fi
   fi
   if [[ "$command" =~ (^|[^0-9A-Za-z])(\>{1,2})[[:space:]]*([^[:space:];|&]+) ]]; then
     target="${BASH_REMATCH[3]}"

@@ -7,6 +7,7 @@ import { enabledModules, moduleChecks, moduleReadFiles } from './modules.js';
 import { CORE_SKILLS, DEFAULT_MODULES, LEGACY_SKILLS, MARKER, WORKSPACE } from './constants.js';
 import { featureMapDrift } from './feature-map.js';
 import { staleHotfixes } from './fix.js';
+import { LEGACY_LEVEL, levelOf } from './levels.js';
 import { mcpRel, ruleRel, skillPath, skillRoot } from './layout.js';
 import { commandRel } from './scaffold.js';
 import { boundarySuggestion, detectStack, mutationSuggestion } from './stack.js';
@@ -27,6 +28,37 @@ function read(dir, rel) {
 
 function item(id, ok, rel, detail) {
   return { id, ok, path: rel || '', detail: detail || '' };
+}
+
+// Checks that belong to a level above 1 (src/levels.js). Below that level they report n/a.
+const CHECK_LEVELS = {
+  guard: 2,
+  'guard-tests': 2,
+  'pre-commit': 2,
+  'git-hooks': 2,
+  gitleaks: 2,
+  'ci-gates': 2,
+  ci: 3,
+  ruleset: 3,
+  'ruleset-api': 3,
+  hooks: 3,
+  notify: 3,
+  'worktree-new': 4,
+  'worktree-prune': 4,
+  'skill:parallel-batch': 4,
+  mutation: 6,
+  boundary: 6,
+  'agent-ready': 8,
+  'agent-review': 8,
+  'agent-prompt': 8,
+  'feature-map-drift': 8,
+};
+
+function atLevel(items, level) {
+  return items.map((entry) => {
+    const needs = CHECK_LEVELS[entry.id] || 1;
+    return needs <= level ? entry : item(entry.id, true, entry.path, `n/a (L${needs}; this repo is L${level}. Add: bash scripts/sdk level ${needs})`);
+  });
 }
 
 function hookFile(name) {
@@ -327,6 +359,8 @@ export function evaluate(dir) {
   for (const stale of staleHotfixes(dir)) {
     items.push(item('hotfix-followup', true, `${WORKSPACE}/changes/${stale.id}/proposal.md`, `warn: hotfix ${stale.id} is over 1 day old with no follow-up spec. Set "Follow-up: <change-id>" in its proposal.`));
   }
-  const ok = items.every((entry) => entry.ok);
-  return { ok, tool, items };
+  const level = levelOf(config) || LEGACY_LEVEL;
+  const leveled = atLevel(items, level);
+  const ok = leveled.every((entry) => entry.ok);
+  return { ok, tool, level, items: leveled };
 }

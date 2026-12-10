@@ -47,10 +47,10 @@ export async function auditRepo(dir, planOptions, planned = null) {
     if (verdict) items.push({ path: item.rel, ...verdict });
   }
   const summary = Object.fromEntries(STATUSES.map((status) => [status, items.filter((entry) => entry.status === status).length]));
-  const overlaps = detectOverlaps(dir, config.components || []);
+  const overlaps = detectOverlaps(dir, config.components || [], config.level);
   const undecided = overlaps.filter((entry) => entry.needsDecision && !entry.decision);
   return {
-    kit: { tools: config.tools, platforms: config.platforms || [], areas: config.areas },
+    kit: { tools: config.tools, platforms: config.platforms || [], areas: config.areas, level: config.level },
     summary,
     items,
     overlaps,
@@ -66,7 +66,7 @@ export function outdatedPaths(report) {
 
 export function formatAudit(report) {
   const lines = ['# specs-driven-kit audit', ''];
-  lines.push(`Selection: tools ${report.kit.tools.join(', ')}; platforms ${report.kit.platforms.join(', ') || '(none)'}.`);
+  lines.push(`Selection: tools ${report.kit.tools.join(', ')}; platforms ${report.kit.platforms.join(', ') || '(none)'}${report.kit.level ? `; level L${report.kit.level}` : ''}.`);
   lines.push(`Kit files: ${STATUSES.map((status) => `${report.summary[status]} ${status}`).join(', ')}.`, '');
   for (const status of ['outdated', 'partial', 'conflicting', 'missing']) {
     const rows = report.items.filter((entry) => entry.status === status);

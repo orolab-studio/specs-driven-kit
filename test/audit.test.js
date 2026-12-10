@@ -50,7 +50,7 @@ test('audit groups kit files into present, missing, outdated, partial and confli
   assert.equal(fresh.summary.present, 0);
   assert.equal(fresh.summary.outdated, 0);
 
-  sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend']);
+  sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend', '--level', '8']);
   const installed = audit(dir);
   assert.equal(installed.summary.missing, 0);
   assert.equal(installed.summary.conflicting, 0);
@@ -180,7 +180,7 @@ test('contributor docs, dev container, code owners and lint config are listed; i
 function ptySetup(dir) {
   const command = `${process.execPath} ${bin} setup --dir ${dir}`;
   return spawnSync('script', ['-qfec', command, '/dev/null'], {
-    input: '\r\r\r',
+    input: '\r\r\r\r',
     encoding: 'utf8',
     timeout: 60000,
     env: { ...process.env, SDK_SKIP_GH: '1', PATH: `${stubDir}:${process.env.PATH}` },

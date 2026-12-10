@@ -110,6 +110,7 @@ export function writeConfig(config) {
     `tool: ${config.tool}`,
     'tools:',
     ...(config.tools || [config.tool]).map((name) => `  - ${name}`),
+    ...(Number.isInteger(config.level) ? ['# Adoption level 1-8 (bash scripts/sdk level). Missing means 8.', `level: ${config.level}`] : []),
     `owner: ${JSON.stringify(config.owner)}`,
     ...(config.owners?.length ? ['owners:', ...config.owners.map((name) => `  - ${JSON.stringify(name)}`)] : []),
     '# Optional modules (sdk modules lists them). Empty means none.',
