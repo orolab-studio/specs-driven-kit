@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig } from './config.js';
-import { LEGACY_LEVEL, levelOf } from './levels.js';
+import { ALL_LEVELS, levelsOf } from './levels.js';
 import { enabledModules, moduleDoctorLines } from './modules.js';
 import { detectStack, mutationSuggestion } from './stack.js';
 
@@ -109,10 +109,10 @@ export async function runDoctor({
   const out = stdout || process.stdout;
   const err = stderr || process.stderr;
   reportProject(dir, out);
-  // gitleaks and lefthook run in the git hooks, which start at L2.
-  let level = LEGACY_LEVEL;
+  // gitleaks and lefthook run in the git hooks (L2).
+  let levels = ALL_LEVELS;
   try {
-    level = (dir && levelOf(readConfig(dir))) || LEGACY_LEVEL;
+    levels = (dir && levelsOf(readConfig(dir))) || ALL_LEVELS;
   } catch {
     // A broken config is reported by sdk check; doctor checks everything.
   }
@@ -120,7 +120,7 @@ export async function runDoctor({
     ['git', 'git'],
     ['gh', 'gh'],
     ['jq', 'jq'],
-    ...(level >= 2 ? [['gitleaks', 'gitleaks'], ['lefthook', 'lefthook']] : []),
+    ...(levels.includes(2) ? [['gitleaks', 'gitleaks'], ['lefthook', 'lefthook']] : []),
   ];
   const names = Array.isArray(tools) && tools.length ? tools : tool ? [tool] : [];
   for (const name of names) {

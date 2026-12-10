@@ -20,19 +20,19 @@ block() {
   exit "$block_code"
 }
 
-# Adoption level (specs-driven/config.yaml `level:`, 1-8). Missing or invalid: 8, everything on.
-kit_level=""
-level_of_kit() {
-  if [[ -z "$kit_level" ]]; then
-    kit_level="$(sed -n 's/^level:[[:space:]]*//p' "$(repo_root)/specs-driven/config.yaml" 2>/dev/null | head -n 1 | tr -d "\"' \r")"
-    [[ "$kit_level" =~ ^[1-8]$ ]] || kit_level=8
+# Adoption levels (specs-driven/config.yaml `levels: [1, 2, 3]`). Missing or invalid: all eight on.
+kit_levels=""
+level_on() {
+  if [[ -z "$kit_levels" ]]; then
+    kit_levels="$(sed -n 's/^levels:[[:space:]]*//p' "$(repo_root)/specs-driven/config.yaml" 2>/dev/null | head -n 1 | sed 's/[^0-9,]//g')"
+    [[ "$kit_levels" =~ ^[1-8](,[1-8])*$ ]] || kit_levels=1,2,3,4,5,6,7,8
   fi
-  printf '%s' "$kit_level"
+  [[ ",$kit_levels," == *",$1,"* ]]
 }
 
 # L5 (TDD): existing tests are frozen and the tests phase waits for tests-approved.
 tdd_on() {
-  [[ "$(level_of_kit)" -ge 5 ]]
+  level_on 5
 }
 
 trim() {

@@ -8,7 +8,7 @@ for (const entry of MODULES) {
   BOOLEAN_FLAGS.add(`no-${entry.id}`);
 }
 
-const VALUE_FLAGS = new Set(['tool', 'platform', 'level', 'with', 'without', 'decide', ...MODULES.filter((entry) => entry.flag).map((entry) => entry.flag.name), 'areas', 'dir', 'capability', 'module-paths', 'owner', 'files', 'req']);
+const VALUE_FLAGS = new Set(['tool', 'platform', 'levels', 'with', 'without', 'decide', ...MODULES.filter((entry) => entry.flag).map((entry) => entry.flag.name), 'areas', 'dir', 'capability', 'module-paths', 'owner', 'files', 'req']);
 
 const MULTI_FLAGS = new Set(['capability']);
 

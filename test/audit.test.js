@@ -50,7 +50,7 @@ test('audit groups kit files into present, missing, outdated, partial and confli
   assert.equal(fresh.summary.present, 0);
   assert.equal(fresh.summary.outdated, 0);
 
-  sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend', '--level', '8']);
+  sdk(dir, ['setup', '--yes', '--tool', 'claude', '--platform', 'frontend', '--levels', '1,2,3,4,5,6,7,8']);
   const installed = audit(dir);
   assert.equal(installed.summary.missing, 0);
   assert.equal(installed.summary.conflicting, 0);

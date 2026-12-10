@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MARKER } from './constants.js';
+import { levelsOf } from './levels.js';
 import { detectOverlaps } from './overlaps.js';
 import { manifestHash, readCanonical, readManifest, variants } from './prune.js';
 import { applyPlan, planInit } from './scaffold.js';
@@ -47,10 +48,10 @@ export async function auditRepo(dir, planOptions, planned = null) {
     if (verdict) items.push({ path: item.rel, ...verdict });
   }
   const summary = Object.fromEntries(STATUSES.map((status) => [status, items.filter((entry) => entry.status === status).length]));
-  const overlaps = detectOverlaps(dir, config.components || [], config.level);
+  const overlaps = detectOverlaps(dir, config.components || [], levelsOf(config) || undefined);
   const undecided = overlaps.filter((entry) => entry.needsDecision && !entry.decision);
   return {
-    kit: { tools: config.tools, platforms: config.platforms || [], areas: config.areas, level: config.level },
+    kit: { tools: config.tools, platforms: config.platforms || [], areas: config.areas, levels: config.levels },
     summary,
     items,
     overlaps,
@@ -66,7 +67,7 @@ export function outdatedPaths(report) {
 
 export function formatAudit(report) {
   const lines = ['# specs-driven-kit audit', ''];
-  lines.push(`Selection: tools ${report.kit.tools.join(', ')}; platforms ${report.kit.platforms.join(', ') || '(none)'}${report.kit.level ? `; level L${report.kit.level}` : ''}.`);
+  lines.push(`Selection: tools ${report.kit.tools.join(', ')}; platforms ${report.kit.platforms.join(', ') || '(none)'}${report.kit.levels ? `; levels ${report.kit.levels.map((level) => `L${level}`).join(' ')}` : ''}.`);
   lines.push(`Kit files: ${STATUSES.map((status) => `${report.summary[status]} ${status}`).join(', ')}.`, '');
   for (const status of ['outdated', 'partial', 'conflicting', 'missing']) {
     const rows = report.items.filter((entry) => entry.status === status);

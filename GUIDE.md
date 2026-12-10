@@ -14,10 +14,10 @@ AI coding agents work faster than people can review. This kit makes them work fr
 
 The diagram is the main flow: setup, the agent writes a plan, the owner approves (once for the plan, once for the tests), the agent writes tests and then code, checks and review run, and the PR is merged. The steps below add the detail; every file is listed in [Files the kit installs](#files-the-kit-installs).
 
-1. **Setup.** `sdk setup` asks for your tools, platforms, optional modules, and level (L1–L8, see [Levels](#levels)), then writes only the files for that choice. It records file hashes in `specs-driven/manifest.json`, so later runs update unedited kit files and remove files of choices you dropped, but keep anything you edited. It installs git hooks (Lefthook if available, else `.githooks`) and creates the GitHub labels when `gh` is logged in.
+1. **Setup.** `sdk setup` asks for your tools, platforms, optional modules, and levels (L1–L8, see [Levels](#levels)), then writes only the files for that choice. It records file hashes in `specs-driven/manifest.json`, so later runs update unedited kit files and remove files of choices you dropped, but keep anything you edited. It installs git hooks (Lefthook if available, else `.githooks`) and creates the GitHub labels when `gh` is logged in.
 2. **Init, once.** In the agent chat, `/sdk:init` first settles the file overlaps setup found (it explains each one, asks you, and runs `sdk decide`), then fills build/test/lint commands and module paths, tunes the rules and `REVIEW.md`, and writes baseline specs for existing features.
 3. **Plan.** `/sdk:new <id> <goal>` writes a change under `specs-driven/changes/<id>/` and opens a draft PR. The owner adds `plan-approved`.
-4. **Tests, then code.** From L5, `/sdk:code` writes failing tests and stops. The owner adds `tests-approved`, which freezes the tests. `/sdk:code` again implements until they pass. `scripts/guard.sh`, called by every tool's hook, blocks edits outside the plan, edits before approval, edits to existing tests and applied migrations, secret reads, and destructive commands.
+4. **Tests, then code.** With L5, `/sdk:code` writes failing tests and stops. The owner adds `tests-approved`, which freezes the tests. `/sdk:code` again implements until they pass. `scripts/guard.sh`, called by every tool's hook, blocks edits outside the plan, edits before approval, edits to existing tests and applied migrations, secret reads, and destructive commands.
 5. **Gates and PR.** `/sdk:check` runs the gates and the local reviewer and updates the PR. Pre-commit checks secrets, format, lint, and typecheck; pre-push runs tests.
 6. **CI and review.** `ci.yml` runs the same gates plus Semgrep, dependency review, plan checks, diff gates, and the AC-to-test trace. `agent-review.yml` runs the reviewer agent on non-draft PRs (3 automatic runs at most). A code owner approves and merges.
 7. **Archive.** `/sdk:done` merges the change's spec delta into `specs-driven/specs/` and refreshes `specs-driven/feature-map.md`. How your project releases is up to you; the kit adds no release pipeline.
@@ -33,7 +33,7 @@ npx --yes @orolab/specs-driven-kit@latest setup   # pick tools, platforms, modul
 ```
 
 - In CI or a script: `npx --yes @orolab/specs-driven-kit@latest setup --tool claude --platform fullstack --yes`.
-- Setup only asks tools, platforms, modules and level. If your files overlap kit files (your CI, PR template, `CLAUDE.md`, husky, ...), it keeps yours and prints `N file overlaps to settle: run /sdk:init in your agent`; `/sdk:init` asks you about them in chat.
+- Setup only asks tools, platforms, modules and levels. If your files overlap kit files (your CI, PR template, `CLAUDE.md`, husky, ...), it keeps yours and prints `N file overlaps to settle: run /sdk:init in your agent`; `/sdk:init` asks you about them in chat.
 - Re-run the same command to update the kit. Your edits are kept.
 - After setup, `bash scripts/sdk <command>` runs the kit at the version recorded in your repo (`sdk` for short below).
 
@@ -80,27 +80,27 @@ Codex uses `/prompts:sdk-new` and so on (`.codex/prompts/`); Kiro uses `.kiro/pr
 
 ## Levels
 
-Each level adds to the ones above it. Gates and files above your level are not installed and not enforced; `guard.sh` and `ci-gates.sh` read `level:` from `specs-driven/config.yaml`. New installs get L3: the plan is enforced, without the test-first ceremony or agent CI secrets. An install without `level:` (before levels) stays L8, so nothing changes on upgrade.
+Pick any set of L1–L8. A level that is off has no files and no gates; `guard.sh`, `ci-gates.sh` and `notify.sh` read `levels:` from `specs-driven/config.yaml`. New installs get L1–L5. L1 is always on. A level that needs another adds it and says so (L5–L8 need L3). An install without `levels:` (before levels) keeps all eight, so nothing changes on upgrade.
 
-| Level | Adds |
-| --- | --- |
-| L1 Spec | `specs-driven/`, AGENTS.md block, rules, skills, `/sdk` commands, chat-first bug fix, PR template, CODEOWNERS. `sdk check` validates the plan (EARS, risk, flag) |
-| L2 Sandbox | Git hooks: pre-commit secret scan (gitleaks) and format/lint, pre-push tests. `sdk check --prune` |
-| L3 Guard (default) | Agent hooks run `guard.sh`: no source edits before `plan-approved`, ask mode read-only, secret reads, destructive commands. `ci.yml` gates, gitleaks action, ruleset |
-| L4 Worktrees | `worktree-new.sh`, `worktree-prune.sh`, `parallel-batch` skill |
-| L5 Tests (TDD) | Test-first step, `tests-approved` freeze, AC ids required in test names |
-| L6 Mutation and boundaries | `MUTATION_CMD`, `BOUNDARY_CMD`, `lint-config-approved` |
-| L7 Notify | `notify.sh` posts guard blocks and agent stops to Slack |
-| L8 Agent CI | `agent-review.yml`, `agent-ready.yml`, review cap, feature-map drift in CI |
+| Level | Adds | Needs |
+| --- | --- | --- |
+| L1 Spec | `specs-driven/`, AGENTS.md block, rules, skills, `/sdk` commands, chat-first bug fix, PR template, CODEOWNERS. `sdk check` validates the plan. Always on | |
+| L2 Sandbox | Git hooks: pre-commit secret scan (gitleaks) and format/lint, pre-push tests. `sdk check --prune` | |
+| L3 Guard | Agent hooks run `guard.sh`: no source edits before `plan-approved`, ask mode read-only, secret reads, destructive commands. `ci.yml` gates, gitleaks action, ruleset | |
+| L4 Worktrees | `worktree-new.sh`, `worktree-prune.sh`, `parallel-batch` skill | |
+| L5 Tests (TDD) | Test-first step, `tests-approved` freeze, AC ids required in test names | L3 |
+| L6 Mutation and boundaries | `MUTATION_CMD`, `BOUNDARY_CMD`, `lint-config-approved` | L3 |
+| L7 Notify | `notify.sh` posts guard blocks and agent stops to Slack | L3 |
+| L8 Agent CI | `agent-review.yml`, `agent-ready.yml`, review cap, feature-map drift in CI | L3 |
 
 ```bash
-bash scripts/sdk level      # current level and what each one adds
-bash scripts/sdk level 5    # change it; lowering removes unedited files of higher levels, edited ones are kept
+bash scripts/sdk level            # on/off for each level and what it adds
+bash scripts/sdk level add 6,8    # also: remove 4 | set 1,2,3. Removing deletes unedited files, keeps edited ones
 ```
 
 ## Modules and options
 
-Everything you choose is saved in `specs-driven/config.yaml` (`tools`, `level`, `platforms`, `areas`, `components`), so re-running setup keeps it.
+Everything you choose is saved in `specs-driven/config.yaml` (`tools`, `levels`, `platforms`, `areas`, `components`), so re-running setup keeps it.
 
 | Choice | What it adds | Enable | Disable / change |
 | --- | --- | --- | --- |
@@ -109,7 +109,7 @@ Everything you choose is saved in `specs-driven/config.yaml` (`tools`, `level`, 
 | **MCP** (module `mcp`, off by default) | A read-only database MCP server: `.mcp.json` (Claude), `.cursor/mcp.json` (Cursor), `.kiro/settings/mcp.json` (Kiro). Codex uses `codex mcp` | Prompt, `--mcp db`, `--with mcp`, or `sdk add mcp` | `--mcp none`, `--without mcp`, or `sdk remove mcp` |
 | **Devcontainer** (module `devcontainer`, off by default) | `.devcontainer/` with an image and install command for your stack, Claude Code when selected, SSH agent off, and an egress firewall (off until `SDK_FIREWALL=1`) limited to `firewall-allow.txt` | Prompt, `--devcontainer`, `--with devcontainer`, or `sdk add devcontainer` | `--no-devcontainer`, `--without devcontainer`, or `sdk remove devcontainer` |
 
-Other setup flags: `--level 1-8` (skip the level question), `--decide ci=keep-theirs,hooks=keep-both` (opt-in: settle overlaps at setup time instead of in `/sdk:init`), `--owner <login>` (fills owner placeholders), `--module-paths web=apps/web,...`, `--force` (rewrite kit files; your edited skills, `REVIEW.md`, and text outside the kit block stay), `--dry-run`, `--verbose`, `--yes`, `--json`.
+Other setup flags: `--levels 1,2,3` (skip the levels question), `--decide ci=keep-theirs,hooks=keep-both` (opt-in: settle overlaps at setup time instead of in `/sdk:init`), `--owner <login>` (fills owner placeholders), `--module-paths web=apps/web,...`, `--force` (rewrite kit files; your edited skills, `REVIEW.md`, and text outside the kit block stay), `--dry-run`, `--verbose`, `--yes`, `--json`.
 
 ```bash
 # Add the database MCP server, then fill its two placeholders with a read-only URL

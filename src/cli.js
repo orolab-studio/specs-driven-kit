@@ -10,8 +10,8 @@ import { MODULES, MODULE_IDS, applyModuleChange, enabledModules, moduleById, mod
 import { writeFeatureMap } from './feature-map.js';
 import { fillValues } from './fill.js';
 import { createFix, formatFix } from './fix.js';
-import { KeyReader, multiSelect, singleSelect } from './select.js';
-import { DEFAULT_LEVEL, LEVELS, MAX_LEVEL, formatLevels, levelOf, parseLevel } from './levels.js';
+import { KeyReader, multiSelect } from './select.js';
+import { ALL_LEVELS, DEFAULT_LEVELS, LEVELS, closeLevels, dropLevels, formatLevels, levelsOf, parseLevels } from './levels.js';
 import { runDoctor } from './doctor.js';
 import { parseTools } from './layout.js';
 import { openDraft } from './github.js';
@@ -51,13 +51,13 @@ const ALIASES = {
 
 function helpText() {
   return [
-    'npx @orolab/specs-driven-kit@latest [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--level 1-8] [--mcp none|db] [--devcontainer|--no-devcontainer] [--with ids] [--without ids] [--force] [--verbose]',
+    'npx @orolab/specs-driven-kit@latest [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--levels 1,2,3,...] [--mcp none|db] [--devcontainer|--no-devcontainer] [--with ids] [--without ids] [--force] [--verbose]',
     '  Install or update the kit in this project. Files of tools and platforms you did not select are removed when unedited.',
     '  --exact: use exactly the --tool list (drop other tools). --no-prune: keep files of unselected tools and platforms.',
     '  --yes: no questions. --dry-run: print the plan. --json: machine output. --dir <path>: target repo.',
     '  --owner <login>, --module-paths web=apps/web,..., --decide id=choice,... (settle file overlaps now instead of in /sdk:init).',
-    '  --level N: adoption level L1-L8, cumulative (new installs: L3; installs without a level keep L8).',
-    'bash scripts/sdk level [<1-8>]   Show the level and what each level adds, or change it (lowering removes unedited files of higher levels).',
+    '  --levels 1,2,3: adoption levels L1-L8 to install (default L1-L5; L1 is always on; installs without levels keep all eight).',
+    'bash scripts/sdk level [add 6,8 | remove 4 | set 1,2,3]   Show the levels (on/off, what each adds), or change them (removing deletes unedited files).',
     'bash scripts/sdk status   Active change, phase, and the next step.',
     'bash scripts/sdk check [<id>] [--trace] [--prune] [--json]   Check the repo, the plan, and the gates.',
     'bash scripts/sdk doctor [--tool LIST]   Check the tools on this machine.',
@@ -144,22 +144,25 @@ function formatCheck(result) {
   return lines.join('\n');
 }
 
-// Labels a level uses: tests-approved from L5, lint-config-approved from L6, agent labels from L8.
+// Labels a level uses: tests-approved with L5, lint-config-approved with L6, agent labels with L8.
 const LABEL_LEVELS = { 'tests-approved': 5, 'lint-config-approved': 6, 'agent-ready': 8 };
 
-export function labelsFor(tool, level = MAX_LEVEL) {
+export function labelsFor(tool, levels = ALL_LEVELS) {
   const all = [...LABELS, [`${tool}-review`, '5319E7', 'Run an extra agent review']];
-  return all.filter(([name]) => (name === `${tool}-review` ? 8 : LABEL_LEVELS[name] || 1) <= level);
+  return all.filter(([name]) => {
+    const need = name === `${tool}-review` ? 8 : LABEL_LEVELS[name];
+    return !need || levels.includes(need);
+  });
 }
 
-function ensureLabels(dir, tool, stdout, level) {
+function ensureLabels(dir, tool, stdout, levels) {
   if (process.env.SDK_SKIP_GH === '1') return;
   const auth = spawnSync('gh', ['auth', 'status'], { cwd: dir, encoding: 'utf8', timeout: 5000 });
   if (auth.status !== 0) {
     stdout.write('Labels not created. Run gh auth login, then run setup again.\n');
     return;
   }
-  const labels = labelsFor(tool, level);
+  const labels = labelsFor(tool, levels);
   let made = 0;
   for (const [name, color, description] of labels) {
     const result = spawnSync('gh', ['label', 'create', name, '--color', color, '--description', description, '--force'], {
@@ -256,13 +259,13 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     throw new UsageError(error.message);
   }
   let components = change.given ? applyModuleChange(enabledModules(config), change) : null;
-  let level = null;
-  if (flags.level !== undefined) {
-    level = parseLevel(flags.level);
-    if (!level) throw new UsageError(`Invalid --level ${flags.level}. Use 1-${MAX_LEVEL}.\nList: bash scripts/sdk level`);
+  let levels = null;
+  if (flags.levels !== undefined) {
+    levels = parseLevels(flags.levels);
+    if (!levels) throw new UsageError(`Invalid --levels ${flags.levels}. Use numbers 1-8, for example 1,2,3.\nList: bash scripts/sdk level`);
   }
-  // Saved level; an install without one predates levels and keeps everything (L8). New installs: L3.
-  const defaultLevel = levelOf(config) || DEFAULT_LEVEL;
+  // Saved levels; an install without any predates levels and keeps all eight. New installs: L1-L5.
+  const defaultLevels = levelsOf(config) || DEFAULT_LEVELS;
   const defaultTools = savedTools.length ? savedTools : detectedTools.length ? detectedTools : ['claude'];
   const defaultPlatforms = config?.platforms?.length
     ? config.platforms
@@ -272,7 +275,7 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
   // On a terminal, ask whatever the flags did not answer. The modules question is asked even
   // when --tool and --platform are given (saved modules are preselected); only a module flag
   // (--mcp, --devcontainer, --with, --without, --no-<id>) or --yes/--json skips it.
-  const interactive = isTTY && !flags.yes && !flags.json && (!tools || (!platforms && !flags.areas) || !components || !level);
+  const interactive = isTTY && !flags.yes && !flags.json && (!tools || (!platforms && !flags.areas) || !components || !levels);
   const askedTools = interactive && !tools;
   if (interactive) {
     stdout.write(`specs-driven-kit ${kitVersion()} setup\n`);
@@ -312,21 +315,24 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
         });
         if (!components) return abort(stderr);
       }
-      if (!level) {
-        level = await singleSelect({
-          title: 'Level (each adds to the ones above)',
-          options: LEVELS.map((entry) => ({ value: entry.level, label: `L${entry.level} ${entry.name}: ${entry.adds}` })),
-          selected: defaultLevel,
+      if (!levels) {
+        levels = await multiSelect({
+          title: 'Levels (L1 is always on)',
+          options: LEVELS.map((entry) => ({ value: entry.level, label: `L${entry.level} ${entry.name}${entry.needs.length ? ` (needs ${entry.needs.map((need) => `L${need}`).join(', ')})` : ''}` })),
+          selected: defaultLevels,
           keys,
           output: stdout,
         });
-        if (!level) return abort(stderr);
+        if (!levels) return abort(stderr);
       }
     } finally {
       keys.close();
     }
   }
-  level = level || defaultLevel;
+  // L1 is core and some levels need another: add them and say so on one line.
+  const closed = closeLevels(levels || defaultLevels);
+  levels = closed.levels;
+  const levelLine = `Levels: ${levels.map((level) => `L${level}`).join(' ')}${closed.notes.length ? `. ${closed.notes.join('; ')}` : ''}`;
   const exactTools = askedTools || Boolean(flags.exact);
   tools = tools || defaultTools;
   const areas = flags.areas && !platforms ? parseAreas(flags.areas) : areasFor(platforms || defaultPlatforms);
@@ -345,14 +351,14 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     owner: flags.owner || detectOwner(dir),
     force: Boolean(flags.force),
     components: components || enabledModules(config),
-    level,
+    levels,
   };
   // Opt-in: settle overlaps at setup time (CI, scripts). Otherwise setup never asks; /sdk:init does.
   if (flags.decide && !dryRun) {
     const pairs = String(flags.decide).split(',').map((pair) => pair.trim()).filter(Boolean);
     let decisions;
     try {
-      decisions = decide(dir, pairs, planOptions.components, level);
+      decisions = decide(dir, pairs, planOptions.components, levels);
     } catch (error) {
       throw new UsageError(error.message);
     }
@@ -378,7 +384,7 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
             exactTools: true,
             areas: Object.keys(AREAS),
             components: MODULE_IDS,
-            level: MAX_LEVEL,
+            levels: ALL_LEVELS,
             platforms: planned.platforms || [],
             modules: planned.modules,
             owner: planned.owner,
@@ -392,21 +398,21 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     fillDevcontainerPlaceholders(dir, detectDevcontainer(dir, { platforms: planned.platforms || platformsFromAreas(areas), tools: planned.tools }));
     recordManifest(dir, plan);
   }
-  const hookChoice = effectiveChoice(dir, 'hooks', planOptions.components, level);
-  const hookNote = level < 2
-    ? 'Git hooks: none at L1 (L2 adds them: bash scripts/sdk level 2).'
+  const hookChoice = effectiveChoice(dir, 'hooks', planOptions.components, levels);
+  const hookNote = !levels.includes(2)
+    ? 'Git hooks: none (L2 is off; add: bash scripts/sdk level add 2).'
     : hookChoice?.choice === 'keep-theirs'
     ? hookChoice.pending
       ? 'Git hooks: left yours alone (hooks decision pending; /sdk:init asks).'
       : 'Git hooks: yours are canonical (hooks=keep-theirs). Call scripts/pre-commit.sh and scripts/ci-gates.sh test from them.'
     : installGitHooks(dir, { dryRun });
-  const pending = pendingOverlaps(dir, planOptions.components, level);
+  const pending = pendingOverlaps(dir, planOptions.components, levels);
   if (!dryRun) writePending(dir, pending);
   if (flags.json) {
-    emit(stdout, flags, { ok: true, tool, level, hint, hooks: hookNote, results, pending: pending.map((entry) => entry.id) }, '');
+    emit(stdout, flags, { ok: true, tool, levels, notes: closed.notes, hint, hooks: hookNote, results, pending: pending.map((entry) => entry.id) }, '');
     return 0;
   }
-  stdout.write(`${summarize(results, Boolean(flags.verbose))}\nLevel: L${level} (${LEVELS[level - 1].name}). Change: bash scripts/sdk level\n${hookNote}\n`);
+  stdout.write(`${summarize(results, Boolean(flags.verbose))}\n${levelLine}. Change: bash scripts/sdk level\n${hookNote}\n`);
   if (pending.length) {
     stdout.write(`${pending.length} file overlap${pending.length === 1 ? '' : 's'} to settle (${pending.map((entry) => entry.id).join(', ')}): run /sdk:init in your agent. Nothing of yours was overwritten.\n`);
   }
@@ -417,7 +423,7 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     const linked = linkCodexPrompts(dir);
     if (linked.length) stdout.write(`Linked Codex prompts into ~/.codex/prompts: ${linked.join(', ')}\n`);
   }
-  ensureLabels(dir, selected[0], stdout, level);
+  ensureLabels(dir, selected[0], stdout, levels);
   stdout.write('Next: in the agent chat, type /sdk:init\n');
   return 0;
 }
@@ -487,15 +493,25 @@ export async function main(argv, io = {}) {
 
     if (normalized === 'level') {
       const config = readConfig(dir);
+      const current = levelsOf(config);
       if (!id) {
-        const current = levelOf(config);
-        emit(stdout, flags, { ok: true, level: current, levels: LEVELS }, formatLevels(current));
+        emit(stdout, flags, { ok: true, on: current, levels: LEVELS }, formatLevels(current));
         return 0;
       }
+      if (!['add', 'remove', 'set'].includes(id)) throw new UsageError('usage: sdk level [add <levels> | remove <levels> | set <levels>], for example: sdk level add 6,8');
+      const given = parseLevels(rest[1]);
+      if (!given) throw new UsageError(`Give levels 1-8, for example: sdk level ${id} 6,8`);
       if (!config) throw new UsageError('No specs-driven/config.yaml. Run setup first.');
-      if (!parseLevel(id)) throw new UsageError(`Invalid level ${id}. Use 1-${MAX_LEVEL}.\nList: bash scripts/sdk level`);
-      // Same path as setup with the saved selection and the new level. Lowering keeps edited files.
-      return await setup({ flags: { ...flags, yes: true, level: id }, dir, stdout, stderr, isTTY: false, stdin: io.stdin || stdin });
+      let next = given;
+      if (id === 'add') next = [...current, ...given];
+      if (id === 'remove') {
+        if (given.includes(1)) throw new UsageError('L1 is the core and stays on.');
+        const dropped = dropLevels(current, given);
+        next = dropped.levels;
+        if (dropped.extra.length) stdout.write(`${dropped.extra.map((level) => `L${level}`).join(', ')} also removed: they need ${given.filter((level) => LEVELS.some((entry) => entry.needs.includes(level))).map((level) => `L${level}`).join(', ')}\n`);
+      }
+      // Same path as setup with the saved selection and the new levels. Removing keeps edited files.
+      return await setup({ flags: { ...flags, yes: true, levels: next.join(',') }, dir, stdout, stderr, isTTY: false, stdin: io.stdin || stdin });
     }
 
     if (normalized === 'modules') {
@@ -518,7 +534,7 @@ export async function main(argv, io = {}) {
         exactAreas: true,
         owner: config?.owner || '<OWNER>',
         components: applyModuleChange(enabledModules(config), moduleFlags(flags)),
-        level: parseLevel(flags.level) || levelOf(config) || DEFAULT_LEVEL,
+        levels: (flags.levels && parseLevels(flags.levels)) || levelsOf(config) || DEFAULT_LEVELS,
       });
       if (flags.json) stdout.write(`${JSON.stringify(report, null, 2)}\n`);
       else stdout.write(formatAudit(report));
@@ -614,7 +630,7 @@ export async function main(argv, io = {}) {
       const result = evaluate(dir);
       const lines = [formatCheck(result)];
       // AC ids in test names are a TDD gate (L5).
-      const traceOn = Boolean(flags.trace) && (levelOf(readConfig(dir)) || MAX_LEVEL) >= 5;
+      const traceOn = Boolean(flags.trace) && (levelsOf(readConfig(dir)) || ALL_LEVELS).includes(5);
       let ok = result.ok;
       if (fs.existsSync(path.join(dir, 'specs-driven', 'config.yaml'))) {
         const payload = id
@@ -656,7 +672,7 @@ export async function main(argv, io = {}) {
     }
 
     if (normalized === 'validate') {
-      const trace = Boolean(flags.trace) && (levelOf(readConfig(dir)) || MAX_LEVEL) >= 5;
+      const trace = Boolean(flags.trace) && (levelsOf(readConfig(dir)) || ALL_LEVELS).includes(5);
       const payload = id
         ? { ok: true, results: [validateChange(dir, id, { trace })], specErrors: [] }
         : validateWorkspace(dir, { trace });

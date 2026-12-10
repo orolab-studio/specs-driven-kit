@@ -77,9 +77,10 @@ test('install screen: tool, platform and optional-module selects on a TTY, detec
   assert.match(out, /\? Optional modules \(none by default\)/);
   assert.match(out, /◯ MCP: read-only database server/);
   assert.match(out, /✔ Optional modules \(none by default\): none/);
-  assert.match(out, /\? Level/);
-  assert.match(out, /❯ ● L3 Guard/, 'new installs default to L3');
-  assert.match(out, /✔ Level \(each adds to the ones above\): L3 Guard/);
+  assert.match(out, /\? Levels \(L1 is always on\)/);
+  assert.match(out, /◉ L5 Tests \(TDD\) \(needs L3\)/, 'new installs default to L1-L5');
+  assert.match(out, /◯ L6 Mutation and boundaries/);
+  assert.match(out, /✔ Levels \(L1 is always on\): L1 Spec, L2 Sandbox, L3 Guard, L4 Worktrees, L5 Tests \(TDD\)/);
   assert.equal(fs.existsSync(path.join(dir, '.cursor/mcp.json')), false);
   assert.equal(fs.existsSync(path.join(dir, '.devcontainer')), false);
   assert.match(out, /Next: in the agent chat, type \/sdk:init/);
@@ -91,10 +92,11 @@ test('install screen: tool, platform and optional-module selects on a TTY, detec
 
 test('re-run on a TTY asks the modules question again with the saved modules preselected', { skip: !hasScript }, async () => {
   const dir = tmp();
-  assert.equal(run(['--tool', 'claude', '--platform', 'frontend', '--devcontainer', '--level', '5', '--dir', dir]).status, 0);
+  assert.equal(run(['--tool', 'claude', '--platform', 'frontend', '--devcontainer', '--levels', '1,3,6,8', '--dir', dir]).status, 0);
   const { out } = await pty(dir, ['\r', '\r', '\r', '\r']);
-  assert.match(out, /❯ ● L5 Tests \(TDD\)/, 'saved level preselected');
-  assert.match(out, /Level: L5/);
+  assert.match(out, /◉ L6 Mutation and boundaries/, 'saved selection preselected');
+  assert.match(out, /◯ L5 Tests/);
+  assert.match(out, /Levels: L1 L3 L6 L8/);
   assert.match(out, /specs-driven-kit \d+\.\d+\.\d+ setup/);
   assert.match(out, /\? Optional modules \(none by default\)/);
   assert.match(out, /◯ MCP: read-only database server/);
@@ -110,7 +112,7 @@ test('--tool and --platform on a TTY still ask the modules question', { skip: !h
   assert.match(out, /\? Optional modules \(none by default\)/);
   assert.match(out, /◯ Devcontainer/);
   assert.match(out, /Next: in the agent chat/);
-  const flagged = await pty(tmp(), [], ['--tool', 'claude', '--platform', 'frontend', '--mcp', 'db', '--level', '3']);
+  const flagged = await pty(tmp(), [], ['--tool', 'claude', '--platform', 'frontend', '--mcp', 'db', '--levels', '1,3']);
   assert.doesNotMatch(flagged.out, /\? Optional modules/, 'a module flag answers the question');
 });
 

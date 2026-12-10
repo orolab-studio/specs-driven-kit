@@ -2,9 +2,9 @@
 
 Owner: `<OWNER>`. The README covers install, commands, the task flow, and labels. This file is the technical detail.
 
-## Level
+## Levels
 
-`level:` in `specs-driven/config.yaml` (1-8, cumulative; missing means 8). Gates above it are not installed and not enforced. `bash scripts/sdk level` lists what each level adds; `bash scripts/sdk level <N>` changes it.
+`levels: [1, 2, 3, 4, 5]` in `specs-driven/config.yaml` (missing means all eight). A level that is off has no files and no gates. `bash scripts/sdk level` lists them; `bash scripts/sdk level add 6,8`, `remove 4`, `set 1,2,3` change them. L5–L8 need L3.
 
 ## Plan
 
