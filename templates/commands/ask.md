@@ -1,6 +1,7 @@
 ---
 description: Read-only thinking partner. No file edits.
-allowed-tools: Read, Grep, Glob, Bash(git status:*), Bash(git diff:*), Bash(git log:*)
+argument-hint: "[question]"
+allowed-tools: Read Grep Glob Bash(git status *) Bash(git diff *) Bash(git log *)
 ---
 <!-- specs-driven-kit:managed -->
 

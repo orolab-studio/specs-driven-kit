@@ -2,9 +2,12 @@
 # Post one line to a Slack incoming webhook when SLACK_WEBHOOK_URL is set.
 set -euo pipefail
 
-# Notifications are L7: silent when `levels:` in specs-driven/config.yaml leaves 7 out.
+# Notifications are L7 (Parallel): silent when `levels:` (schema level-up-2) leaves 7 out.
 root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-levels="$(sed -n 's/^levels:[[:space:]]*//p' "$root/specs-driven/config.yaml" 2>/dev/null | head -n 1 | sed 's/[^0-9,]//g' || true)"
+levels=""
+if grep -q '^schema:[[:space:]]*level-up-2' "$root/specs-driven/config.yaml" 2>/dev/null; then
+  levels="$(sed -n 's/^levels:[[:space:]]*//p' "$root/specs-driven/config.yaml" 2>/dev/null | head -n 1 | sed 's/[^0-9,]//g' || true)"
+fi
 if [[ "$levels" =~ ^[1-8](,[1-8])*$ && ",$levels," != *",7,"* ]]; then
   exit 0
 fi

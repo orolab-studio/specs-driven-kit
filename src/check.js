@@ -32,24 +32,24 @@ function item(id, ok, rel, detail) {
 
 // Checks that belong to levels (src/levels.js): any one of them on keeps the check; otherwise n/a.
 const CHECK_LEVELS = {
-  guard: [2, 3],
-  'guard-tests': [2, 3],
-  gitleaks: [2, 3],
-  'ci-gates': [2, 3],
-  'pre-commit': [2],
-  'git-hooks': [2],
-  ci: [3],
-  ruleset: [3],
-  'ruleset-api': [3],
-  hooks: [3],
-  notify: [3],
+  guard: [2],
+  'guard-tests': [6],
+  gitleaks: [5],
+  'ci-gates': [3],
+  'pre-commit': [5],
+  'git-hooks': [5],
+  ci: [5],
+  ruleset: [5],
+  'ruleset-api': [5],
+  hooks: [2],
+  notify: [7],
   'worktree-new': [4],
   'worktree-prune': [4],
-  'skill:parallel-batch': [4],
+  'skill:parallel-batch': [7],
   mutation: [6],
-  boundary: [6],
+  boundary: [8],
   'agent-ready': [8],
-  'agent-review': [8],
+  'agent-review': [5],
   'agent-prompt': [8],
   'feature-map-drift': [8],
 };
@@ -75,6 +75,7 @@ function lefthookWired(text) {
 
 function hookLayerOk(dir) {
   const lefthook = read(dir, 'lefthook.yml');
+  if (/^\s*-?\s*scripts\/lefthook-sdk\.yml/m.test(lefthook) || /extends:.*scripts\/lefthook-sdk\.yml/.test(lefthook)) return lefthookWired(read(dir, 'scripts/lefthook-sdk.yml'));
   if (lefthook.trim()) return lefthookWired(lefthook);
   const pre = read(dir, path.join('.githooks', 'pre-commit'));
   const push = read(dir, path.join('.githooks', 'pre-push'));
@@ -265,7 +266,7 @@ export function evaluate(dir) {
         agent.includes('git status') &&
         agent.includes('scripts/guard.sh') &&
         agent.includes('--permission-mode default') &&
-        !agent.includes('Bash(git:*)')));
+        !agent.includes('Bash(git:*)') && !agent.includes('Bash(git *)')));
   items.push(item('agent-ready', agentReadyOk, '.github/workflows/agent-ready.yml'));
   const review = read(dir, '.github/workflows/agent-review.yml');
   const reviewCommon =
@@ -297,7 +298,7 @@ export function evaluate(dir) {
   items.push(item('agent-prompt', read(dir, `${WORKSPACE}/agent-prompt.md`).includes('DATA'), `${WORKSPACE}/agent-prompt.md`));
   const ownOwners = theirs(canonical, 'codeowners');
   const codeowners = read(dir, ownOwners || path.join('.github', 'CODEOWNERS'));
-  items.push(item('codeowners', codeowners.includes('specs-driven/config.yaml') && Boolean(ownOwners || codeowners.includes('.github/workflows/')), ownOwners || '.github/CODEOWNERS', ownOwners ? 'yours (keep-theirs)' : ''));
+  items.push(item('codeowners', codeowners.includes('specs-driven/config.yaml') && Boolean(ownOwners || codeowners.includes('.github/workflows/') || /^\/\.github\/ /m.test(codeowners)), ownOwners || '.github/CODEOWNERS', ownOwners ? 'yours (keep-theirs)' : ''));
   const ruleset = read(dir, `${WORKSPACE}/ruleset.json`);
   items.push(
     item(

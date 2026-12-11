@@ -77,12 +77,11 @@ test('install screen: tool, platform and optional-module selects on a TTY, detec
   assert.match(out, /\? Optional modules \(none by default\)/);
   assert.match(out, /◯ MCP: read-only database server/);
   assert.match(out, /✔ Optional modules \(none by default\): none/);
-  assert.match(out, /\? Levels \(L1 is always on\)/);
-  assert.match(out, /◉ L5 Tests \(TDD\) \(needs L3\)/, 'new installs default to L1-L5');
-  assert.match(out, /◯ L6 Mutation and boundaries/);
-  assert.match(out, /✔ Levels \(L1 is always on\): L1 Spec, L2 Sandbox, L3 Guard, L4 Worktrees, L5 Tests \(TDD\)/);
-  assert.equal(fs.existsSync(path.join(dir, '.cursor/mcp.json')), false);
-  assert.equal(fs.existsSync(path.join(dir, '.devcontainer')), false);
+  assert.match(out, /\? Level-Up levels \(cumulative/);
+  assert.match(out, /◉ L5 Enforcement/, 'new installs default to L1-L5');
+  assert.match(out, /◯ L6 Spec-Driven \+ TDD/);
+  assert.match(out, /Levels: L1 L2 L3 L4 L5\./);
+  assert.equal(fs.existsSync(path.join(dir, '.cursor/mcp.json')), true, 'L2 brings the MCP config');
   assert.match(out, /Next: in the agent chat, type \/sdk:init/);
   const config = fs.readFileSync(path.join(dir, 'specs-driven/config.yaml'), 'utf8');
   assert.match(config, /tool: cursor/);
@@ -92,17 +91,14 @@ test('install screen: tool, platform and optional-module selects on a TTY, detec
 
 test('re-run on a TTY asks the modules question again with the saved modules preselected', { skip: !hasScript }, async () => {
   const dir = tmp();
-  assert.equal(run(['--tool', 'claude', '--platform', 'frontend', '--devcontainer', '--levels', '1,3,6,8', '--dir', dir]).status, 0);
+  assert.equal(run(['--tool', 'claude', '--platform', 'frontend', '--mcp', 'db', '--levels', '1,2,3,4,5,6', '--dir', dir]).status, 0);
   const { out } = await pty(dir, ['\r', '\r', '\r', '\r']);
-  assert.match(out, /◉ L6 Mutation and boundaries/, 'saved selection preselected');
-  assert.match(out, /◯ L5 Tests/);
-  assert.match(out, /Levels: L1 L3 L6 L8/);
+  assert.match(out, /◉ L6 Spec-Driven \+ TDD/, 'saved selection preselected');
+  assert.match(out, /◯ L7 Parallel/);
+  assert.match(out, /Levels: L1 L2 L3 L4 L5 L6\./);
   assert.match(out, /specs-driven-kit \d+\.\d+\.\d+ setup/);
-  assert.match(out, /\? Optional modules \(none by default\)/);
-  assert.match(out, /◯ MCP: read-only database server/);
-  assert.match(out, /◉ Devcontainer/);
-  assert.match(out, /✔ Optional modules \(none by default\): Devcontainer/);
-  assert.match(fs.readFileSync(path.join(dir, 'specs-driven/config.yaml'), 'utf8'), /components:\n {2}- devcontainer/);
+  assert.match(out, /◉ MCP: read-only database server/);
+  assert.match(fs.readFileSync(path.join(dir, 'specs-driven/config.yaml'), 'utf8'), /components:\n {2}- mcp-db/);
 });
 
 test('--tool and --platform on a TTY still ask the modules question', { skip: !hasScript }, async () => {
@@ -110,9 +106,9 @@ test('--tool and --platform on a TTY still ask the modules question', { skip: !h
   const { out } = await pty(dir, ['\r', '\r'], ['--tool', 'claude', '--platform', 'frontend']);
   assert.doesNotMatch(out, /\? Tool|\? Platform/);
   assert.match(out, /\? Optional modules \(none by default\)/);
-  assert.match(out, /◯ Devcontainer/);
+  assert.match(out, /◯ MCP: read-only database server/);
   assert.match(out, /Next: in the agent chat/);
-  const flagged = await pty(tmp(), [], ['--tool', 'claude', '--platform', 'frontend', '--mcp', 'db', '--levels', '1,3']);
+  const flagged = await pty(tmp(), [], ['--tool', 'claude', '--platform', 'frontend', '--mcp', 'db', '--levels', '1,2,3']);
   assert.doesNotMatch(flagged.out, /\? Optional modules/, 'a module flag answers the question');
 });
 

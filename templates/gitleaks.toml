@@ -2,3 +2,8 @@ title = "specs-driven-kit"
 
 [extend]
 useDefault = true
+
+# specs-driven/manifest.json holds sha256 hashes of kit files; the generic rule reads them as API keys.
+[allowlist]
+description = "specs-driven-kit file hashes"
+paths = ['''(^|/)specs-driven/manifest\.json$''']

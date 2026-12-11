@@ -8,17 +8,59 @@
       "Read(./**/.env)",
       "Read(./**/.env.local)",
       "Read(./secrets/**)",
-      "Read(./**/secrets/**)"
-    ]
+      "Read(./**/secrets/**)",
+      "Bash(gh pr merge *)"
+    ],
+    "ask": [
+      "Bash(git push *)"
+    ],
+    "disableBypassPermissionsMode": "disable"
+  },
+  "sandbox": {
+    "enabled": true,
+    "filesystem": {
+      "denyRead": [
+        "./.env",
+        "./.env.*",
+        "./**/.env",
+        "./**/.env.*",
+        "./secrets",
+        "./**/secrets"
+      ],
+      "denyWrite": [
+        "./scripts",
+        "./.claude/settings.json",
+        "./.github",
+        "./lefthook.yml",
+        "./.gitleaks.toml",
+        "./specs-driven/config.yaml"
+      ]
+    },
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "*.github.com",
+        "*.githubusercontent.com",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "proxy.golang.org",
+        "crates.io",
+        "static.crates.io",
+        "repo.maven.apache.org",
+        "rubygems.org",
+        "packagist.org"
+      ]
+    }
   },
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Edit|Write|MultiEdit|Read",
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob",
         "hooks": [
           {
             "type": "command",
-            "command": "bash scripts/guard.sh claude"
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/scripts/guard.sh\" claude"
           }
         ]
       }
@@ -28,7 +70,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash scripts/notify.sh agent-stop"
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/scripts/notify.sh\" agent-stop"
           }
         ]
       }

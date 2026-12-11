@@ -84,7 +84,7 @@ jobs:
             --max-turns 20
             --max-budget-usd 5
             --permission-mode default
-            --allowedTools "Read,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
+            --allowedTools "Read,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment *),Bash(gh pr diff *),Bash(gh pr view *)"
             --disallowedTools "Write,Edit,MultiEdit"
       - name: record automatic run
         if: steps.gate.outputs.run == 'true' && steps.gate.outputs.mode == 'auto'
@@ -127,5 +127,5 @@ jobs:
             --max-turns 20
             --max-budget-usd 5
             --permission-mode default
-            --allowedTools "Read,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
+            --allowedTools "Read,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment *),Bash(gh pr diff *),Bash(gh pr view *)"
             --disallowedTools "Write,Edit,MultiEdit"

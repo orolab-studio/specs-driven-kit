@@ -4,6 +4,7 @@ import { MARKER, WORKSPACE } from './constants.js';
 import { readConfig } from './config.js';
 import { readCanonical } from './prune.js';
 import { ALL_LEVELS, levelsOf } from './levels.js';
+import { activeModules } from './modules.js';
 
 // Things the repo may already have that do the same job as a kit file.
 // Detection is by path and a few cheap content checks. Semantics are left to the agent.
@@ -113,7 +114,7 @@ function overlapList(dir, decided) {
   if (ci.length) {
     add({
       id: 'ci',
-      levels: [3],
+      levels: [5],
       purpose: 'CI workflow (tests, lint, build)',
       kit: '.github/workflows/ci.yml',
       existing: ci,
@@ -129,11 +130,11 @@ function overlapList(dir, decided) {
   const pkg = packageJson(dir);
   if (pkg['simple-git-hooks']) hooks.push('package.json#simple-git-hooks');
   if (pkg['lint-staged'] || isFile(dir, '.lintstagedrc') || isFile(dir, '.lintstagedrc.json')) hooks.push('lint-staged config');
-  if (isFile(dir, 'lefthook.yml') && !/scripts\/pre-commit\.sh/.test(read(dir, 'lefthook.yml'))) hooks.push('lefthook.yml');
+  // Your own lefthook.yml is no overlap: setup keeps it and adds `extends: scripts/lefthook-sdk.yml`.
   if (hooks.length) {
     add({
       id: 'hooks',
-      levels: [2],
+      levels: [5],
       purpose: 'Git hooks (pre-commit / pre-push)',
       kit: '.githooks/ and lefthook.yml',
       existing: hooks,
@@ -211,8 +212,8 @@ function overlapList(dir, decided) {
 // level only when that level is on (the kit adds no rival file otherwise).
 export function detectOverlaps(dir, components, levels) {
   const config = components && levels ? null : readConfig(dir);
-  const on = components || config?.components || [];
   const enabledLevels = levels || levelsOf(config) || ALL_LEVELS;
+  const on = activeModules(components || config?.components || [], enabledLevels);
   const decided = readCanonical(dir);
   return overlapList(dir, decided)
     .filter((entry) => (!entry.module || on.includes(entry.module)) && (!entry.levels || entry.levels.some((level) => enabledLevels.includes(level)))).map((entry) => ({ ...entry, decision: decided[entry.id]?.choice || '' }));

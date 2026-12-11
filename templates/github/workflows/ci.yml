@@ -16,12 +16,17 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      CI_LANE: ${{ (startsWith(github.head_ref, 'hotfix/') || contains(join(github.event.pull_request.labels.*.name, ','), 'hotfix')) && 'hotfix' || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+      # Hotfix lane first: only the exact `hotfix` label added by an owner sets CI_LANE=hotfix.
+      - name: lane
+        env:
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-gates.sh lane
       - name: fetch base
         if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
         env:
@@ -62,6 +67,7 @@ jobs:
           BEFORE_SHA: ${{ github.event.before }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login || '' }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci-gates.sh diff
       - name: mutation

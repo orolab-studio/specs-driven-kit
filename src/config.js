@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { WORKSPACE } from './constants.js';
+import { LEVEL_SCHEMA, closeLevels, migrateLevels } from './levels.js';
 
 export function configPath(dir) {
   return path.join(dir, WORKSPACE, 'config.yaml');
@@ -49,9 +50,9 @@ export function parseConfig(text) {
       section = 'modules';
       continue;
     }
-    if (raw.trim() === 'review:') {
-      section = 'review';
-      config.review = {};
+    if (raw.trim() === 'review:' || raw.trim() === 'limits:') {
+      section = raw.trim().slice(0, -1);
+      config[section] = {};
       continue;
     }
     if (section === 'areas' && raw.trim().startsWith('- ')) {
@@ -79,11 +80,11 @@ export function parseConfig(text) {
       if (match) config.modules[match[1]] = unquote(match[2]);
       continue;
     }
-    if (section === 'review' && raw.startsWith('  ') && !raw.trim().startsWith('- ')) {
-      const match = raw.trim().match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+    if ((section === 'review' || section === 'limits') && raw.startsWith('  ') && !raw.trim().startsWith('- ')) {
+      const match = raw.trim().match(/^([A-Za-z0-9_-]+):\s*([^#]*)/);
       if (match) {
         const value = unquote(match[2]);
-        config.review[match[1]] = /^[0-9]+$/.test(value) ? Number(value) : value;
+        config[section][match[1]] = /^[0-9]+$/.test(value) ? Number(value) : value;
       }
       continue;
     }
@@ -95,10 +96,60 @@ export function parseConfig(text) {
     if (key === 'levels') value = value.replace(/[[\]]/g, '').split(',').map((part) => Number(part.trim())).filter((part) => Number.isInteger(part));
     config[key] = value;
   }
+  return migrateConfig(config);
+}
+
+// Configs written before the Level-Up numbering (0.8.0 and earlier) are migrated on read:
+// levels are renumbered (see migrateLevels) and the old optional devcontainer/mcp modules,
+// now part of L2, add L2. A config without `levels:` keeps all eight, as before.
+function migrateConfig(config) {
+  if (config.schema === LEVEL_SCHEMA) return config;
+  const had = Array.isArray(config.components) ? config.components : [];
+  if (Array.isArray(config.levels) && config.levels.length) {
+    const sandbox = had.includes('devcontainer') || had.includes('mcp');
+    config.levels = migrateLevels(config.levels);
+    if (sandbox && !config.levels.includes(2)) config.levels = closeLevels([...config.levels, 2]).levels;
+  }
+  // The old mcp module was the read-only database server: it is the mcp-db module now.
+  if (had.includes('mcp')) config.components = [...new Set([...had.filter((id) => id !== 'mcp' && id !== 'devcontainer'), 'mcp-db'])];
+  else if (had.length) config.components = had.filter((id) => id !== 'devcontainer');
+  config.migratedFrom = config.schema || 'level-up';
+  config.schema = LEVEL_SCHEMA;
   return config;
 }
 
-const CONFIG_RESERVED = new Set(['schema', 'tool', 'tools', 'components', 'platforms', 'owner', 'owners', 'areas', 'modules', 'levels', 'review']);
+// [estimate] values of the Level-Up spec. Teams tune them in `limits:`.
+export const LIMITS = {
+  rules: 3,
+  skills: 3,
+  planLines: 70,
+  sessions: 3,
+  preCommitSeconds: 30,
+  hotfixFollowupDays: 1,
+  maxCriteria: 7,
+  mutationMin: 70,
+  maxAgentPrs: 5,
+};
+
+const LIMIT_NOTES = {
+  rules: 'L1 scoped rules for the busiest areas',
+  skills: 'L1 skills for the most repeated tasks',
+  planLines: 'L3 plan fits one screen (proposal + design, non-empty lines)',
+  sessions: 'L4/L7 task worktrees (sessions) per dev',
+  preCommitSeconds: 'L5 pre-commit budget',
+  hotfixFollowupDays: 'L5 hotfix follow-up PR',
+  maxCriteria: 'L6 acceptance criteria per requirement before a split',
+  mutationMin: 'L6 mutation score floor (%)',
+  maxAgentPrs: 'L8 open agent PRs',
+};
+
+export function limitsOf(config) {
+  const out = { ...LIMITS };
+  for (const [key, value] of Object.entries(config?.limits || {})) if (key in LIMITS && Number.isInteger(value) && value > 0) out[key] = value;
+  return out;
+}
+
+const CONFIG_RESERVED = new Set(['schema', 'tool', 'tools', 'components', 'platforms', 'owner', 'owners', 'areas', 'modules', 'levels', 'review', 'limits', 'migratedFrom']);
 
 export function writeConfig(config) {
   const extras = Object.entries(config).filter(
@@ -106,14 +157,14 @@ export function writeConfig(config) {
   );
   const maxAutoRuns = Number.isInteger(config.review?.maxAutoRuns) ? config.review.maxAutoRuns : 3;
   const lines = [
-    'schema: level-up',
+    `schema: ${LEVEL_SCHEMA}`,
     `tool: ${config.tool}`,
     'tools:',
     ...(config.tools || [config.tool]).map((name) => `  - ${name}`),
-    ...(config.levels?.length ? ['# Adoption levels 1-8 (bash scripts/sdk level). Missing means all.', `levels: [${config.levels.join(', ')}]`] : []),
+    ...(config.levels?.length ? ['# Level-Up levels 1-8, cumulative (bash scripts/sdk level). Missing means all.', `levels: [${config.levels.join(', ')}]`] : []),
     `owner: ${JSON.stringify(config.owner)}`,
     ...(config.owners?.length ? ['owners:', ...config.owners.map((name) => `  - ${JSON.stringify(name)}`)] : []),
-    '# Optional modules (sdk modules lists them). Empty means none.',
+    '# Optional modules (bash scripts/sdk modules). Empty means none.',
     'components:',
     ...(config.components || []).map((name) => `  - ${name}`),
     ...(config.platforms?.length ? ['platforms:', ...config.platforms.map((name) => `  - ${name}`)] : []),
@@ -123,6 +174,9 @@ export function writeConfig(config) {
     ...Object.entries(config.modules || {}).map(([key, value]) => `  ${key}: ${JSON.stringify(value)}`),
     'review:',
     `  maxAutoRuns: ${maxAutoRuns}`,
+    '# [estimate] values from the Level-Up spec. Tune them for your team.',
+    'limits:',
+    ...Object.entries(limitsOf(config)).map(([key, value]) => `  ${key}: ${value} # ${LIMIT_NOTES[key]}`),
     ...extras.map(([key, value]) => `${key}: ${JSON.stringify(value)}`),
     '',
   ];

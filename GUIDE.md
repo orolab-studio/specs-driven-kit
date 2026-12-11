@@ -17,7 +17,7 @@ The diagram is the main flow: setup, the agent writes a plan, the owner approves
 1. **Setup.** `sdk setup` asks for your tools, platforms, optional modules, and levels (L1–L8, see [Levels](#levels)), then writes only the files for that choice. It records file hashes in `specs-driven/manifest.json`, so later runs update unedited kit files and remove files of choices you dropped, but keep anything you edited. It installs git hooks (Lefthook if available, else `.githooks`) and creates the GitHub labels when `gh` is logged in.
 2. **Init, once.** In the agent chat, `/sdk:init` first settles the file overlaps setup found (it explains each one, asks you, and runs `sdk decide`), then fills build/test/lint commands and module paths, tunes the rules and `REVIEW.md`, and writes baseline specs for existing features.
 3. **Plan.** `/sdk:new <id> <goal>` writes a change under `specs-driven/changes/<id>/` and opens a draft PR. The owner adds `plan-approved`.
-4. **Tests, then code.** With L5, `/sdk:code` writes failing tests and stops. The owner adds `tests-approved`, which freezes the tests. `/sdk:code` again implements until they pass. `scripts/guard.sh`, called by every tool's hook, blocks edits outside the plan, edits before approval, edits to existing tests and applied migrations, secret reads, and destructive commands.
+4. **Tests, then code.** With L6, `/sdk:code` writes failing tests and stops. The owner adds `tests-approved`, which freezes the tests. `/sdk:code` again implements until they pass. `scripts/guard.sh`, called by every tool's hook, blocks edits outside the plan, edits before approval, edits to existing tests and applied migrations, secret reads, and destructive commands.
 5. **Gates and PR.** `/sdk:check` runs the gates and the local reviewer and updates the PR. Pre-commit checks secrets, format, lint, and typecheck; pre-push runs tests.
 6. **CI and review.** `ci.yml` runs the same gates plus Semgrep, dependency review, plan checks, diff gates, and the AC-to-test trace. `agent-review.yml` runs the reviewer agent on non-draft PRs (3 automatic runs at most). A code owner approves and merges.
 7. **Archive.** `/sdk:done` merges the change's spec delta into `specs-driven/specs/` and refreshes `specs-driven/feature-map.md`. How your project releases is up to you; the kit adds no release pipeline.
@@ -80,18 +80,7 @@ Codex uses `/prompts:sdk-new` and so on (`.codex/prompts/`); Kiro uses `.kiro/pr
 
 ## Levels
 
-Pick any set of L1–L8. A level that is off has no files and no gates; `guard.sh`, `ci-gates.sh` and `notify.sh` read `levels:` from `specs-driven/config.yaml`. New installs get L1–L5. L1 is always on. A level that needs another adds it and says so (L5–L8 need L3). An install without `levels:` (before levels) keeps all eight, so nothing changes on upgrade.
-
-| Level | Adds | Needs |
-| --- | --- | --- |
-| L1 Spec | `specs-driven/`, AGENTS.md block, rules, skills, `/sdk` commands, chat-first bug fix, PR template, CODEOWNERS. `sdk check` validates the plan. Always on | |
-| L2 Sandbox | Git hooks: pre-commit secret scan (gitleaks) and format/lint, pre-push tests. `sdk check --prune` | |
-| L3 Guard | Agent hooks run `guard.sh`: no source edits before `plan-approved`, ask mode read-only, secret reads, destructive commands. `ci.yml` gates, gitleaks action, ruleset | |
-| L4 Worktrees | `worktree-new.sh`, `worktree-prune.sh`, `parallel-batch` skill | |
-| L5 Tests (TDD) | Test-first step, `tests-approved` freeze, AC ids required in test names | L3 |
-| L6 Mutation and boundaries | `MUTATION_CMD`, `BOUNDARY_CMD`, `lint-config-approved` | L3 |
-| L7 Notify | `notify.sh` posts guard blocks and agent stops to Slack | L3 |
-| L8 Agent CI | `agent-review.yml`, `agent-ready.yml`, review cap, feature-map drift in CI | L3 |
+Levels L1–L8 follow the Level-Up spec and are cumulative. New installs get L1–L5. The full table (spec gate, kit, what enforces it), the levels that start earlier than the spec, and the checklist of rules the kit cannot enforce are in [README › Levels](README.md#levels).
 
 ```bash
 bash scripts/sdk level            # on/off for each level and what it adds

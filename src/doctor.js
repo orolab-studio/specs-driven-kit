@@ -120,7 +120,7 @@ export async function runDoctor({
     ['git', 'git'],
     ['gh', 'gh'],
     ['jq', 'jq'],
-    ...(levels.includes(2) ? [['gitleaks', 'gitleaks'], ['lefthook', 'lefthook']] : []),
+    ...(levels.includes(5) ? [['gitleaks', 'gitleaks'], ['lefthook', 'lefthook']] : []),
   ];
   const names = Array.isArray(tools) && tools.length ? tools : tool ? [tool] : [];
   for (const name of names) {

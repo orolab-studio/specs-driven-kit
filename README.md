@@ -16,24 +16,41 @@ Pick tools and platforms (↑/↓, Space, Enter). Then type `/sdk:init` in the a
 
 Only the tool and platform you pick are installed. Re-run setup with a different choice and the kit removes the files of what you dropped, but only files it wrote that you have not edited (`specs-driven/manifest.json` records their hashes). Edited files stay and are listed as `kept`. The summary line shows `N removed`. Flags: `--exact` makes `--tool` the full list (drops other tools), `--no-prune` skips removal, `--dry-run` lists what would go.
 
-Pick the levels you want (multi-select after the modules; new installs get L1–L5, a re-run preselects your saved choice). A level that is off has no files and no gates. L1 is always on; a level that needs another adds it and says so.
+## Levels
 
-| Level | Adds | Needs |
-| --- | --- | --- |
-| L1 Spec | `specs-driven/`, AGENTS.md block, rules, skills, `/sdk` commands, chat-first bug fix, PR template, CODEOWNERS. `sdk check` validates the plan. Always on | |
-| L2 Sandbox | Git hooks: pre-commit secret scan (gitleaks) and format/lint, pre-push tests. `sdk check --prune` | |
-| L3 Guard | Agent hooks run `guard.sh`: no source edits before `plan-approved`, ask mode read-only, secret reads, destructive commands. `ci.yml` gates, gitleaks action, ruleset | |
-| L4 Worktrees | `worktree-new.sh`, `worktree-prune.sh`, `parallel-batch` skill | |
-| L5 Tests (TDD) | Test-first step, `tests-approved` freeze, AC ids required in test names | L3 |
-| L6 Mutation and boundaries | `MUTATION_CMD`, `BOUNDARY_CMD`, `lint-config-approved` | L3 |
-| L7 Notify | `notify.sh` posts guard blocks and agent stops to Slack | L3 |
-| L8 Agent CI | `agent-review.yml`, `agent-ready.yml`, review cap, feature-map drift in CI | L3 |
+Levels follow the Level-Up spec and are cumulative: turning on a level turns on every level below it. New installs get L1–L5; L1 is always on. `[estimate]` numbers live under `limits:` in `specs-driven/config.yaml`.
 
-`--levels 1,2,3,5` picks them in CI. `bash scripts/sdk level` shows what is on; `bash scripts/sdk level add 6,8`, `remove 4`, `set 1,2,3` change it. Removing a level deletes its unedited files and keeps edited ones (removing L3 also removes the levels that need it). Saved as `levels: [1, 2, 3, 4, 5]` in `specs-driven/config.yaml`; an install without it (before levels) keeps all eight.
+| Level | Spec gate | Kit | Enforced by |
+| --- | --- | --- | --- |
+| L1 Basic Setup | Trimmed instruction file, ≥3 scoped rules, ≥3 skills, an owner, changes through PRs | AGENTS.md block, rules, skills, `/sdk` commands, CODEOWNERS for kit files, `owner:` in config | `sdk check` |
+| L2 Advanced Setup | Devcontainer on the CI image, no prod secrets, least-privilege MCP, rule and skill pruning | `.devcontainer/` (firewall opt-in), Context7 MCP (`mcp-db` optional, read-only), agent hooks: `guard.sh` blocks secret reads and destructive commands, Claude sandbox `denyRead` backstop, `sdk check --prune` | agent hooks |
+| L3 Plan-First | Multi-file PRs carry a plan (files, interfaces, verify) of ≤1 screen, approved by a person; a changed plan is approved again | `/sdk:new`, plan template, `plan-approved` label (owner only), ask mode read-only, `sdk draft` | guard (no source edits before approval), `ci-gates.sh plan` (multi-file, `limits.planLines`, re-approval after plan edits) |
+| L4 Isolation | One task per worktree; setup script for port, schema, `.env`, cache; prune after merge | `worktree-new.sh` (under 2 min warning), `worktree-prune.sh`, `sdk draft` opens `change/<id>` in its own worktree | guard and `worktree-new.sh` cap (`limits.sessions`, per clone) |
+| L5 Enforcement | Agent hooks, git hooks (<30s), CI gate, branch ruleset, no new suppressions, read-only reviewer agent | lefthook / `.githooks`, gitleaks, `ci.yml`, ruleset applied at setup, `reviewer` subagent, owner-only `hotfix` lane | guard (hook bypass, force push, non-local migrations), pre-commit, CI, ruleset |
+| L6 Spec-Driven + TDD | EARS specs with ids and out-of-scope; tests cite ids and come first; CI blocks test edits in the implementation commit; mutation testing | delta specs with unique REQ ids, AC ids, `tests-approved` (owner only), `MUTATION_CMD` | guard (test freeze, tests gate), `ci-gates.sh trace` and `mutation` |
+| L7 Parallel | WIP ≤3 per dev; hook stops on plan deviation; notification hook; draft PR as status board | outside-plan block, migration-file block, `notify.sh`, draft PRs | guard |
+| L8 Autonomous Agentic | Headless CI on `agent-ready`; OIDC; turn, retry and budget limits; agents never merge; cap on agent PRs; feature flags; daily feature map | `agent-ready.yml`, `agent-review.yml`, review cap (`limits.maxAgentPrs`), boundary check, feature-map drift | guard (`gh pr merge`), workflows |
 
-Optional modules are off by default: `mcp` (read-only database MCP server) and `devcontainer` (sandbox with an opt-in firewall). Pick them in the setup prompt, or later: `bash scripts/sdk add devcontainer`, `bash scripts/sdk remove mcp`, `bash scripts/sdk modules` to list. Flags: `--mcp db|none`, `--devcontainer` / `--no-devcontainer`, `--with mcp,devcontainer`, `--without …`. Re-running setup keeps the modules you added (`components:` in `specs-driven/config.yaml`).
+**Earlier than the spec.** The spec lists "no destructive commands" under L5. The kit blocks them from L2, together with secret reads, because both come from the same guard. The spec allows a tool to arrive earlier than its level.
 
-With the devcontainer module, `.devcontainer/` is committed. setup fills the image and install command from your stack and writes `firewall-allow.txt` for your registry and agent. Machine-local state (`.worktrees/`, `.env*`, `.local/`, `.sdk/`, `.npm-cache/`, `.pnpm-store/`, `.claude/settings.local.json`) is added to `.gitignore` without touching your own lines. How to run the container and turn on the firewall: `specs-driven/PLAYBOOK.md`.
+`--levels 1,2,3,5` picks levels in CI (closed downward: this installs L1–L5). `bash scripts/sdk level` shows what is on; `level add 6`, `remove 7`, `set 1,2,3` change it. Removing a level removes every level above it and deletes only unedited files. Configs from before Level-Up are migrated on the next setup.
+
+### Not enforceable: checklist for people
+
+The kit cannot check these. Review them each sprint:
+
+- [ ] The instruction file is trimmed, and rules and skills are pruned when they stop helping (L1, L2).
+- [ ] No production secret is reachable from the devcontainer or CI image (L2).
+- [ ] The plan really lists files, interfaces and how to verify (L3).
+- [ ] Tests fail for the right reason before code is written (L6).
+- [ ] Out-of-scope items in the spec are respected (L6).
+- [ ] The WIP limit holds across clones and machines; the kit counts worktrees per clone only (L4, L7).
+- [ ] Agent PRs carry evidence (trace, preview link); turn, retry and budget limits are set in the agent workflow (L8).
+- [ ] OIDC and feature flags are set up in your cloud and app (L8).
+
+Modules: L2 adds `mcp` (Context7) and `devcontainer` (sandbox with an opt-in firewall). `mcp-db` (read-only database MCP server) is optional: `--mcp db|none`, `--with mcp-db`, or `bash scripts/sdk add mcp-db`. `--devcontainer` turns on L2. `bash scripts/sdk modules` lists them; re-running setup keeps your choice.
+
+With L2, `.devcontainer/` is committed. setup fills the image and install command from your stack and writes `firewall-allow.txt` for your registry and agent. Machine-local state (`.worktrees/`, `.env*`, `.local/`, `.sdk/`, `.npm-cache/`, `.pnpm-store/`, `.claude/settings.local.json`) is added to `.gitignore` without touching your own lines. How to run the container and turn on the firewall: `specs-driven/PLAYBOOK.md`.
 
 ## Audit before it writes
 
