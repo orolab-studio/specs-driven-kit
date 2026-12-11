@@ -19,6 +19,8 @@ jobs:
         with:
           node-version: 20
           registry-url: https://registry.npmjs.org
+      - name: Set up and run gitleaks
+        uses: ./templates/github/actions/gitleaks
       - run: npm test
       - name: Next version
         id: version
