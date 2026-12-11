@@ -7,7 +7,7 @@ Adds a specs-driven AI workflow to any repo: plan, implement, check, and review.
 ## Install
 
 ```bash
-npx @orolab/specs-driven-kit@0.9.1
+npx @orolab/specs-driven-kit@0.9.2
 ```
 
 The command is pinned to the published version so everyone runs the same installer. Each release updates the pin.
