@@ -7,10 +7,10 @@ Adds a specs-driven AI workflow to any repo: plan, implement, check, and review.
 ## Install
 
 ```bash
-npx @orolab/specs-driven-kit@latest
+npx @orolab/specs-driven-kit@0.9.1
 ```
 
-`@latest` matters: `pnpx` (`pnpm dlx`) caches packages for about a day, so a bare package name can run an old version. `@latest` forces a fresh one.
+The command is pinned to the published version so everyone runs the same installer. Each release updates the pin.
 
 Pick tools and platforms (↑/↓, Space, Enter). Then run `/sdk:init` in an agent with SDK slash commands. In Codex, open the repo and ask: “Use the `init` project skill to finish Specs-Driven Kit setup.” Re-run to update; your edits are kept. Without npm: `npx github:orolab-studio/specs-driven-kit`.
 

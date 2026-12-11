@@ -50,7 +50,7 @@ The first automated release will be **0.2.0** (there is no `v*` tag yet, the bas
 
 1. `npm test`.
 2. Compute the version with `scripts/next-version.mjs`. Skip (no failure) when there is nothing to release, when `NPM_TOKEN` is missing, or when that version is already on npm.
-3. `npm version X.Y.Z --no-git-tag-version`, commit `chore(release): vX.Y.Z [skip ci]`, tag `vX.Y.Z`.
+3. Run `npm version X.Y.Z --no-git-tag-version` and `node scripts/sync-readme-version.mjs` to pin the README install command to the new version. Then commit `chore(release): vX.Y.Z [skip ci]`, tag `vX.Y.Z`.
 4. `npm publish --access public` with `NODE_AUTH_TOKEN` from the repo secret `NPM_TOKEN`.
 5. Push the commit and tag to `main`, then `gh release create vX.Y.Z` with the commit list as notes.
 6. Merge `main` back into `develop` and push, so `develop` carries the version bump.
@@ -66,6 +66,7 @@ git switch main && git pull --ff-only && git fetch --tags origin
 npm test
 VERSION="$(node scripts/next-version.mjs)"; echo "$VERSION"   # empty = nothing to release
 npm version "$VERSION" --no-git-tag-version
+node scripts/sync-readme-version.mjs
 git commit -am "chore(release): v${VERSION} [skip ci]"
 
 # Temporary npmrc: the token stays in the environment, never in a file or the shell history.
