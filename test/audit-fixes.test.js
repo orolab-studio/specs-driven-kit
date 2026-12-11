@@ -242,7 +242,7 @@ test('at L4, sdk draft refuses when the main checkout has other uncommitted work
   assert.equal(fs.existsSync(path.join(dir, '.worktrees/change/add-a')), false);
 });
 
-test('setup at L5 applies the ruleset once: GET first, POST only when missing', () => {
+test('L5 setup leaves GitHub rules alone; explicit ruleset applies once', () => {
   const dir = repo();
   git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
   const stub = tmp();
@@ -250,13 +250,16 @@ test('setup at L5 applies the ruleset once: GET first, POST only when missing', 
   const state = path.join(stub, 'applied');
   fs.writeFileSync(
     path.join(stub, 'gh'),
-    `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in\n  *"api --method POST"*) touch "${state}" ;;\n  *"api -H"*rulesets*) [ -f "${state}" ] && echo specs-driven-kit ;;\n  "api user"*) echo shinz ;;\nesac\nexit 0\n`,
+    `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in\n  *"api --method POST"*) touch "${state}" ;;\n  *"api -H"*rulesets*) [ -f "${state}" ] && echo specs-driven-kit ;;\n  "repo view"*) echo '{"nameWithOwner":"acme/app","defaultBranchRef":{"name":"main"},"url":"https://github.com/acme/app"}' ;;\n  "pr list"*) echo '[{"baseRefName":"main"}]' ;;\n  "api user"*) echo shinz ;;\nesac\nexit 0\n`,
     { mode: 0o755 },
   );
   const env = { ...process.env, PATH: `${stub}:${process.env.PATH}`, SDK_SKIP_GH: '' };
-  const first = spawnSync(process.execPath, [bin, '--yes', '--owner', 'shinz', '--tool', 'claude'], { cwd: dir, encoding: 'utf8', env });
+  const installed = spawnSync(process.execPath, [bin, '--yes', '--owner', 'shinz', '--tool', 'claude'], { cwd: dir, encoding: 'utf8', env });
+  assert.match(installed.stdout, /GitHub ruleset unchanged/);
+  assert.equal(fs.existsSync(state), false, 'setup must not change GitHub rules');
+  const first = spawnSync(process.execPath, [bin, 'ruleset'], { cwd: dir, encoding: 'utf8', env });
   assert.match(first.stdout, /Applied the GitHub ruleset specs-driven-kit/);
-  const again = spawnSync(process.execPath, [bin, '--yes', '--owner', 'shinz', '--tool', 'claude'], { cwd: dir, encoding: 'utf8', env });
+  const again = spawnSync(process.execPath, [bin, 'ruleset'], { cwd: dir, encoding: 'utf8', env });
   assert.match(again.stdout, /Ruleset specs-driven-kit already applied/);
   const posts = fs.readFileSync(log, 'utf8').split('\n').filter((line) => line.includes('--method POST') && line.includes('rulesets'));
   assert.equal(posts.length, 1);

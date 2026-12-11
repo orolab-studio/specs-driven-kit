@@ -21,7 +21,7 @@ const repo = (branch = 'main') => {
 };
 const read = (dir, rel) => fs.readFileSync(path.join(dir, rel), 'utf8');
 
-test('ci.yml runs on the repo default branch, and the ruleset follows the default branch', () => {
+test('ci.yml runs on the repo default branch, and the ruleset draft does not guess the target/checks', () => {
   for (const branch of ['master', 'trunk', 'main']) {
     const dir = repo(branch);
     assert.equal(run(['setup', '--yes', '--tool', 'claude', '--platform', 'frontend', '--dir', dir]).status, 0);
@@ -30,7 +30,10 @@ test('ci.yml runs on the repo default branch, and the ruleset follows the defaul
   const dir = repo('feature-x');
   run(['setup', '--yes', '--tool', 'claude', '--platform', 'frontend', '--dir', dir]);
   assert.match(read(dir, '.github/workflows/ci.yml'), /branches: \[main\]/, 'a feature branch does not become the default');
-  assert.deepEqual(JSON.parse(read(dir, 'specs-driven/ruleset.json')).conditions.ref_name.include, ['~DEFAULT_BRANCH']);
+  const draft = JSON.parse(read(dir, 'specs-driven/ruleset.json'));
+  assert.equal(draft.enforcement, 'disabled');
+  assert.deepEqual(draft.conditions.ref_name.include, []);
+  assert.ok(!draft.rules.some((rule) => rule.type === 'required_status_checks'));
 });
 
 test('setup adds .gitattributes so kit scripts keep LF, and keeps the user lines', () => {

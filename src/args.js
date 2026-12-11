@@ -1,6 +1,6 @@
 import { MODULES } from './modules.js';
 
-const BOOLEAN_FLAGS = new Set(['yes', 'force', 'dry-run', 'help', 'version', 'json', 'trace', 'prune', 'verbose', 'no-prune', 'exact', 'hotfix']);
+const BOOLEAN_FLAGS = new Set(['yes', 'force', 'dry-run', 'help', 'version', 'json', 'trace', 'prune', 'verbose', 'no-prune', 'exact', 'hotfix', 'plan', 'apply', 'finish', 'review']);
 
 // Each optional module gets --<id> and --no-<id>; a module with its own value flag (--mcp db|none) gets that instead of --<id>.
 const VALUE_NAMES = new Set(MODULES.filter((entry) => entry.flag).map((entry) => entry.flag.name));
@@ -9,7 +9,7 @@ for (const entry of MODULES) {
   BOOLEAN_FLAGS.add(`no-${entry.id}`);
 }
 
-const VALUE_FLAGS = new Set(['tool', 'platform', 'levels', 'with', 'without', 'decide', ...MODULES.filter((entry) => entry.flag).map((entry) => entry.flag.name), 'areas', 'dir', 'capability', 'module-paths', 'owner', 'files', 'req']);
+const VALUE_FLAGS = new Set(['tool', 'platform', 'levels', 'with', 'without', 'decide', ...MODULES.filter((entry) => entry.flag).map((entry) => entry.flag.name), 'areas', 'dir', 'capability', 'module-paths', 'owner', 'files', 'req', 'approve-levels', 'verify', 'reason']);
 
 const MULTI_FLAGS = new Set(['capability']);
 

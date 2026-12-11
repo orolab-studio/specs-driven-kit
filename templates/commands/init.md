@@ -1,5 +1,5 @@
 ---
-description: Run once after install. Settle the file overlaps setup left for you, then scan the project and fill the blanks.
+description: Run once after install. Settle overlaps, verify project commands, and finish with sdk check.
 disable-model-invocation: true
 ---
 <!-- specs-driven-kit:managed -->

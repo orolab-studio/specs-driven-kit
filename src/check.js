@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig, selectedTools } from './config.js';
-import { readCanonical } from './prune.js';
-import { pendingOverlaps } from './overlaps.js';
+import { DEVCONTAINER_FILES, REVIEW_FILES, devcontainerDisabled, readAccepted, readCanonical, readRemoved } from './prune.js';
+import { nativeHooksActive, pendingOverlaps, usesClaudeAction } from './overlaps.js';
 import { enabledModules, moduleChecks, moduleReadFiles } from './modules.js';
 import { CORE_SKILLS, DEFAULT_MODULES, LEGACY_SKILLS, MARKER, WORKSPACE } from './constants.js';
 import { featureMapDrift } from './feature-map.js';
@@ -50,6 +50,7 @@ const CHECK_LEVELS = {
   boundary: [8],
   'agent-ready': [8],
   'agent-review': [5],
+  'review-cap': [5],
   'agent-prompt': [8],
   'feature-map-drift': [8],
 };
@@ -73,13 +74,18 @@ function lefthookWired(text) {
   return text.includes('scripts/pre-commit.sh') && /pre-push:[\s\S]*ci-gates\.sh\s+test/.test(text);
 }
 
+function nativeHooksWired(dir) {
+  const pre = read(dir, path.join('.githooks', 'pre-commit'));
+  const push = read(dir, path.join('.githooks', 'pre-push'));
+  return pre.includes('scripts/pre-commit.sh') && /ci-gates\.sh["']?\s+test\b/.test(push);
+}
+
 function hookLayerOk(dir) {
+  if (nativeHooksActive(dir)) return nativeHooksWired(dir);
   const lefthook = read(dir, 'lefthook.yml');
   if (/^\s*-?\s*scripts\/lefthook-sdk\.yml/m.test(lefthook) || /extends:.*scripts\/lefthook-sdk\.yml/.test(lefthook)) return lefthookWired(read(dir, 'scripts/lefthook-sdk.yml'));
   if (lefthook.trim()) return lefthookWired(lefthook);
-  const pre = read(dir, path.join('.githooks', 'pre-commit'));
-  const push = read(dir, path.join('.githooks', 'pre-push'));
-  return pre.includes('scripts/pre-commit.sh') && push.includes('ci-gates.sh') && /\btest\b/.test(push);
+  return nativeHooksWired(dir);
 }
 
 function ciMissingPieces(text) {
@@ -152,7 +158,14 @@ function skillLinksMatch(dir, tools) {
   return true;
 }
 
-export function evaluate(dir) {
+// These are process conventions rather than security gates. Acknowledging one
+// must never waive secret scanning, CI, approvals, workspace validity, or unsafe
+// authentication settings. Match the specific observed result, not only its ID.
+export function canAccept(entry) {
+  return !entry.ok && ['one-agent', 'skill-links', 'worktree-doc', 'draft-pr', 'feature-map'].includes(entry.id);
+}
+
+export function evaluate(dir, { includeAccepted = true } = {}) {
   const config = readConfig(dir);
   const items = [];
   if (!config) {
@@ -182,6 +195,7 @@ export function evaluate(dir) {
   if (areas.length === 0) items.push(item('rules', false, '', 'config has no areas'));
   for (const name of tools) {
     for (const area of areas) {
+      if (name === 'codex' && (!config.modules?.[area] || config.modules[area] === '.')) continue;
       const rel = ruleRel(name, area, { ...DEFAULT_MODULES, ...(config.modules || {}) });
       const text = read(dir, rel);
       items.push(item(`rule:${name}:${area}`, text.includes(MARKER) && text.includes('Error this prevents'), rel));
@@ -206,14 +220,18 @@ export function evaluate(dir) {
 
   const claude = read(dir, 'CLAUDE.md');
   const kiro = read(dir, path.join('.kiro', 'steering', 'product.md'));
-  let primaryOk = instructionText.includes(MARKER);
-  if (tools.includes('claude')) primaryOk = primaryOk && claude.includes('@AGENTS.md') && !claude.includes('## Commands');
-  if (claude.includes('## Commands')) primaryOk = false;
-  if (tools.includes('kiro')) primaryOk = primaryOk && kiro.includes('AGENTS.md') && !kiro.includes('## Commands');
-  items.push(item('one-agent', primaryOk, 'AGENTS.md'));
+  const conflicts = [];
+  if (!instructionText.includes(MARKER)) conflicts.push(instruction);
+  if ((tools.includes('claude') && !claude.includes('@AGENTS.md')) || claude.includes('## Commands')) conflicts.push('CLAUDE.md');
+  if (tools.includes('kiro') && (!kiro.includes('AGENTS.md') || kiro.includes('## Commands'))) conflicts.push('.kiro/steering/product.md');
+  const copilotRel = '.github/copilot-instructions.md';
+  const copilot = read(dir, copilotRel).trim();
+  // A single explicit pointer to AGENTS.md is not a second set of instructions.
+  if (copilot && !/^(?:@AGENTS\.md|\[AGENTS\.md\]\(\.\.\/AGENTS\.md\))$/.test(copilot)) conflicts.push(copilotRel);
+  items.push(item('one-agent', !conflicts.length, 'AGENTS.md', conflicts.length ? `review independently maintained instructions: ${conflicts.join(', ')}` : ''));
 
   // Optional modules (src/modules.js) bring their own checks; off modules report n/a.
-  const enabled = enabledModules(config);
+  const enabled = enabledModules(config, dir);
   const moduleCtx = { dir, tools, config, playbook, theirs: (id) => theirs(canonical, id) };
   items.push(...moduleChecks(enabled, moduleCtx));
   const moduleFiles = moduleReadFiles(enabled, moduleCtx);
@@ -233,7 +251,8 @@ export function evaluate(dir) {
   items.push(item('guard', read(dir, 'scripts/guard.sh').includes('outside plan'), 'scripts/guard.sh'));
   const ownHooks = theirs(canonical, 'hooks');
   const hookText = !ownHooks ? '' : ownHooks.endsWith('/') ? `${read(dir, `${ownHooks}pre-commit`)}\n${read(dir, `${ownHooks}pre-push`)}` : read(dir, ownHooks);
-  if (ownHooks) items.push(item('pre-commit', hookText.includes('scripts/pre-commit.sh'), ownHooks, 'yours (keep-theirs): call scripts/pre-commit.sh and scripts/ci-gates.sh test'));
+  if (ownHooks === '.githooks/') items.push(item('pre-commit', nativeHooksActive(dir) && nativeHooksWired(dir), ownHooks, 'yours (keep-theirs): wire both pre-commit and pre-push'));
+  else if (ownHooks) items.push(item('pre-commit', hookText.includes('scripts/pre-commit.sh'), ownHooks, 'yours (keep-theirs): call scripts/pre-commit.sh and scripts/ci-gates.sh test'));
   else items.push(item('pre-commit', hookLayerOk(dir), 'lefthook.yml'));
   const ownCi = theirs(canonical, 'ci');
   const ciFile = ownCi ? { text: read(dir, ownCi), rel: ownCi } : ciWorkflow(dir);
@@ -268,7 +287,9 @@ export function evaluate(dir) {
         agent.includes('--permission-mode default') &&
         !agent.includes('Bash(git:*)') && !agent.includes('Bash(git *)')));
   items.push(item('agent-ready', agentReadyOk, '.github/workflows/agent-ready.yml'));
-  const review = read(dir, '.github/workflows/agent-review.yml');
+  const ownReview = theirs(canonical, 'agent-review');
+  const reviewPath = ownReview || '.github/workflows/agent-review.yml';
+  const review = read(dir, reviewPath);
   const reviewCommon =
     review.includes('contents: read') &&
     review.includes(skillPath(tool, 'reviewer')) &&
@@ -286,7 +307,11 @@ export function evaluate(dir) {
         : tool === 'cursor'
           ? review.includes('CURSOR_API_KEY') && review.includes('cursor.com/install') && review.includes('cursor-agent')
           : review.includes('KIRO_API_KEY') && review.includes('kiro-cli chat --v3 --no-interactive');
-  items.push(item('agent-review', reviewCommon && reviewTool && !review.includes('<KIRO_CMD>') && !review.includes('<CURSOR_AGENT_CMD>'), '.github/workflows/agent-review.yml'));
+  items.push(item('agent-review', ownReview ? usesClaudeAction(review) && /\bREVIEW\.md\b/.test(review) : reviewCommon && reviewTool && !review.includes('<KIRO_CMD>') && !review.includes('<CURSOR_AGENT_CMD>'), reviewPath, ownReview ? 'yours (keep-theirs): read REVIEW.md in the Claude prompt' : ''));
+  const reviewCap = read(dir, REVIEW_FILES[1]);
+  if (review.includes(REVIEW_FILES[1]) || readRemoved(dir).includes(REVIEW_FILES[1])) {
+    items.push(item('review-cap', reviewCap.length > 0, REVIEW_FILES[1]));
+  }
   const featureMap = read(dir, `${WORKSPACE}/feature-map.md`);
   items.push(
     item(
@@ -362,7 +387,26 @@ export function evaluate(dir) {
     items.push(item('hotfix-followup', true, `${WORKSPACE}/changes/${stale.id}/proposal.md`, `warn: hotfix ${stale.id} is over 1 day old with no follow-up spec. Set "Follow-up: <change-id>" in its proposal.`));
   }
   const levels = levelsOf(config) || ALL_LEVELS;
-  const leveled = atLevels(items, levels);
-  const ok = leveled.every((entry) => entry.ok);
-  return { ok, tool, levels, items: leveled };
+  const removed = readRemoved(dir);
+  const accepted = includeAccepted ? readAccepted(dir) : {};
+  const handled = atLevels(items, levels).map((entry) => {
+    if ((devcontainerDisabled(removed) && levels.includes(2) && ['devcontainer', 'firewall', 'ssh-agent'].includes(entry.id)) ||
+      (entry.id === 'agent-review' && removed.includes(REVIEW_FILES[0])) ||
+      (entry.id === 'review-cap' && removed.includes(REVIEW_FILES[1]) && !review.includes(REVIEW_FILES[1]))) {
+      return { ...entry, ok: true, skipped: true, detail: '(removed by owner)' };
+    }
+    const decision = accepted[entry.id];
+    if (canAccept(entry) && decision?.path === entry.path && decision?.detail === entry.detail &&
+      typeof decision.reason === 'string' && decision.reason.trim() && decision.reason.length <= 500 && !/[\p{Cc}\p{Cf}]/u.test(decision.reason)) {
+      return { ...entry, accepted: decision.reason };
+    }
+    return entry;
+  });
+  for (const rel of removed) {
+    if (!DEVCONTAINER_FILES.includes(rel) && !REVIEW_FILES.includes(rel)) {
+      handled.push({ ...item('removed-file', true, rel, '(removed by owner)'), skipped: true });
+    }
+  }
+  const ok = handled.every((entry) => entry.ok || entry.accepted);
+  return { ok, tool, levels, items: handled };
 }
