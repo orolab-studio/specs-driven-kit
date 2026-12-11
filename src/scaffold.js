@@ -5,7 +5,7 @@ import path from 'node:path';
 import { parseConfig, readConfig, writeConfig } from './config.js';
 import { AREA_SKILLS, AREAS, COMMANDS, CORE_SKILLS, MARKER, TOOLS, packageRoot } from './constants.js';
 import { detectDevcontainer } from './devcontainer.js';
-import { MODULE_IDS, moduleFiles } from './modules.js';
+import { OPTIONAL_IDS, activeModules, moduleFiles } from './modules.js';
 import { ALL_LEVELS, fileActive, levelsOf, skillActive } from './levels.js';
 import { renderFeatureMap } from './feature-map.js';
 import { readCanonical } from './prune.js';
@@ -73,6 +73,23 @@ function pushFile(plan, dir, rel, content, extra = {}) {
   });
 }
 
+const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+// Adds the kit's settings without changing the user's: lists are unioned, a key the user
+// already set (even to false) keeps their value.
+function fillIn(target, source) {
+  for (const [key, value] of Object.entries(source)) {
+    if (Array.isArray(value)) {
+      target[key] = Array.isArray(target[key]) ? [...new Set([...target[key], ...value])] : target[key] === undefined ? [...value] : target[key];
+    } else if (isObject(value)) {
+      if (target[key] === undefined) target[key] = {};
+      if (isObject(target[key])) fillIn(target[key], value);
+    } else if (target[key] === undefined) {
+      target[key] = value;
+    }
+  }
+}
+
 function mergeClaudeSettings(existingText, incomingText) {
   const incoming = JSON.parse(incomingText);
   if (!existingText) return { content: `${JSON.stringify(incoming, null, 2)}\n` };
@@ -88,6 +105,15 @@ function mergeClaudeSettings(existingText, incomingText) {
     const current = Array.isArray(existing.hooks[event]) ? existing.hooks[event] : [];
     for (const group of groups) {
       const commands = (group.hooks || []).map((hook) => hook.command);
+      const legacy = commands.map((command) => command.replace('"${CLAUDE_PROJECT_DIR}/scripts/', 'scripts/').replace(/(scripts\/[a-z-]+\.sh)" /, '$1 '));
+      for (const item of current) {
+        if (!Array.isArray(item.hooks)) continue;
+        const index = item.hooks.findIndex((hook) => legacy.includes(hook.command) && !commands.includes(hook.command));
+        if (index >= 0) {
+          item.hooks[index] = { ...item.hooks[index], command: commands[legacy.indexOf(item.hooks[index].command)] };
+          if (group.matcher && item.matcher !== undefined) item.matcher = group.matcher;
+        }
+      }
       // Claude nests commands under `hooks`; Cursor and Codex list them flat. Re-runs must not duplicate either.
       const same = JSON.stringify(group);
       const present = current.some((item) => JSON.stringify(item) === same || (item.hooks || []).some((hook) => commands.includes(hook.command)));
@@ -96,12 +122,10 @@ function mergeClaudeSettings(existingText, incomingText) {
     existing.hooks[event] = current;
   }
   if (incoming.version && !existing.version) existing.version = incoming.version;
-  if (Array.isArray(incoming.permissions?.deny)) {
-    if (!existing.permissions || typeof existing.permissions !== 'object' || Array.isArray(existing.permissions)) {
-      existing.permissions = {};
-    }
-    const deny = new Set([...(existing.permissions.deny || []), ...incoming.permissions.deny]);
-    existing.permissions.deny = [...deny];
+  for (const key of ['permissions', 'sandbox']) {
+    if (!incoming[key]) continue;
+    if (!isObject(existing[key])) existing[key] = {};
+    fillIn(existing[key], incoming[key]);
   }
   return { content: `${JSON.stringify(existing, null, 2)}\n` };
 }
@@ -281,31 +305,43 @@ function mergeKiroHooks(existingText, incomingText) {
   return { content: `${JSON.stringify(existing, null, 2)}\n` };
 }
 
-const LEFTHOOK_SNIPPET = `pre-commit:
-  commands:
-    gates:
-      run: bash scripts/pre-commit.sh
-pre-push:
-  commands:
-    test:
-      run: bash scripts/ci-gates.sh test
-`;
-
 function lefthookWired(text) {
-  return text.includes('scripts/pre-commit.sh') && /pre-push:[\s\S]*ci-gates\.sh\s+test/.test(text);
+  return (text.includes('scripts/pre-commit.sh') && /pre-push:[\s\S]*ci-gates\.sh\s+test/.test(text)) || text.includes(LEFTHOOK_SDK);
+}
+
+const LEFTHOOK_SDK = 'scripts/lefthook-sdk.yml';
+
+// Your own lefthook.yml keeps every line; the kit hooks come in through `extends:`.
+export function addLefthookExtends(text) {
+  if (text.includes(LEFTHOOK_SDK)) return text;
+  const lines = text.replace(/\s+$/, '').split('\n');
+  const at = lines.findIndex((line) => /^extends:/.test(line));
+  if (at === -1) return `${lines.join('\n')}\n\n# specs-driven-kit: secret scan and kit gates\nextends:\n  - ${LEFTHOOK_SDK}\n`;
+  const inline = lines[at].match(/^extends:\s*(\S.*)$/);
+  if (inline) {
+    const value = inline[1].trim();
+    const items = value.startsWith('[') ? value.slice(1, -1).split(',').map((item) => item.trim()).filter(Boolean) : [value];
+    lines.splice(at, 1, 'extends:', ...items.map((item) => `  - ${item}`), `  - ${LEFTHOOK_SDK}`);
+  } else {
+    let end = at + 1;
+    while (end < lines.length && /^\s+-/.test(lines[end])) end += 1;
+    lines.splice(end, 0, `  - ${LEFTHOOK_SDK}`);
+  }
+  return `${lines.join('\n')}\n`;
 }
 
 function mergeConfigText(existingText, incomingText) {
   if (!existingText) return { content: newline(incomingText) };
   const existing = parseConfig(existingText);
   const incoming = parseConfig(incomingText);
-  const reserved = new Set(['schema', 'tool', 'tools', 'components', 'platforms', 'owner', 'owners', 'areas', 'modules', 'levels']);
+  const reserved = new Set(['schema', 'tool', 'tools', 'components', 'platforms', 'owner', 'owners', 'areas', 'modules', 'levels', 'limits', 'migratedFrom']);
   for (const [key, value] of Object.entries(existing)) {
     if (reserved.has(key)) continue;
     if (typeof value === 'string' || typeof value === 'number') incoming[key] = value;
   }
   incoming.modules = { ...(existing.modules || {}), ...(incoming.modules || {}) };
   if (Number.isInteger(existing.review?.maxAutoRuns)) incoming.review = { maxAutoRuns: existing.review.maxAutoRuns };
+  if (existing.limits) incoming.limits = { ...existing.limits };
   if (existing.owner && !String(existing.owner).includes('<')) incoming.owner = existing.owner;
   const content = writeConfig(incoming);
   const same = newline(existingText) === newline(content);
@@ -388,7 +424,7 @@ export function planInit(dir, options) {
   const sha = kitSha();
   const platforms = options.platforms || existing?.platforms || [];
   // Optional modules: kept from the last run unless the caller passes a new list.
-  const components = (options.components || existing?.components || []).filter((id) => MODULE_IDS.includes(id));
+  const components = (options.components || existing?.components || []).filter((id) => OPTIONAL_IDS.includes(id));
   // Adoption levels: the caller's, else the saved ones (all eight for an install that predates levels).
   const levels = options.levels || levelsOf(existing) || ALL_LEVELS;
   const config = { tool: primary, tools, levels, components, owner, ...(platforms.length ? { platforms } : {}), areas, modules, ...(sha ? { kit: sha } : {}) };
@@ -440,7 +476,7 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('specs-driven', 'changes', 'archive', '.gitkeep'), '\n');
   pushFile(plan, dir, 'GOVERNANCE.md', withOwner(fs.readFileSync(path.join(packageRoot, 'GOVERNANCE.md'), 'utf8'), owner));
   pushFile(plan, dir, 'REVIEW.md', readTemplate('REVIEW.md'), { keep: true });
-  for (const file of moduleFiles(components, { dir, tools, platforms: platformsForImage, areas, sandbox })) {
+  for (const file of moduleFiles(activeModules(components, levels), { dir, tools, platforms: platformsForImage, areas, sandbox, components })) {
     pushFile(plan, dir, file.rel, file.content, { executable: Boolean(file.executable) });
   }
   for (const tool of tools) {
@@ -480,6 +516,8 @@ export function planInit(dir, options) {
   });
   pushFile(plan, dir, '.gitleaks.toml', readTemplate('gitleaks.toml'));
   pushFile(plan, dir, 'lefthook.yml', readTemplate('lefthook.yml'));
+  const ownLefthook = fs.existsSync(path.join(dir, 'lefthook.yml')) && !fs.readFileSync(path.join(dir, 'lefthook.yml'), 'utf8').includes('bash scripts/pre-commit.sh');
+  if (ownLefthook || fs.existsSync(path.join(dir, LEFTHOOK_SDK))) pushFile(plan, dir, LEFTHOOK_SDK, readTemplate('lefthook-sdk.yml'));
   pushFile(plan, dir, path.join('scripts', 'commands.env'), commandsEnv);
   pushFile(plan, dir, ciWorkflowRel(dir), readTemplate(path.join('github', 'workflows', 'ci.yml')).replace('branches: [main]', `branches: [${defaultBranch(dir)}]`));
   // Installed even when your own CI stays canonical: add `uses: ./.github/actions/gitleaks` to it.
@@ -499,6 +537,7 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('specs-driven', 'ruleset.json'), readTemplate('ruleset.json'));
   pushFile(plan, dir, path.join('.github', 'CODEOWNERS'), withOwner(readTemplate('github/CODEOWNERS'), owner));
   if (tools.includes('claude')) {
+    pushFile(plan, dir, path.join('.claude', 'agents', 'reviewer.md'), readTemplate(path.join('agents', 'reviewer.md')));
     pushFile(plan, dir, path.join('.claude', 'settings.json'), readTemplate(path.join('hooks', 'claude-settings.json')), {
       merge: 'claude-settings',
     });
@@ -786,10 +825,11 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
     if (item.rel === 'lefthook.yml' && exists && !writeOver) {
       const current = fs.readFileSync(item.dest, 'utf8');
       if (!lefthookWired(current)) {
+        if (!dryRun) fs.writeFileSync(item.dest, addLefthookExtends(current));
         results.push({
           path: item.rel,
-          action: 'skip',
-          note: `lefthook.yml does not call the kit hooks. Merge this snippet:\n${LEFTHOOK_SNIPPET}`,
+          action: dryRun ? 'would-merge' : 'merge',
+          note: `kept your hooks; added extends: ${LEFTHOOK_SDK} for the secret scan and kit gates`,
         });
         continue;
       }

@@ -11,8 +11,15 @@ const guard = path.join(root, 'templates/scripts/guard.sh');
 const newer = path.join(root, 'templates/scripts/worktree-new.sh');
 const prune = path.join(root, 'templates/scripts/worktree-prune.sh');
 
+// Default: a repo with one open change that the owner (shinz) approved with the plan-approved label.
+const base = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-base-'));
+fs.mkdirSync(path.join(base, 'specs-driven/changes/base'), { recursive: true });
+fs.writeFileSync(path.join(base, 'specs-driven/config.yaml'), 'owner: "shinz"\n');
+fs.writeFileSync(path.join(base, 'specs-driven/changes/base/design.md'), '## Files\n\n- `out.txt`\n');
+const APPROVED = { PR_LABELS: 'plan-approved', LABEL_ACTORS: 'plan-approved=shinz', SDK_SKIP_GH: '1' };
+
 function bash(script, args, opts = {}) {
-  return spawnSync('bash', [script, ...args], { encoding: 'utf8', ...opts });
+  return spawnSync('bash', [script, ...args], { encoding: 'utf8', cwd: base, ...opts, env: { ...process.env, ...APPROVED, ...(opts.env || {}) } });
 }
 
 test('guard blocks destructive commands, tests, migrations, and files outside the plan', () => {
@@ -57,17 +64,17 @@ test('guard blocks destructive commands, tests, migrations, and files outside th
   assert.match(testEdit.stderr, /test edit/);
   const allowed = bash(guard, ['edit', 'apps/web/health.test.js'], {
     cwd: dir,
-    env: { ...process.env, SDK_ALLOW_TESTS: '1', PR_LABELS: 'tests-approved', LABEL_ACTORS: 'tests-approved=shinz' },
+    env: { ...process.env, SDK_ALLOW_TESTS: '1', PR_LABELS: 'tests-approved,plan-approved', LABEL_ACTORS: 'tests-approved=shinz,plan-approved=shinz' },
   });
   assert.equal(allowed.status, 1, allowed.stderr);
   const ciAllow = bash(guard, ['ci', 'apps/web/health.test.js'], {
     cwd: dir,
-    env: { ...process.env, SDK_ALLOW_TESTS: '1', PR_LABELS: 'tests-approved', LABEL_ACTORS: 'tests-approved=shinz' },
+    env: { ...process.env, SDK_ALLOW_TESTS: '1', PR_LABELS: 'tests-approved,plan-approved', LABEL_ACTORS: 'tests-approved=shinz,plan-approved=shinz' },
   });
   assert.equal(ciAllow.status, 0, ciAllow.stderr);
   const ciBot = bash(guard, ['ci', 'apps/web/health.test.js'], {
     cwd: dir,
-    env: { ...process.env, SDK_ALLOW_TESTS: '1', PR_LABELS: 'tests-approved', LABEL_ACTORS: 'tests-approved=claude[bot]' },
+    env: { ...process.env, SDK_ALLOW_TESTS: '1', PR_LABELS: 'tests-approved,plan-approved', LABEL_ACTORS: 'tests-approved=claude[bot],plan-approved=shinz' },
   });
   assert.equal(ciBot.status, 1);
 
@@ -205,21 +212,17 @@ test('worktree-new assigns isolation env and prune removes a merged branch', () 
   assert.match(env, /DB_SCHEMA=wt_feature_a/);
   assert.match(env, /REDIS_PREFIX=wt_feature_a:/);
   assert.match(env, /STORAGE_DIR=/);
-  assert.match(env, /GIT_USER=dev@example.com/);
+  assert.match(env, /CACHE_DIR=/);
   assert.equal(fs.readFileSync(path.join(dir, '.worktrees/feature-a/.env'), 'utf8'), 'TOKEN=local\n');
   assert.match(env, /BROWSER_PROFILE_DIR=/);
   assert.equal(fs.existsSync(path.join(dir, '.worktrees/feature-a/.local/browser-profile')), true);
   assert.equal(fs.readFileSync(path.join(dir, '.worktrees/feature-a/.env.example'), 'utf8'), 'EXAMPLE=1\n');
 
-  fs.mkdirSync(path.join(dir, '.worktrees/someone-else'), { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, '.worktrees/someone-else/.worktree.env'),
-    'GIT_USER=other@example.com\nnote GIT_USER=dev@example.com trailing\n',
-  );
-  for (const name of ['feature-b', 'feature-c']) {
-    const next = bash(newer, [name], { cwd: dir });
-    assert.equal(next.status, 0, next.stderr);
-  }
+  // A manual `git worktree add` and a different user.email still count toward the cap.
+  assert.equal(bash(newer, ['feature-b'], { cwd: dir }).status, 0);
+  const raw = (args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+  assert.equal(raw(['-c', 'user.email=dev@example.com', 'worktree', 'add', '-q', '-b', 'manual', path.join(dir, '.worktrees/manual')]).status, 0);
+  assert.equal(raw(['config', 'user.email', 'other@example.com']).status, 0);
   const capped = bash(newer, ['feature-d'], { cwd: dir });
   assert.equal(capped.status, 1);
   assert.match(capped.stderr, /3/);
@@ -379,15 +382,20 @@ test('guard blocks source edits until an owner approves, and design globs match'
     '## Files\n\n- `apps/api/**`\n- `lib/*.ts`\n- `apps/web/`\n',
   );
   fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/proposal.md'), 'Approved-by:\n');
-  const blocked = bash(guard, ['edit', 'apps/api/nested/health.js'], { cwd: dir });
+  const blocked = bash(guard, ['edit', 'apps/api/nested/health.js'], { cwd: dir, env: { PR_LABELS: '' } });
   assert.equal(blocked.status, 1);
   assert.match(blocked.stderr, /not approved/);
   assert.match(blocked.stdout, /SLACK_WEBHOOK_URL is empty/);
 
-  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/proposal.md'), 'Approved-by: ada\n');
-  const stranger = bash(guard, ['edit', 'apps/api/nested/health.js'], { cwd: dir });
+  const stranger = bash(guard, ['edit', 'apps/api/nested/health.js'], { cwd: dir, env: { LABEL_ACTORS: 'plan-approved=ada' } });
   assert.equal(stranger.status, 1);
   assert.match(stranger.stderr, /not approved/);
+
+  // Approved-by in proposal.md is a record, not proof: an agent could have written it.
+  fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/proposal.md'), 'Approved-by: shinz\n');
+  const selfApproved = bash(guard, ['edit', 'apps/api/nested/health.js'], { cwd: dir, env: { PR_LABELS: '' } });
+  assert.equal(selfApproved.status, 1);
+  assert.match(selfApproved.stderr, /not approved/);
 
   fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/proposal.md'), 'Approved-by: shinz\n');
   const nested = bash(guard, ['edit', 'apps/api/nested/health.js'], { cwd: dir });

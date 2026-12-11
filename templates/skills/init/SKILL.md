@@ -1,6 +1,6 @@
 ---
 name: init
-description: Run once after install. Scan the project and fill only blank kit values. Never change a value that is already set, and never set the owner.
+description: Fill the kit values setup left blank. Use once after install, when the user types /sdk:init or check reports placeholders. Scan the project and fill only blank kit values. Never change a value that is already set, and never set the owner.
 ---
 <!-- specs-driven-kit:managed -->
 

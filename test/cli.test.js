@@ -87,7 +87,7 @@ test('claude init merges settings and installs core.hooksPath', () => {
   const settings = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
   assert.equal(settings.env.FOO, 'bar');
   const hookText = JSON.stringify(settings.hooks);
-  assert.match(hookText, /scripts\/guard\.sh claude/);
+  assert.match(hookText, /CLAUDE_PROJECT_DIR}\/scripts\/guard\.sh\\" claude/);
   assert.match(hookText, /scripts\/notify\.sh/);
   if (claude.stdout.includes('core.hooksPath=.githooks')) {
     const hooksPath = spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: dir, encoding: 'utf8' });
@@ -124,7 +124,7 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.match(dry.stdout, /would-create/);
   assert.equal(fs.existsSync(path.join(dir, 'CLAUDE.md')), false);
 
-  const real = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--with', 'mcp,devcontainer', '--levels', '1,2,3,4,5,6,7,8', '--dir', dir]);
+  const real = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--with', 'mcp-db', '--levels', '1,2,3,4,5,6,7,8', '--dir', dir]);
   assert.equal(real.status, 0, real.stderr);
   assert.match(real.stdout, /\d+ created, \d+ merged, \d+ skipped/);
   assert.match(real.stdout, /Next: in the agent chat, type \/sdk:init/);
@@ -160,7 +160,7 @@ test('dry-run writes nothing; init prints next steps and only selected areas', (
   assert.doesNotMatch(ready, /<OWNER_GITHUB>/);
   assert.equal(fs.existsSync(path.join(dir, '.claude/skills/write-tests/SKILL.md')), false);
   assert.match(fs.readFileSync(path.join(dir, '.mcp.json'), 'utf8'), /database-readonly/);
-  assert.doesNotMatch(fs.readFileSync(path.join(dir, '.mcp.json'), 'utf8'), /context7/);
+  assert.match(fs.readFileSync(path.join(dir, '.mcp.json'), 'utf8'), /context7/);
   assert.match(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'), /Read\(\.\/\.env/);
   assert.match(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'), /scripts\/guard.sh/);
   const rejected = run(['init', '--yes', '--tool', 'claude', '--levels', '9', '--dir', tmp()]);
@@ -354,7 +354,7 @@ test('apply rejects an approver who is not a configured human owner', () => {
 
 test('validate --trace and untestable requirements fail', () => {
   const dir = tmp();
-  assert.equal(run(['init', '--yes', '--tool', 'claude', '--levels', '1,3,5', '--dir', dir]).status, 0);
+  assert.equal(run(['init', '--yes', '--tool', 'claude', '--levels', '1,2,3,4,5,6', '--dir', dir]).status, 0);
   fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n');
   assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
   const ignore = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
@@ -471,32 +471,27 @@ test('init keeps a successful install when the agent CLI is missing', () => {
   assert.notEqual(doctor.status, 0);
 });
 
-test('existing lefthook.yml is not silent and a foreign ci.yml gets its own workflow', () => {
+test('an existing lefthook.yml keeps every line and pulls in the kit hooks with extends; a foreign ci.yml gets its own workflow', () => {
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, 'lefthook.yml'), 'pre-commit:\n  commands:\n    lint:\n      run: true\n');
+  const mine = 'pre-commit:\n  commands:\n    lint:\n      run: true\n';
+  fs.writeFileSync(path.join(dir, 'lefthook.yml'), mine);
   fs.mkdirSync(path.join(dir, '.github/workflows'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.github/workflows/ci.yml'), 'name: other\non: [push]\n');
   const first = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--dir', dir]);
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /1 file overlap to settle \(hooks\)/);
-  assert.match(first.stdout, /hooks decision pending/);
-  const init = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--decide', 'hooks=keep-both', '--dir', dir]);
-  assert.equal(init.status, 0, init.stderr);
-  assert.match(init.stdout, /Merge this snippet/);
-  assert.match(init.stdout, /scripts\/pre-commit\.sh/);
-  assert.match(init.stdout, /ci-gates\.sh test/);
-  assert.equal(fs.readFileSync(path.join(dir, 'lefthook.yml'), 'utf8').includes('scripts/pre-commit.sh'), false);
+  assert.match(first.stdout, /merge lefthook\.yml \(kept your hooks; added extends: scripts\/lefthook-sdk\.yml/);
+  const text = fs.readFileSync(path.join(dir, 'lefthook.yml'), 'utf8');
+  assert.ok(text.startsWith(mine), 'their content is untouched');
+  assert.match(text, /extends:\n {2}- scripts\/lefthook-sdk\.yml/);
+  assert.match(fs.readFileSync(path.join(dir, 'scripts/lefthook-sdk.yml'), 'utf8'), /bash scripts\/pre-commit\.sh/);
   assert.equal(fs.readFileSync(path.join(dir, '.github/workflows/ci.yml'), 'utf8'), 'name: other\non: [push]\n');
   assert.match(fs.readFileSync(path.join(dir, '.github/workflows/specs-driven-ci.yml'), 'utf8'), /ci-gates\.sh/);
+  const again = run(['init', '--yes', '--tool', 'claude', '--areas', 'web', '--dir', dir]);
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(fs.readFileSync(path.join(dir, 'lefthook.yml'), 'utf8'), text, 'a re-run adds nothing');
   fillPlaceholders(dir);
-  const missed = run(['check', '--dir', dir]);
-  assert.equal(missed.status, 1);
-  assert.match(missed.stdout, /MISS pre-commit/);
-  fs.writeFileSync(
-    path.join(dir, 'lefthook.yml'),
-    'pre-commit:\n  commands:\n    gates:\n      run: bash scripts/pre-commit.sh\npre-push:\n  commands:\n    test:\n      run: bash scripts/ci-gates.sh test\n',
-  );
-  assert.equal(run(['check', '--dir', dir]).status, 0, run(['check', '--dir', dir]).stdout);
+  const check = run(['check', '--dir', dir]);
+  assert.match(check.stdout, /PASS pre-commit/);
 });
 
 test('re-init keeps custom config modules without --force', () => {

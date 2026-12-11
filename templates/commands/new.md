@@ -1,5 +1,6 @@
 ---
 description: Plan a change, then stop for owner approval.
+argument-hint: "[change-id or idea]"
 ---
 <!-- specs-driven-kit:managed -->
 

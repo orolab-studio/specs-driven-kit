@@ -13,7 +13,7 @@
             REPO: ${{ github.repository }}
             ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
             Read specs-driven/agent-prompt.md and follow it. Do not merge.
-          claude_args: --max-turns 20 --max-budget-usd 5 --permission-mode default --allowedTools "Read,Edit,Write,MultiEdit,Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr view:*),Bash(npm:*),Bash(pnpm:*),Bash(yarn:*),Bash(npx:*),Bash(go:*),Bash(pytest:*),Bash(composer:*),Bash(mvn:*),Bash(cargo:*),Bash(git status:*),Bash(git diff:*),Bash(git add:*),Bash(git commit:*),Bash(git checkout:*),Bash(git push:*)"
+          claude_args: --max-turns 20 --max-budget-usd 5 --permission-mode default --allowedTools "Read,Edit,Write,MultiEdit,Bash(gh issue view *),Bash(gh issue comment *),Bash(gh pr view *),Bash(npm *),Bash(pnpm *),Bash(yarn *),Bash(npx *),Bash(go *),Bash(pytest *),Bash(composer *),Bash(mvn *),Bash(cargo *),Bash(git status *),Bash(git diff *),Bash(git add *),Bash(git commit *),Bash(git checkout *),Bash(git push *)"
       - name: claude-code retry
         id: agent_retry
         if: steps.agent.outcome == 'failure'
@@ -25,7 +25,7 @@
             REPO: ${{ github.repository }}
             ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
             Read specs-driven/agent-prompt.md and follow it. Do not merge.
-          claude_args: --max-turns 20 --max-budget-usd 5 --permission-mode default --allowedTools "Read,Edit,Write,MultiEdit,Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr view:*),Bash(npm:*),Bash(pnpm:*),Bash(yarn:*),Bash(npx:*),Bash(go:*),Bash(pytest:*),Bash(composer:*),Bash(mvn:*),Bash(cargo:*),Bash(git status:*),Bash(git diff:*),Bash(git add:*),Bash(git commit:*),Bash(git checkout:*),Bash(git push:*)"
+          claude_args: --max-turns 20 --max-budget-usd 5 --permission-mode default --allowedTools "Read,Edit,Write,MultiEdit,Bash(gh issue view *),Bash(gh issue comment *),Bash(gh pr view *),Bash(npm *),Bash(pnpm *),Bash(yarn *),Bash(npx *),Bash(go *),Bash(pytest *),Bash(composer *),Bash(mvn *),Bash(cargo *),Bash(git status *),Bash(git diff *),Bash(git add *),Bash(git commit *),Bash(git checkout *),Bash(git push *)"
       - name: claude-code retry 2
         if: steps.agent.outcome == 'failure' && steps.agent_retry.outcome == 'failure'
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1
@@ -35,7 +35,7 @@
             REPO: ${{ github.repository }}
             ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
             Read specs-driven/agent-prompt.md and follow it. Do not merge.
-          claude_args: --max-turns 20 --max-budget-usd 5 --permission-mode default --allowedTools "Read,Edit,Write,MultiEdit,Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr view:*),Bash(npm:*),Bash(pnpm:*),Bash(yarn:*),Bash(npx:*),Bash(go:*),Bash(pytest:*),Bash(composer:*),Bash(mvn:*),Bash(cargo:*),Bash(git status:*),Bash(git diff:*),Bash(git add:*),Bash(git commit:*),Bash(git checkout:*),Bash(git push:*)"
+          claude_args: --max-turns 20 --max-budget-usd 5 --permission-mode default --allowedTools "Read,Edit,Write,MultiEdit,Bash(gh issue view *),Bash(gh issue comment *),Bash(gh pr view *),Bash(npm *),Bash(pnpm *),Bash(yarn *),Bash(npx *),Bash(go *),Bash(pytest *),Bash(composer *),Bash(mvn *),Bash(cargo *),Bash(git status *),Bash(git diff *),Bash(git add *),Bash(git commit *),Bash(git checkout *),Bash(git push *)"
 # tool:codex
       # OIDC alternative: github-oidc true, identity-provider-id, service-account-id, and no openai-api-key.
       - name: codex setup

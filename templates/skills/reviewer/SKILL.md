@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Read-only review before a human reviews the PR. Post a blocking comment with a reason, and attach the evidence. Do not edit files, approve, or merge.
+description: Read-only review before a human reviews the PR. Use when /sdk:check runs or a PR is ready for review. Post a blocking comment with a reason, and attach the evidence. Do not edit files, approve, or merge.
 ---
 <!-- specs-driven-kit:managed -->
 

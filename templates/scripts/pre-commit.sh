@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fast pre-commit: secrets on the staged diff, then format/lint/typecheck when those commands are set.
-# Keep it under 30s [estimate]. Full tests run in CI.
+# Keep it under 30s [estimate] (limits.preCommitSeconds). Full tests run in CI.
 set -euo pipefail
+started="$(date +%s)"
 
 root="$(git rev-parse --show-toplevel)"
 if [[ -f "$root/.worktree.env" ]]; then
@@ -30,3 +31,10 @@ run_line() {
 run_line FORMAT_CMD
 run_line LINT_CMD
 run_line TYPECHECK_CMD
+
+budget="$(awk '/^limits:/ { f = 1; next } f && /^[^ ]/ { f = 0 } f && /^  preCommitSeconds:/ { gsub(/[^0-9]/, "", $2); print $2; exit }' "$root/specs-driven/config.yaml" 2>/dev/null || true)"
+[[ "$budget" =~ ^[1-9][0-9]*$ ]] || budget=30
+took="$(($(date +%s) - started))"
+if [[ "$took" -gt "$budget" ]]; then
+  printf 'warn: pre-commit took %ss; the budget is %ss (limits.preCommitSeconds). Move slow checks to pre-push or CI.\n' "$took" "$budget" >&2
+fi

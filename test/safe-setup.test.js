@@ -114,7 +114,7 @@ test('phase tests blocks source until a human tests-approved label', () => {
   fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/design.md'), '## Files\n\n- `src/`\n');
   fs.writeFileSync(path.join(dir, 'specs-driven/changes/add-health/tasks.md'), '- [ ] one\n');
   fs.writeFileSync(path.join(dir, '.sdk/phase'), 'tests\n');
-  const env = { ...process.env, SDK_SKIP_GH: '1' };
+  const env = { ...process.env, SDK_SKIP_GH: '1', PR_LABELS: 'plan-approved', LABEL_ACTORS: 'plan-approved=shinz' };
   const source = spawnSync('bash', [guard, 'edit', 'src/app.js'], { cwd: dir, encoding: 'utf8', env });
   assert.equal(source.status, 1);
   assert.match(source.stderr, /tests-approved required src\/app.js/);
@@ -128,7 +128,7 @@ test('phase tests blocks source until a human tests-approved label', () => {
   const labeled = spawnSync('bash', [guard, 'edit', 'src/app.js'], {
     cwd: dir,
     encoding: 'utf8',
-    env: { ...env, PR_LABELS: 'tests-approved', LABEL_ACTORS: 'tests-approved=shinz' },
+    env: { ...env, PR_LABELS: 'plan-approved,tests-approved', LABEL_ACTORS: 'plan-approved=shinz,tests-approved=shinz' },
   });
   assert.equal(labeled.status, 0, labeled.stderr);
   const status = run(['status', '--dir', dir], { env });

@@ -6,7 +6,7 @@ import { UsageError, parseArgs } from './args.js';
 import { evaluate } from './check.js';
 import { readConfig, selectedTools } from './config.js';
 import { AREAS, LABELS, PLATFORMS, TOOLS, TOOL_LABELS, packageRoot } from './constants.js';
-import { MODULES, MODULE_IDS, applyModuleChange, enabledModules, moduleById, moduleFlags } from './modules.js';
+import { MODULES, MODULE_IDS, OPTIONAL_IDS, applyModuleChange, enabledModules, moduleById, moduleFlags, pickedModules } from './modules.js';
 import { writeFeatureMap } from './feature-map.js';
 import { fillValues } from './fill.js';
 import { createFix, formatFix } from './fix.js';
@@ -51,7 +51,7 @@ const ALIASES = {
 
 function helpText() {
   return [
-    'npx @orolab/specs-driven-kit@latest [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--levels 1,2,3,...] [--mcp none|db] [--devcontainer|--no-devcontainer] [--with ids] [--without ids] [--force] [--verbose]',
+    'npx @orolab/specs-driven-kit@latest [--tool claude,cursor,codex,kiro] [--platform frontend,backend,fullstack,mobile] [--levels 1,2,3,...] [--mcp none|db] [--devcontainer (turns on L2)] [--with ids] [--without ids] [--force] [--verbose]',
     '  Install or update the kit in this project. Files of tools and platforms you did not select are removed when unedited.',
     '  --exact: use exactly the --tool list (drop other tools). --no-prune: keep files of unselected tools and platforms.',
     '  --yes: no questions. --dry-run: print the plan. --json: machine output. --dir <path>: target repo.',
@@ -61,7 +61,8 @@ function helpText() {
     'bash scripts/sdk status   Active change, phase, and the next step.',
     'bash scripts/sdk check [<id>] [--trace] [--prune] [--json]   Check the repo, the plan, and the gates.',
     'bash scripts/sdk doctor [--tool LIST]   Check the tools on this machine.',
-    'bash scripts/sdk modules | add <id> | remove <id>   List, add, or remove optional modules (mcp, devcontainer). Off by default.',
+    'bash scripts/sdk modules | add <id> | remove <id>   List, add, or remove modules. L2 adds mcp (Context7) and devcontainer; mcp-db is optional (--mcp db|none).',
+    'bash scripts/sdk ruleset   Apply the GitHub ruleset (L5). Setup does this when gh is signed in, the owner is set, and origin is GitHub. Safe to re-run.',
     'bash scripts/sdk audit [--json]   List what the repo has against what the kit adds, and files that do the same job.',
     'bash scripts/sdk decide ID=keep-theirs|replace|keep-both ...   Record the owner\'s choice for an overlap.',
     'bash scripts/sdk fix "<bug>" | - (stdin) [--files a,b] [--req REQ-x] [--hotfix]   Find the requirement a bug came from and open a tier-0 fix change.',
@@ -148,13 +149,13 @@ function formatCheck(result) {
   return lines.join('\n');
 }
 
-// Labels a level uses: tests-approved with L5, lint-config-approved with L6, agent labels with L8.
-const LABEL_LEVELS = { 'tests-approved': 5, 'lint-config-approved': 6, 'agent-ready': 8 };
+// Labels a level uses: plan-approved L3, hotfix and lint-config-approved L5, tests-approved L6, agent-ready L8.
+const LABEL_LEVELS = { 'plan-approved': 3, 'tests-approved': 6, hotfix: 5, 'lint-config-approved': 5, 'agent-ready': 8 };
 
 export function labelsFor(tool, levels = ALL_LEVELS) {
   const all = [...LABELS, [`${tool}-review`, '5319E7', 'Run an extra agent review']];
   return all.filter(([name]) => {
-    const need = name === `${tool}-review` ? 8 : LABEL_LEVELS[name];
+    const need = name === `${tool}-review` ? 5 : LABEL_LEVELS[name];
     return !need || levels.includes(need);
   });
 }
@@ -188,22 +189,26 @@ function detectOwner(dir) {
   return match && !match[1].includes('<') ? match[1] : '';
 }
 
+// Idempotent: GET the repo rulesets first and skip when one with the same name exists.
 function applyRuleset(dir) {
   const config = readConfig(dir);
-  if (!config || String(config.owner || '').includes('<')) {
-    return 'Ruleset not applied. Set the owner in specs-driven/config.yaml.\nFix: sdk setup';
+  if (!config || !config.owner || String(config.owner).includes('<')) {
+    return 'Ruleset not applied: owner not set. Fix: set owner: in specs-driven/config.yaml, then bash scripts/sdk ruleset';
   }
   const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: dir, encoding: 'utf8' });
-  const match = (remote.stdout || '').trim().match(/github\.com[:/]([^/]+)\/([^/.]+)/);
-  if (!match) return 'Ruleset not applied. This repo has no GitHub origin.\nFix: git remote add origin <url>';
+  const match = (remote.stdout || '').trim().match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?$/);
+  if (!match) return 'Ruleset not applied: no GitHub origin. Fix: git remote add origin <url>, then bash scripts/sdk ruleset';
   const file = path.join(dir, 'specs-driven', 'ruleset.json');
-  const result = spawnSync(
-    'gh',
-    ['api', '--method', 'POST', '-H', 'Accept: application/vnd.github+json', `repos/${match[1]}/${match[2]}/rulesets`, '--input', file],
-    { cwd: dir, encoding: 'utf8' },
-  );
-  if (result.status !== 0) return `Ruleset not applied.\nFix: gh auth login\n${(result.stderr || result.stdout || '').trim()}`;
-  return 'Applied the GitHub ruleset.';
+  if (!fs.existsSync(file)) return 'Ruleset not applied: specs-driven/ruleset.json is missing. Fix: sdk setup';
+  const name = JSON.parse(fs.readFileSync(file, 'utf8')).name;
+  const api = `repos/${match[1]}/${match[2]}/rulesets`;
+  const listed = spawnSync('gh', ['api', '-H', 'Accept: application/vnd.github+json', api, '--jq', '.[].name'], { cwd: dir, encoding: 'utf8' });
+  if (listed.error?.code === 'ENOENT') return 'Ruleset not applied: gh is not installed. Fix: install gh, gh auth login, then bash scripts/sdk ruleset';
+  if (listed.status !== 0) return `Ruleset not applied: ${(listed.stderr || '').trim() || 'gh api failed'}. Fix: gh auth login (repo admin), then bash scripts/sdk ruleset`;
+  if ((listed.stdout || '').split('\n').includes(name)) return `Ruleset ${name} already applied.`;
+  const result = spawnSync('gh', ['api', '--method', 'POST', '-H', 'Accept: application/vnd.github+json', api, '--input', file], { cwd: dir, encoding: 'utf8' });
+  if (result.status !== 0) return `Ruleset not applied: ${(result.stderr || result.stdout || '').trim()}. Fix: gh auth login (repo admin), then bash scripts/sdk ruleset`;
+  return `Applied the GitHub ruleset ${name}.`;
 }
 
 
@@ -262,11 +267,17 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
   } catch (error) {
     throw new UsageError(error.message);
   }
-  let components = change.given ? applyModuleChange(enabledModules(config), change) : null;
+  let components = change.given ? applyModuleChange(pickedModules(config), change) : null;
   let levels = null;
   if (flags.levels !== undefined) {
     levels = parseLevels(flags.levels);
     if (!levels) throw new UsageError(`Invalid --levels ${flags.levels}. Use numbers 1-8, for example 1,2,3.\nList: bash scripts/sdk level`);
+  }
+  if (change.levels.length) {
+    const base = levels || levelsOf(config) || DEFAULT_LEVELS;
+    const closed = closeLevels([...base, ...change.levels]);
+    if (closed.levels.length !== base.length) stdout.write(`${closed.notes[0] || `L${change.levels[0]} turned on`} (requested module)\n`);
+    levels = closed.levels;
   }
   // Saved levels; an install without any predates levels and keeps all eight. New installs: L1-L5.
   const defaultLevels = levelsOf(config) || DEFAULT_LEVELS;
@@ -311,8 +322,8 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
         // Optional modules: nothing is selected by default. Enter with none picked is fine.
         components = await multiSelect({
           title: 'Optional modules (none by default)',
-          options: MODULES.map((entry) => ({ value: entry.id, label: entry.label })),
-          selected: enabledModules(config),
+          options: MODULES.filter((entry) => !entry.level).map((entry) => ({ value: entry.id, label: entry.label })),
+          selected: pickedModules(config),
           keys,
           output: stdout,
           allowEmpty: true,
@@ -321,8 +332,8 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
       }
       if (!levels) {
         levels = await multiSelect({
-          title: 'Levels (L1 is always on)',
-          options: LEVELS.map((entry) => ({ value: entry.level, label: `L${entry.level} ${entry.name}${entry.needs.length ? ` (needs ${entry.needs.map((need) => `L${need}`).join(', ')})` : ''}` })),
+          title: 'Level-Up levels (cumulative: a level adds the ones below it)',
+          options: LEVELS.map((entry) => ({ value: entry.level, label: `L${entry.level} ${entry.name}: ${entry.capability}` })),
           selected: defaultLevels,
           keys,
           output: stdout,
@@ -354,7 +365,7 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     modules: parseModulePaths(flags['module-paths']),
     owner: flags.owner || detectOwner(dir),
     force: Boolean(flags.force),
-    components: components || enabledModules(config),
+    components: components || pickedModules(config),
     levels,
   };
   // Opt-in: settle overlaps at setup time (CI, scripts). Otherwise setup never asks; /sdk:init does.
@@ -403,8 +414,8 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     recordManifest(dir, plan);
   }
   const hookChoice = effectiveChoice(dir, 'hooks', planOptions.components, levels);
-  const hookNote = !levels.includes(2)
-    ? 'Git hooks: none (L2 is off; add: bash scripts/sdk level add 2).'
+  const hookNote = !levels.includes(5)
+    ? 'Git hooks: none (L5 is off; add: bash scripts/sdk level add 5).'
     : hookChoice?.choice === 'keep-theirs'
     ? hookChoice.pending
       ? 'Git hooks: left yours alone (hooks decision pending; /sdk:init asks).'
@@ -428,6 +439,9 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     if (linked.length) stdout.write(`Linked Codex prompts into ~/.codex/prompts: ${linked.join(', ')}\n`);
   }
   ensureLabels(dir, selected[0], stdout, levels);
+  if (process.env.SDK_SKIP_GH !== '1' && (levelsOf(readConfig(dir)) || ALL_LEVELS).includes(5)) {
+    stdout.write(`${applyRuleset(dir)}\n`);
+  }
   stdout.write('Next: in the agent chat, type /sdk:init\n');
   return 0;
 }
@@ -438,7 +452,10 @@ function fillOwner(dir, owner) {
     const file = path.join(dir, rel);
     if (!fs.existsSync(file)) continue;
     const text = fs.readFileSync(file, 'utf8');
-    const next = text.replaceAll('<OWNER_GITHUB>', owner).replaceAll('<OWNER>', owner);
+    const next = text
+      .replace(/^# Replace \S+ with the GitHub login that reviews kit files\. The @ is already here\.$/m, '# The owner reviews kit, CI, agent, and lint files. Change it: npx @orolab/specs-driven-kit --owner LOGIN')
+      .replaceAll('<OWNER_GITHUB>', owner)
+      .replaceAll('<OWNER>', owner);
     if (next !== text) fs.writeFileSync(file, next);
   }
 }
@@ -487,8 +504,12 @@ export async function main(argv, io = {}) {
     if (normalized === 'setup') return await setup({ flags, dir, stdout, stderr, isTTY, stdin: io.stdin || stdin });
 
     if (normalized === 'add' || normalized === 'remove') {
-      if (!rest.length) throw new UsageError(`usage: sdk ${normalized} <${MODULE_IDS.join('|')}> ...`);
-      for (const name of rest) if (!moduleById(name)) throw new UsageError(`Unknown module: ${name}. Available: ${MODULE_IDS.join(', ')}. List: sdk modules`);
+      if (!rest.length) throw new UsageError(`usage: sdk ${normalized} <${OPTIONAL_IDS.join('|')}> ...`);
+      for (const name of rest) {
+        const entry = moduleById(name);
+        if (!entry) throw new UsageError(`Unknown module: ${name}. Available: ${OPTIONAL_IDS.join(', ')}. List: sdk modules`);
+        if (entry.level) throw new UsageError(`${name} is part of L${entry.level}. Use: bash scripts/sdk level ${normalized} ${entry.level}`);
+      }
       if (!readConfig(dir)) throw new UsageError('No specs-driven/config.yaml. Run setup first.');
       // Same path as setup, with the saved selection plus or minus these modules. remove keeps edited files.
       const key = normalized === 'add' ? 'with' : 'without';
@@ -512,7 +533,7 @@ export async function main(argv, io = {}) {
         if (given.includes(1)) throw new UsageError('L1 is the core and stays on.');
         const dropped = dropLevels(current, given);
         next = dropped.levels;
-        if (dropped.extra.length) stdout.write(`${dropped.extra.map((level) => `L${level}`).join(', ')} also removed: they need ${given.filter((level) => LEVELS.some((entry) => entry.needs.includes(level))).map((level) => `L${level}`).join(', ')}\n`);
+        if (dropped.extra.length) stdout.write(`${dropped.extra.map((level) => `L${level}`).join(', ')} also removed: levels are cumulative, so they need L${Math.min(...given)}\n`);
       }
       // Same path as setup with the saved selection and the new levels. Removing keeps edited files.
       return await setup({ flags: { ...flags, yes: true, levels: next.join(',') }, dir, stdout, stderr, isTTY: false, stdin: io.stdin || stdin });
@@ -520,8 +541,9 @@ export async function main(argv, io = {}) {
 
     if (normalized === 'modules') {
       const enabled = enabledModules(readConfig(dir));
-      const list = MODULES.map((entry) => ({ id: entry.id, on: enabled.includes(entry.id), label: entry.label, description: entry.description, files: entry.touches }));
-      emit(stdout, flags, { ok: true, modules: list }, list.map((entry) => `${entry.on ? '[on] ' : '[off]'} ${entry.id}  ${entry.label}\n      ${entry.description}\n      files: ${entry.files.join(', ')}\n      ${entry.on ? `remove: bash scripts/sdk remove ${entry.id}` : `add: bash scripts/sdk add ${entry.id}`}`).join('\n'));
+      const list = MODULES.map((entry) => ({ id: entry.id, on: enabled.includes(entry.id), level: entry.level || null, label: entry.label, description: entry.description, files: entry.touches }));
+      const how = (entry) => (entry.level ? `part of L${entry.level} (bash scripts/sdk level)` : entry.on ? `remove: bash scripts/sdk remove ${entry.id}` : `add: bash scripts/sdk add ${entry.id}`);
+      emit(stdout, flags, { ok: true, modules: list }, list.map((entry) => `${entry.on ? '[on] ' : '[off]'} ${entry.id}  ${entry.label}\n      ${entry.description}\n      files: ${entry.files.join(', ')}\n      ${how(entry)}`).join('\n'));
       return 0;
     }
 
@@ -537,7 +559,7 @@ export async function main(argv, io = {}) {
         areas: areasFor(platforms),
         exactAreas: true,
         owner: config?.owner || '<OWNER>',
-        components: applyModuleChange(enabledModules(config), moduleFlags(flags)),
+        components: applyModuleChange(pickedModules(config), moduleFlags(flags)),
         levels: (flags.levels && parseLevels(flags.levels)) || levelsOf(config) || DEFAULT_LEVELS,
       });
       if (flags.json) stdout.write(`${JSON.stringify(report, null, 2)}\n`);
@@ -634,7 +656,7 @@ export async function main(argv, io = {}) {
       const result = evaluate(dir);
       const lines = [formatCheck(result)];
       // AC ids in test names are a TDD gate (L5).
-      const traceOn = Boolean(flags.trace) && (levelsOf(readConfig(dir)) || ALL_LEVELS).includes(5);
+      const traceOn = Boolean(flags.trace) && (levelsOf(readConfig(dir)) || ALL_LEVELS).includes(6);
       let ok = result.ok;
       if (fs.existsSync(path.join(dir, 'specs-driven', 'config.yaml'))) {
         const payload = id
@@ -676,7 +698,7 @@ export async function main(argv, io = {}) {
     }
 
     if (normalized === 'validate') {
-      const trace = Boolean(flags.trace) && (levelsOf(readConfig(dir)) || ALL_LEVELS).includes(5);
+      const trace = Boolean(flags.trace) && (levelsOf(readConfig(dir)) || ALL_LEVELS).includes(6);
       const payload = id
         ? { ok: true, results: [validateChange(dir, id, { trace })], specErrors: [] }
         : validateWorkspace(dir, { trace });
