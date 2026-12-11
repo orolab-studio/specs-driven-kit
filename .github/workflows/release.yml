@@ -49,6 +49,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           npm version "$VERSION" --no-git-tag-version
+          node scripts/sync-readme-version.mjs
           git commit -am "chore(release): v${VERSION} [skip ci]"
           git tag "v${VERSION}"
           npm publish --access public
