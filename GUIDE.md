@@ -4,20 +4,20 @@ A short guide for people who use the kit: what it installs in your repo, what ea
 
 ## What it is and why
 
-AI coding agents work faster than people can review. This kit makes them work from an approved plan: the agent writes a plan, the owner approves it, the agent writes failing tests, the owner approves those, and only then does the agent write code. Hooks, git hooks, and CI enforce each step, and a reviewer agent checks the PR before a human merges it. It works with Claude Code, Cursor, Codex, and Kiro on any stack.
+AI coding agents work faster than people can review. This kit gives agents a plan and review workflow. With L6 enabled, the agent writes failing tests after plan approval and waits for a separate owner approval before implementing. A fresh L1–L5 install does not add that second approval step. Hooks, git hooks, and CI enforce each step, and a reviewer agent checks the PR before a human merges it. It works with Claude Code, Cursor, Codex, and Kiro on any stack.
 
 ## How it works
 
-![specs-driven-kit overview](docs/diagrams/overview.svg)
+![specs-driven-kit overview with L6 enabled](https://raw.githubusercontent.com/orolab-studio/specs-driven-kit/v0.9.0/docs/diagrams/overview.svg)
 
-*Editable source: [`docs/diagrams/overview.drawio`](docs/diagrams/overview.drawio) (open it in [diagrams.net](https://app.diagrams.net)).*
+*Editable source: [`docs/diagrams/overview.drawio`](https://github.com/orolab-studio/specs-driven-kit/blob/v0.9.0/docs/diagrams/overview.drawio) (open it in [diagrams.net](https://app.diagrams.net)).*
 
-The diagram is the main flow: setup, the agent writes a plan, the owner approves (once for the plan, once for the tests), the agent writes tests and then code, checks and review run, and the PR is merged. The steps below add the detail; every file is listed in [Files the kit installs](#files-the-kit-installs).
+The diagram shows the full L6 flow, with separate approvals for the plan and the failing tests. Without L6, tests and code are written together after plan approval. The steps below add the detail; every file is listed in [Files the kit installs](#files-the-kit-installs).
 
 1. **Setup.** `sdk setup` asks for your tools, platforms, optional modules, and levels (L1–L8, see [Levels](#levels)), then writes only the files for that choice. It records file hashes in `specs-driven/manifest.json`, so later runs update unedited kit files and remove files of choices you dropped, but keep anything you edited. It installs git hooks (Lefthook if available, else `.githooks`) and creates the GitHub labels when `gh` is logged in.
-2. **Init, once.** In the agent chat, `/sdk:init` first settles the file overlaps setup found (it explains each one, asks you, and runs `sdk decide`), then fills build/test/lint commands and module paths, tunes the rules and `REVIEW.md`, and writes baseline specs for existing features.
+2. **Init, once.** Use `/sdk:init` or, in Codex, the `init` project skill. It first settles the file overlaps setup found (it explains each one, asks you, and runs `sdk decide`), then fills build/test/lint commands and module paths, tunes the rules and `REVIEW.md`, and writes baseline specs for existing features.
 3. **Plan.** `/sdk:new <id> <goal>` writes a change under `specs-driven/changes/<id>/` and opens a draft PR. The owner adds `plan-approved`.
-4. **Tests, then code.** With L6, `/sdk:code` writes failing tests and stops. The owner adds `tests-approved`, which freezes the tests. `/sdk:code` again implements until they pass. `scripts/guard.sh`, called by every tool's hook, blocks edits outside the plan, edits before approval, edits to existing tests and applied migrations, secret reads, and destructive commands.
+4. **Tests, then code.** With L6, `/sdk:code` writes failing tests and stops. The owner adds `tests-approved`, which freezes the tests. `/sdk:code` again implements until they pass. Without L6, the agent writes tests and code together without waiting for `tests-approved`. `scripts/guard.sh`, called by every tool's hook, blocks edits outside the plan, edits before approval, edits to existing tests and applied migrations, secret reads, and destructive commands.
 5. **Gates and PR.** `/sdk:check` runs the gates and the local reviewer and updates the PR. Pre-commit checks secrets, format, lint, and typecheck; pre-push runs tests.
 6. **CI and review.** `ci.yml` runs the same gates plus Semgrep, dependency review, plan checks, diff gates, and the AC-to-test trace. `agent-review.yml` runs the reviewer agent on non-draft PRs (3 automatic runs at most). A code owner approves and merges.
 7. **Archive.** `/sdk:done` merges the change's spec delta into `specs-driven/specs/` and refreshes `specs-driven/feature-map.md`. How your project releases is up to you; the kit adds no release pipeline.
@@ -27,10 +27,9 @@ The diagram is the main flow: setup, the agent writes a plan, the owner approves
 ```bash
 cd my-repo
 npx --yes @orolab/specs-driven-kit@latest setup   # pick tools, platforms, modules with arrow keys, Space, Enter
-# then, in the agent chat:
-/sdk:init        # once
-/sdk             # any time: status and the next step
 ```
+
+**In the agent chat:** run `/sdk:init` once if your agent supports the SDK slash commands. In Codex, open the repo and ask: “Use the `init` project skill to finish Specs-Driven Kit setup.” For the current state and next step, run `bash scripts/sdk status` in the terminal.
 
 - In CI or a script: `npx --yes @orolab/specs-driven-kit@latest setup --tool claude --platform fullstack --yes`.
 - Setup only asks tools, platforms, modules and levels. If your files overlap kit files (your CI, PR template, `CLAUDE.md`, husky, ...), it keeps yours and prints `N file overlaps to settle: run /sdk:init in your agent`; `/sdk:init` asks you about them in chat.
@@ -49,12 +48,12 @@ Needs Node 18+, bash, and git. `gh` (logged in) creates labels and draft PRs. `s
 | `/sdk:init` | Settles the file overlaps setup left in `pending-decisions.json` (asks you in chat), fills blank commands and paths, tunes rules and `REVIEW.md`, writes baseline specs | Once after install (and after big repo changes) |
 | `/sdk:ask` | Read-only questions; the guard blocks writes | Exploring code before planning |
 | `/sdk:new <id> <goal>` | Writes the plan (proposal, design, tasks, spec delta), validates it, opens a draft PR, stops | Start of every change |
-| `/sdk:code` | Writes failing tests and stops; after `tests-approved`, implements and ticks `tasks.md` | After `plan-approved`, then after `tests-approved` |
+| `/sdk:code` | With L6, writes failing tests and stops for `tests-approved` before implementing. Without L6, writes tests and code together | After `plan-approved`; run again after `tests-approved` if L6 is on |
 | `/sdk:check` | Runs `sdk check <id> --trace` and the reviewer skill, updates the PR | Before marking the PR ready |
 | Just describe the bug in chat (or `/sdk:fix`) | Any language; a pasted stack trace is fine. The `fix` skill starts on its own and finds the requirement the bug breaks (under the hood it calls `sdk fix`, which reads changed files, AC tags in nearby tests and keywords). With one strong match the agent names it in plain words and goes on; otherwise it asks you one short question. It opens a tier-0 fix change linked to that requirement, writes one failing repro test and a minimal fix. No `plan-approved` wait: review happens on the PR. It reads only the helper's few lines, never whole specs | A bug in a feature that already shipped |
 | `/sdk:done` | Runs `sdk archive <id>`: merges spec deltas, refreshes the feature map | After the PR is merged |
 
-Codex uses `/prompts:sdk-new` and so on (`.codex/prompts/`); Kiro uses `.kiro/prompts/`.
+Codex uses the installed project skills under `.agents/skills/`. For example, ask: “Use the `spec-change` skill to plan a password reset link that expires after 15 minutes.” For approved changes, ask to use the `implementer` skill; when L6 is on, use `test-writer` first and wait for the tests approval. The `.codex/prompts/` files are legacy. Kiro prompts are in `.kiro/prompts/`.
 
 ### In the terminal
 
@@ -80,7 +79,7 @@ Codex uses `/prompts:sdk-new` and so on (`.codex/prompts/`); Kiro uses `.kiro/pr
 
 ## Levels
 
-Levels L1–L8 follow the Level-Up spec and are cumulative. New installs get L1–L5. The full table (spec gate, kit, what enforces it), the levels that start earlier than the spec, and the checklist of rules the kit cannot enforce are in [README › Levels](README.md#levels).
+Levels L1–L8 follow the Level-Up spec and are cumulative. New installs get L1–L5. A saved v0.8.0 L1–L5 setup migrates to L1–L6 to keep its test-first behavior. Explicit `--levels` arguments use the new numbering; choose `--levels 6` if your install script should keep L6 enabled. The full table (spec gate, kit, what enforces it), the levels that start earlier than the spec, and the checklist of rules the kit cannot enforce are in [README › Levels](README.md#levels).
 
 ```bash
 bash scripts/sdk level            # on/off for each level and what it adds
@@ -132,7 +131,7 @@ The example paths are for Claude Code with the fullstack platform. **Edit?** say
 
 | Path | Purpose and what it does | Read by | Edit? | Brought by |
 | --- | --- | --- | --- | --- |
-| `.claude/commands/sdk.md`, `.claude/commands/sdk/{init,ask,new,code,check,done}.md` | The `/sdk` commands (thin wrappers that call `bash scripts/sdk` and a skill). Cursor: `.cursor/commands/`; Codex: `.codex/prompts/sdk-*.md` (linked into `~/.codex/prompts`); Kiro: `.kiro/prompts/` | The agent's chat | No | Each tool |
+| `.claude/commands/sdk.md`, `.claude/commands/sdk/{init,ask,new,code,check,done}.md` | The `/sdk` commands (thin wrappers that call `bash scripts/sdk` and a skill). Cursor: `.cursor/commands/`; Kiro: `.kiro/prompts/`. Codex's `.codex/prompts/` files are legacy; use the project skills below | The agent's chat | No | Each tool |
 | `<skills>/spec-change/` | Writes the plan: proposal, design, tasks, spec delta | `/sdk:new` | No | Always |
 | `<skills>/test-writer/` | Writes one failing test per behavior or `AC-` id | `/sdk:code` | No | Always |
 | `<skills>/implementer/` | Implements `tasks.md` inside the plan, never touching tests | `/sdk:code` | No | Always |
@@ -199,7 +198,7 @@ The example paths are for Claude Code with the fullstack platform. **Edit?** say
 
 ## Typical workflows
 
-**A new feature, end to end.** `/sdk:new forgot-password: email a reset link valid 15 minutes` writes the plan and opens a draft PR. The owner reads it and adds `plan-approved`. `/sdk:code` pushes failing tests; the owner adds `tests-approved`. `/sdk:code` again implements until tests pass. `/sdk:check` runs the gates and the reviewer and updates the PR. Mark it *Ready for review*; CI and the agent review run. A code owner approves and merges. `/sdk:done` archives the change and updates the specs.
+**A new feature, end to end (L6 enabled).** `/sdk:new forgot-password: email a reset link valid 15 minutes` writes the plan and opens a draft PR. The owner reads it and adds `plan-approved`. `/sdk:code` pushes failing tests; the owner adds `tests-approved`. `/sdk:code` again implements until tests pass. `/sdk:check` runs the gates and the reviewer and updates the PR. Mark it *Ready for review*; CI and the agent review run. A code owner approves and merges. `/sdk:done` archives the change and updates the specs.
 
 **Join an existing repo.** Run setup. It asks no overlap questions: where your CI, PR template, husky, `CLAUDE.md`, ... does the same job as a kit file, it keeps yours, adds nothing next to it, writes the overlap to `specs-driven/pending-decisions.json` and prints one line, for example `3 file overlaps to settle (instructions, pr-template, ci): run /sdk:init in your agent`. In the agent chat, `/sdk:init` explains each one with a recommendation, asks you, records your answer with `sdk decide` and does the merge work (kit gates into your CI, the checklist into your PR template). `sdk check` and `sdk status` show open overlaps until then. For CI or scripts, `sdk setup --yes --decide ci=keep-theirs,hooks=keep-both` settles them at setup time (opt-in). `sdk audit` (read-only) shows the full report any time.
 
@@ -216,7 +215,7 @@ The example paths are for Claude Code with the fullstack platform. **Edit?** say
 - **The agent says an edit is blocked.** The guard is working: check that the PR has `plan-approved` from an owner and that the path is listed in `design.md`. If the plan changed, update the plan first.
 - **`sdk check` shows `MISS placeholders`.** Commands or paths are still `<...>`. Run `/sdk:init` or `sdk fill KEY=VALUE`.
 - **`sdk check` shows `MISS decisions` or setup prints `file overlaps to settle`.** Setup found your own files doing the same job as kit files and kept yours. Run `/sdk:init` in the agent chat; it explains each overlap, asks you, and runs `sdk decide`. Without an agent: `bash scripts/sdk audit`, then `bash scripts/sdk decide <id>=keep-theirs|replace|keep-both`. The open list is `specs-driven/pending-decisions.json`.
-- **Setup does not show the Optional modules question (MCP, devcontainer).** The first line shows the version that is running: `specs-driven-kit 0.x.y setup`. If it is old, or that line is missing (versions before 0.5.1), your runner served a cached copy: `npx` without a version, or `pnpm dlx` with an old cache. Run `npx --yes @orolab/specs-driven-kit@latest setup` (or `pnpm dlx @orolab/specs-driven-kit@latest setup`). On a terminal the question is asked on every run, also with `--tool`/`--platform`, and your saved modules are preselected. Only `--yes`, `--json`, or a module flag (`--mcp`, `--devcontainer`, `--with`, `--without`) skips it.
+- **Setup does not show the Optional modules question (MCP, devcontainer).** The first line shows the version that is running: `specs-driven-kit 0.x.y setup`. If it is old, or that line is missing (versions before 0.5.1), check whether your runner returned a cached version. Run `npx --yes @orolab/specs-driven-kit@latest setup` (or `pnpm dlx @orolab/specs-driven-kit@latest setup`). On a terminal the question is asked on every run, also with `--tool`/`--platform`, and your saved modules are preselected. Only `--yes`, `--json`, or a module flag (`--mcp`, `--devcontainer`, `--with`, `--without`) skips it.
 - **Why not `gitleaks/gitleaks-action`?** From v2 it needs a paid `GITLEAKS_LICENSE` for organization repos. The kit ships `.github/actions/gitleaks`, which runs the same open-source gitleaks CLI, checks the release checksum, and caches the binary (`actions/cache`, key `gitleaks-<version>-<os_arch>`), so only the first run downloads it. Change the version with `with: version: 8.x.y`.
 - **Labels were not created.** Run `gh auth login`, then setup again.
 - **`Unknown command: modules` from `bash scripts/sdk`.** `scripts/sdk` runs the kit version recorded at install, and that version predates modules. Re-run `npx --yes @orolab/specs-driven-kit@latest setup`.

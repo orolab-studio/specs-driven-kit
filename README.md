@@ -1,6 +1,6 @@
 # specs-driven-kit
 
-Adds a specs-driven AI workflow to any repo: plan → owner approves → failing tests → owner approves → code → review. Works with Claude Code, Cursor, Codex, and Kiro. Node 18+.
+Adds a specs-driven AI workflow to any repo: plan, implement, check, and review. A fresh install uses L1–L5. Turn on L6 for the separate failing-test and owner-approval step before implementation. Works with Claude Code, Cursor, Codex, and Kiro. Node 18+.
 
 **Guide: [GUIDE.md](GUIDE.md)** explains, with a diagram, what setup installs in your repo, what each file does, the commands, the optional modules, and typical workflows.
 
@@ -12,7 +12,7 @@ npx @orolab/specs-driven-kit@latest
 
 `@latest` matters: `pnpx` (`pnpm dlx`) caches packages for about a day, so a bare package name can run an old version. `@latest` forces a fresh one.
 
-Pick tools and platforms (↑/↓, Space, Enter). Then type `/sdk:init` in the agent chat. Re-run to update; your files are kept. Without npm: `npx github:orolab-studio/specs-driven-kit`.
+Pick tools and platforms (↑/↓, Space, Enter). Then run `/sdk:init` in an agent with SDK slash commands. In Codex, open the repo and ask: “Use the `init` project skill to finish Specs-Driven Kit setup.” Re-run to update; your edits are kept. Without npm: `npx github:orolab-studio/specs-driven-kit`.
 
 Only the tool and platform you pick are installed. Re-run setup with a different choice and the kit removes the files of what you dropped, but only files it wrote that you have not edited (`specs-driven/manifest.json` records their hashes). Edited files stay and are listed as `kept`. The summary line shows `N removed`. Flags: `--exact` makes `--tool` the full list (drops other tools), `--no-prune` skips removal, `--dry-run` lists what would go.
 
@@ -33,7 +33,7 @@ Levels follow the Level-Up spec and are cumulative: turning on a level turns on 
 
 **Earlier than the spec.** The spec lists "no destructive commands" under L5. The kit blocks them from L2, together with secret reads, because both come from the same guard. The spec allows a tool to arrive earlier than its level.
 
-`--levels 1,2,3,5` picks levels in CI (closed downward: this installs L1–L5). `bash scripts/sdk level` shows what is on; `level add 6`, `remove 7`, `set 1,2,3` change it. Removing a level removes every level above it and deletes only unedited files. Configs from before Level-Up are migrated on the next setup.
+`--levels 1,2,3,5` picks levels in CI (closed downward: this installs L1–L5). `bash scripts/sdk level` shows what is on; `level add 6`, `remove 7`, `set 1,2,3` change it. Removing a level removes every level above it and deletes only unedited files. On upgrade from v0.8.0, saved L1–L5 migrates to L1–L6 to keep test-first approval. Explicit `--levels` values use the new numbering: pass `--levels 6` if an install script should keep L6 (and all lower levels) enabled.
 
 ### Not enforceable: checklist for people
 
@@ -72,23 +72,23 @@ With L2, `.devcontainer/` is committed. setup fills the image and install comman
 | `/sdk:init` | Once after install: fill build/test/lint commands, module paths, rules, `REVIEW.md`, baseline specs |
 | `/sdk:ask` | Read-only questions about the code |
 | `/sdk:new <id> <goal>` | Write the plan, open a draft PR, stop |
-| `/sdk:code` | Write failing tests and stop; after `tests-approved`, implement (without L5: tests and code together, no stop) |
+| `/sdk:code` | With L6, write failing tests and stop for `tests-approved` before implementing. Without L6, write tests and code together |
 | `/sdk:check` | Gates (lint, test, secrets, AC↔test trace) and local review; update the PR |
 | Just describe the bug in chat | Any language; a pasted stack trace is fine. The `fix` skill starts on its own, tells you which existing requirement the bug breaks (or asks one short question if unsure), writes a failing repro test and a minimal fix. Small fixes edit code right away, no `plan-approved`: review happens on the PR. `/sdk:fix` is an optional shortcut |
 | `/sdk:done` | After merge: archive the change, update specs and the feature map |
 | `bash scripts/sdk check` | The same checks from a terminal |
 
-Codex: `/prompts:sdk-new` and so on. Kiro: `.kiro/prompts/`.
+In Codex, ask for the project skills under `.agents/skills/` by name. For example: “Use the `spec-change` skill to plan a password reset link that expires after 15 minutes.” Use `bash scripts/sdk status` to see the next step. The `/prompts:sdk-*` commands are legacy. Kiro prompts are in `.kiro/prompts/`.
 
 ## One task end to end
 
-One branch and one PR per task. This is the full flow; without L5 steps 3–4 are skipped.
+One branch and one PR per task. This example shows the full flow with L6 enabled. Without L6, skip steps 3–4 and write tests and code together in step 5.
 
 1. Chat: `/sdk:new forgot-password: email a reset link valid 15 minutes`. The agent writes the plan and opens a draft PR.
 2. GitHub: the owner reads the plan and adds `plan-approved`.
 3. Chat: `/sdk:code`. The agent pushes failing tests and stops.
 4. GitHub: the owner reads the tests and adds `tests-approved`.
-5. Chat: `/sdk:code` again. The agent implements until the tests pass. CI rejects test edits.
+5. Chat: `/sdk:code`. The agent implements until the tests pass. With L6, CI rejects edits to the approved tests.
 6. Chat: `/sdk:check`. Gates and local review run; the PR is updated.
 7. GitHub: mark the PR *Ready for review*. CI and the agent review run (3 automatic runs at most; re-run with the `<tool>-review` label or an `@<tool> review` comment).
 8. GitHub: approve and merge.
@@ -112,7 +112,7 @@ Setup creates them when `gh` is logged in. An owner is the `owner` in `specs-dri
 | Doc | What it covers |
 | --- | --- |
 | [GUIDE.md](GUIDE.md) | **Guide**: how the kit works (diagram), every installed file and its purpose, commands, modules, workflows, FAQ |
-| [docs/diagrams/overview.drawio](docs/diagrams/overview.drawio) | Editable source of the guide diagram (diagrams.net) |
+| [docs/diagrams/overview.drawio](https://github.com/orolab-studio/specs-driven-kit/blob/v0.9.0/docs/diagrams/overview.drawio) | Editable source of the guide diagram (diagrams.net) |
 | [PLAYBOOK](templates/PLAYBOOK.md) | Technical detail, installed as `specs-driven/PLAYBOOK.md` |
 | [GOVERNANCE](GOVERNANCE.md) | Ownership |
 | [RELEASING.md](RELEASING.md) | Release pipeline |
