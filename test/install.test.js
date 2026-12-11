@@ -136,9 +136,10 @@ test('non-TTY flags pick tools and platforms; saved choices are reused', () => {
   assert.equal(run(['--platform', 'desktop', '--dir', dir]).status, 2);
 });
 
-test('fill writes blanks only and rejects owner keys', () => {
+test('fill writes blanks and rejects owner keys', () => {
   const dir = tmp();
   assert.equal(run(['--tool', 'claude', '--platform', 'backend', '--dir', dir]).status, 0);
+  fs.mkdirSync(path.join(dir, 'server'));
   fs.writeFileSync(path.join(dir, 'scripts/commands.env'), 'LINT_CMD=<LINT_CMD>\nTEST_CMD=make test\nBUILD_CMD=\n');
   const result = run(['fill', 'LINT_CMD=ruff check .', 'TEST_CMD=pytest', 'BUILD_CMD=make', 'modules.backend=server', 'owner=me', 'OWNER_GITHUB=me', 'NOPE=1', '--dir', dir]);
   assert.equal(result.status, 1);

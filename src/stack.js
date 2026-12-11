@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_MODULES } from './constants.js';
+import { detectedPackageManager, workspacePackages } from './workspaces.js';
 
 function onPath(bin) {
   return spawnSync('which', [bin], { encoding: 'utf8' }).status === 0;
@@ -30,30 +31,36 @@ export function detectTools(dir) {
   return tools;
 }
 
+function dependencies(manifest) {
+  return { ...(manifest.dependencies || {}), ...(manifest.devDependencies || {}), ...(manifest.peerDependencies || {}) };
+}
+
+const WEB = /^(react|react-dom|vue|svelte|next|nuxt|@angular\/core|astro)$/;
+const BACKEND = /^(express|fastify|koa|hono|@nestjs\/core)$/;
+const MOBILE = /^(react-native|expo)$/;
+const hasDep = (manifest, pattern) => Object.keys(dependencies(manifest)).some((name) => pattern.test(name));
+
 export function detectStack(dir) {
   const pkg = readJson(dir, 'package.json') || {};
-  const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
-  const names = Object.keys(deps);
-  const dep = (re) => names.some((name) => re.test(name));
+  const packages = workspacePackages(dir, pkg);
+  const deps = Object.assign({}, ...packages.map(({ manifest }) => dependencies(manifest)), dependencies(pkg));
+  const dep = (re) => Object.keys(deps).some((name) => re.test(name));
   const kinds = [];
-  if (has(dir, 'package.json')) kinds.push('node');
+  if (has(dir, 'package.json') || packages.length) kinds.push('node');
   if (has(dir, 'pyproject.toml') || has(dir, 'requirements.txt') || has(dir, 'setup.py')) kinds.push('python');
   if (has(dir, 'go.mod')) kinds.push('go');
   if (has(dir, 'pom.xml') || has(dir, 'build.gradle') || has(dir, 'build.gradle.kts')) kinds.push('jvm');
   if (has(dir, 'pubspec.yaml')) kinds.push('flutter');
+  if (has(dir, 'Cargo.toml')) kinds.push('rust');
+  if (has(dir, 'Gemfile')) kinds.push('ruby');
+  if (has(dir, 'composer.json')) kinds.push('php');
+  const dirExists = (rel) => validModulePath(dir, rel);
   const areas = [];
-  if (dep(/^(react|react-dom|vue|svelte|next|nuxt|@angular\/core|astro)$/) || has(dir, 'index.html')) areas.push('web');
-  if (
-    kinds.some((kind) => kind === 'python' || kind === 'go' || kind === 'jvm') ||
-    dep(/^(express|fastify|koa|hono|@nestjs\/core)$/)
-  ) {
-    areas.push('backend');
-  }
-  if (has(dir, 'prisma/schema.prisma') || has(dir, 'db') || has(dir, 'migrations')) areas.push('db');
-  if (has(dir, 'pubspec.yaml') || has(dir, 'android') || has(dir, 'ios') || dep(/^(react-native|expo)$/)) {
-    areas.push('mobile');
-  }
-  return { kinds, areas, scripts: pkg.scripts || {}, deps };
+  if (dep(WEB) || has(dir, 'index.html') || dirExists('apps/web')) areas.push('web');
+  if (kinds.some((kind) => ['python', 'go', 'jvm', 'rust', 'ruby', 'php'].includes(kind)) || dep(BACKEND) || dirExists('apps/api')) areas.push('backend');
+  if (has(dir, 'prisma/schema.prisma') || dirExists('db') || dirExists('migrations')) areas.push('db');
+  if (has(dir, 'pubspec.yaml') || dirExists('android') || dirExists('ios') || dep(MOBILE) || dirExists('apps/mobile')) areas.push('mobile');
+  return { kinds, areas, scripts: pkg.scripts || {}, deps, rootDeps: dependencies(pkg), packageManager: detectedPackageManager(dir, pkg), workspacePackages: packages };
 }
 
 export function platformsFromAreas(areas) {
@@ -79,21 +86,37 @@ export function mutationSuggestion(stack) {
   return '';
 }
 
-export function detectModules(dir) {
+// A module must be an actual directory inside this checkout. Reject absolute
+// paths, dot-dot segments and symlinked folders that leave the checkout.
+export function validModulePath(dir, rel) {
+  if (typeof rel !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(rel) || rel.startsWith('/') || rel.split('/').includes('..')) return false;
+  try {
+    const root = fs.realpathSync(dir);
+    const full = fs.realpathSync(path.join(dir, rel));
+    return (full === root || full.startsWith(`${root}${path.sep}`)) && fs.statSync(full).isDirectory();
+  } catch { return false; }
+}
+
+export function detectModules(dir, stack = detectStack(dir)) {
   const modules = {};
-  const dirExists = (rel) => {
-    const full = path.join(dir, rel);
-    return fs.existsSync(full) && fs.statSync(full).isDirectory();
+  const choose = (area, candidates = [], pattern) => {
+    const known = [DEFAULT_MODULES[area], ...candidates].find((rel) => validModulePath(dir, rel));
+    if (known) return known;
+    if (pattern) {
+      const matches = stack.workspacePackages.filter(({ manifest }) => hasDep(manifest, pattern));
+      if (matches.length === 1) return matches[0].rel;
+    }
+    return '';
   };
-  if (dirExists('src') && !dirExists('apps/web')) modules.web = 'src';
-  if (dirExists('src') && !dirExists('apps/api')) modules.backend = 'src';
-  if (!modules.web && dirExists('app') && !dirExists('apps/web')) modules.web = 'app';
-  if (!modules.backend && dirExists('app') && !dirExists('apps/api')) modules.backend = 'app';
-  if (dirExists('apps/web')) modules.web = 'apps/web';
-  if (dirExists('apps/api')) modules.backend = 'apps/api';
-  if (dirExists('db')) modules.db = 'db';
-  if (dirExists('apps/mobile')) modules.mobile = 'apps/mobile';
-  return { ...DEFAULT_MODULES, ...modules };
+  const rootCode = ['src', 'app'].filter((rel) => validModulePath(dir, rel));
+  const picks = {
+    web: choose('web', ['web', 'frontend'], WEB) || (stack.areas.includes('web') ? rootCode[0] : ''),
+    backend: choose('backend', ['api', 'server', 'backend'], BACKEND) || (stack.areas.includes('backend') ? rootCode[0] : ''),
+    db: choose('db', ['prisma', 'migrations']),
+    mobile: choose('mobile', ['mobile'], MOBILE) || (stack.kinds.includes('flutter') && validModulePath(dir, 'lib') ? 'lib' : ''),
+  };
+  for (const [area, rel] of Object.entries(picks)) if (rel) modules[area] = rel;
+  return modules;
 }
 
 function textHas(dir, name, files) {
@@ -129,13 +152,56 @@ export function boundarySuggestion(stack) {
   return '';
 }
 
-function scriptOr(scripts, name, command, fallback) {
-  if (scripts && scripts[name]) return command;
-  return fallback;
+const scriptName = /^[a-zA-Z0-9:_-]+$/;
+
+function runScript(manager, name, pkg) {
+  if (!scriptName.test(name)) return '';
+  if (!pkg) return manager === 'npm' && name === 'test' ? 'npm test' : `${manager} run ${name}`;
+  if (manager === 'pnpm') {
+    const alias = pkg.manifest.name;
+    if (typeof alias === 'string' && /^(?:@[a-z0-9_~-]+\/)?[a-z0-9_.~-]+$/i.test(alias)) return `pnpm --filter ${alias} run ${name}`;
+    return `pnpm --dir ${pkg.rel} run ${name}`;
+  }
+  if (manager === 'npm') return `npm --workspace ${pkg.rel} run ${name}`;
+  // Yarn/Bun workspaces have different path and name selectors. Do not guess.
+  return '';
 }
 
-export function renderCommandsEnv(dir) {
-  const stack = detectStack(dir);
+function installedFormatter(dir, rel, script) {
+  const parts = script.trim().match(/^(prettier|biome|dprint|eslint)\b(.*)$/);
+  if (!parts || !/(?:^|\s)(?:--check|check)(?:\s|$)/.test(parts[2]) || /(?:--write|--fix|[;&|<>$`])/.test(parts[2])) return false;
+  return has(dir, path.join(rel || '', 'node_modules', '.bin', parts[1])) ||
+    has(dir, path.join('node_modules', '.bin', parts[1])) || onPath(parts[1]);
+}
+
+function guessedScripts(dir, stack) {
+  const root = stack.scripts;
+  const usable = (name, value) => typeof value === 'string' && value.trim() && !(name === 'test' && /(?:Error: no test specified|no tests? specified)/i.test(value));
+  const select = (...keys) => {
+    const key = keys.find((name) => usable(name, root[name]));
+    if (key) return runScript(stack.packageManager, key);
+    const candidates = stack.workspacePackages.flatMap((pkg) => {
+      const key = keys.find((name) => usable(name, pkg.manifest.scripts?.[name]));
+      return key ? [{ key, pkg }] : [];
+    });
+    return candidates.length === 1 ? runScript(stack.packageManager, candidates[0].key, candidates[0].pkg) : '';
+  };
+  const formatKeys = ['format:check', 'check:format', 'format'];
+  const formatted = formatKeys.find((name) => typeof root[name] === 'string' && installedFormatter(dir, '', root[name]));
+  const formatCandidates = formatted ? [] : stack.workspacePackages.flatMap((pkg) => {
+    const key = formatKeys.find((name) => typeof pkg.manifest.scripts?.[name] === 'string' && installedFormatter(dir, pkg.rel, pkg.manifest.scripts[name]));
+    return key ? [{ key, pkg }] : [];
+  });
+  const format = formatted ? runScript(stack.packageManager, formatted) :
+    formatCandidates.length === 1 ? runScript(stack.packageManager, formatCandidates[0].key, formatCandidates[0].pkg) : '';
+  const typescript = has(dir, 'tsconfig.json') && (has(dir, 'node_modules/.bin/tsc') || onPath('tsc'));
+  const execTsc = { pnpm: 'pnpm exec tsc --noEmit', npm: 'npx --no-install tsc --noEmit', yarn: 'yarn exec tsc --noEmit', bun: 'bun run tsc --noEmit' };
+  return { format, lint: select('lint'), test: select('test'), build: select('build'), typecheck: select('typecheck', 'type-check') || (typescript ? execTsc[stack.packageManager] : '') };
+}
+
+export const guessMarker = (key, value) => `# guessed by setup: ${key}=${value}`;
+
+export function renderCommandsEnv(dir, stack = detectStack(dir)) {
   const scripts = stack.scripts || {};
   const pyFiles = ['pyproject.toml', 'requirements.txt', 'requirements-dev.txt', 'setup.py'];
   let format = '<FORMAT_CMD>';
@@ -145,16 +211,8 @@ export function renderCommandsEnv(dir) {
   let build = '<BUILD_CMD>';
   const suggestions = {};
   if (stack.kinds.includes('node')) {
-    format = scriptOr(scripts, 'format', 'npm run format', format);
-    lint = scriptOr(scripts, 'lint', 'npm run lint', lint);
-    test = scriptOr(scripts, 'test', 'npm test', test);
-    build = scriptOr(scripts, 'build', 'npm run build', build);
-    if (scripts.typecheck) typecheck = 'npm run typecheck';
-    else if (stack.deps.typescript || onPath('tsc')) typecheck = 'npx tsc --noEmit';
-    else {
-      typecheck = '';
-      suggestions.TYPECHECK_CMD = 'npx tsc --noEmit';
-    }
+    ({ format, lint, typecheck, test, build } = guessedScripts(dir, stack));
+    if (!typecheck && has(dir, 'tsconfig.json')) suggestions.TYPECHECK_CMD = 'run the installed TypeScript compiler with --noEmit';
   } else if (stack.kinds.includes('python')) {
     lint = textHas(dir, 'ruff', pyFiles) || onPath('ruff') ? 'ruff check .' : '';
     typecheck = textHas(dir, 'mypy', pyFiles) || onPath('mypy') ? 'mypy .' : '';
@@ -201,7 +259,7 @@ export function renderCommandsEnv(dir) {
   const body = ['FORMAT_CMD', 'LINT_CMD', 'TYPECHECK_CMD', 'TEST_CMD', 'BUILD_CMD'].flatMap((key) => {
     if (filled[key] === '' && suggestions[key]) return commandLine(key, '', suggestions[key]);
     if (filled[key] === '') return [`${key}=`];
-    return [`${key}=${filled[key]}`];
+    return filled[key].startsWith('<') ? [`${key}=${filled[key]}`] : [guessMarker(key, filled[key]), `${key}=${filled[key]}`];
   });
   const mutation = mutationSuggestion(stack);
   const boundary = boundarySuggestion(stack);

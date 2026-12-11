@@ -220,6 +220,7 @@ test('multi-tool init writes pointers and one skill tree', () => {
 
 test('codex, kiro, and cursor layouts', () => {
   const codex = tmp();
+  fs.mkdirSync(path.join(codex, 'apps/web'), { recursive: true });
   assert.equal(run(['init', '--yes', '--tool', 'codex', '--areas', 'web', '--dir', codex]).status, 0);
   assert.equal(fs.existsSync(path.join(codex, 'apps/web/AGENTS.md')), true);
   assert.equal(fs.existsSync(path.join(codex, '.agents/skills/spec-change/SKILL.md')), true);
@@ -496,6 +497,7 @@ test('an existing lefthook.yml keeps every line and pulls in the kit hooks with 
 
 test('re-init keeps custom config modules without --force', () => {
   const dir = tmp();
+  for (const rel of ['apps/web', 'packages/web']) fs.mkdirSync(path.join(dir, rel), { recursive: true });
   assert.equal(run(['init', '--yes', '--tool', 'claude', '--dir', dir]).status, 0);
   const file = path.join(dir, 'specs-driven/config.yaml');
   const text = fs.readFileSync(file, 'utf8').replace('web: "apps/web"', 'web: "packages/web"');

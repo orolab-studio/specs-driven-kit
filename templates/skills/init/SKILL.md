@@ -1,23 +1,73 @@
 ---
 name: init
-description: Fill the kit values setup left blank. Use once after install, when the user types /sdk:init or check reports placeholders. Scan the project and fill only blank kit values. Never change a value that is already set, and never set the owner.
+description: Reconcile an installed kit with the actual repo. Use when the user runs /sdk:init after setup, from owner decisions through verified sdk check.
 ---
 <!-- specs-driven-kit:managed -->
 
-# init
+# /sdk:init
 
-0. Settle file overlaps (setup never asks; you do, here in chat). Read `specs-driven/pending-decisions.json`. If it is missing, there is nothing to settle; skip to step 1. Each entry is a group of the repo's files that does the same job as a kit file: `id`, `category`, `existing` (their files), `kit` (the kit file), `recommend`, `reason`, `options`, `decide`. Until it is settled, setup has kept theirs and added nothing for it (for `instructions` it only appended the kit block where it already does). For each entry: open their files and the kit file, check what is really the same, then explain it to the human in one or two lines: what overlaps, what each option would do, and your recommendation with the reason. Ask one short question per entry (or one table for all of them) and wait for the answer. Then:
-   - Record it: `bash scripts/sdk decide <id>=<keep-theirs|replace|keep-both> ...`. It writes the choice to `specs-driven/manifest.json` and removes the entry from the pending file (the file is deleted when it is empty).
-   - `keep-theirs`: their file stays canonical; you merge the kit content into it: for CI add `bash scripts/ci-gates.sh test`, the secret scan step `uses: ./.github/actions/gitleaks` with `base-ref: ${{ github.event.pull_request.base.ref }}` (their checkout needs `fetch-depth: 0` and the base branch fetched), and the semgrep step to their workflow; for husky/lefthook/pre-commit call `bash scripts/pre-commit.sh` and `bash scripts/ci-gates.sh test`; for a PR template add the plan/tests/evidence checklist; for CODEOWNERS add the kit lines (`specs-driven/config.yaml`, `.github/workflows/`); for instructions move the kit rules into their `AGENTS.md`/`CLAUDE.md` and keep one source.
-   - `replace`: the next setup writes the kit file and keeps theirs as `<file>.sdk-backup`.
-   - `keep-both`: the next setup adds the kit file next to theirs; say what the human should merge later.
-   - After the decisions run `bash scripts/sdk setup --yes` once so `replace`/`keep-both` take effect, then `bash scripts/sdk check`: the `decisions` line must say PASS and the pending file must be gone.
-   Never delete or overwrite their files before the human agrees. For the full picture (outdated, partial, conflicting kit files too) run `bash scripts/sdk audit`.
-1. Scan: manifests (`package.json` + lockfile, `pyproject.toml`/`requirements*.txt`, `go.mod`, `pom.xml`/`build.gradle*`, `composer.json`, `Gemfile`, `pubspec.yaml`), `Makefile`/`justfile`, existing CI under `.github/workflows/`, the folder layout, `README`/`CONTRIBUTING`, and lint/format configs.
-2. Commands and modules: write only through `bash scripts/sdk fill KEY=VALUE ...` (keys: `BUILD_CMD`, `TEST_CMD`, `LINT_CMD`, `FORMAT_CMD`, `TYPECHECK_CMD`, `modules.web|backend|db|mobile`). It skips values that are already set. `FORMAT_CMD` must be check-only. Run each cheap command once (lint, typecheck, a fast test) before filling it; leave it blank if it fails. Put `MUTATION_CMD`/`BOUNDARY_CMD` ideas in the report, not in the file.
-2b. Selection and sandbox: read `specs-driven/config.yaml` (`tools`, `platforms`, `areas`). If the scan shows a platform the repo does not have (for example no mobile app, no backend), do not keep its files: ask the human, then run `bash scripts/sdk setup --yes --platform <frontend|backend|fullstack|mobile>`, and for a tool the human does not use `bash scripts/sdk setup --yes --exact --tool <tools to keep>`. setup removes only unedited kit files of unselected tools and platforms, and prints `kept` for edited ones: report those and let the human decide, never delete them yourself. Optional modules (`components:` in config; `bash scripts/sdk modules` lists them) are off by default: MCP and the devcontainer. Do not create their files by hand. If the human wants one, run `bash scripts/sdk add mcp` or `bash scripts/sdk add devcontainer` (`sdk remove <id>` takes one out and keeps edited files). For MCP, then fill `<DB_MCP_COMMAND>` and `<READONLY_DATABASE_URL>` only with values the human gives (never a production URL). If the devcontainer is on, fill any `<CI_IMAGE>`, `<INSTALL_CMD>`, `<REPO_NAME>` still left in `.devcontainer/devcontainer.json` with `bash scripts/sdk fill CI_IMAGE=... INSTALL_CMD=...` (image that matches the stack, the install command from the lockfile), and delete hosts from `.devcontainer/firewall-allow.txt` that the stack does not use.
-3. Rules and `AGENTS.md`: inside the kit block, replace `<...>` layout placeholders with real module paths and delete lines for modules the repo does not have, and delete the rules file or spec template of any platform the repo does not have (only if it is still the unedited kit text). Add up to five detected conventions per rules file (naming, error handling, API calls, test location). Keep existing text.
-4. `REVIEW.md`: only if it is still the kit sample, replace the sample rules with project rules you found (lint configs, CONTRIBUTING, repeated review comments).
-5. Baseline specs: for each existing feature with no spec, write `specs-driven/specs/<capability>/spec.md` with `Status: baseline` and EARS requirements (`When <trigger>, the system shall <response>.`) that describe current behavior. Do not invent behavior. Then run `bash scripts/sdk map` to regenerate the feature map.
-6. Owner: never write it. Propose a login from `git remote get-url origin`, `CODEOWNERS`, or `git log -s --format=%ae`, then print for the human: `bash scripts/sdk setup --owner <login>` (fills only `<OWNER>` placeholders in config, CODEOWNERS, GOVERNANCE, PLAYBOOK).
-7. Report: filled, left blank and why, the owner command, next step `/sdk:new <id>`.
+Stay in the repository root. Do not run `sdk setup`, stage, unstage, commit, change
+the hook/sandbox, publish, or change any GitHub setting. Do not start init while
+a kit change is open. Keep one running report so the owner can resume the same
+init after approvals.
+
+1. **Discover.** Run `bash scripts/sdk phase init`, `bash scripts/sdk init --plan`,
+   `bash scripts/sdk audit`, and `bash scripts/sdk check`. Inspect the root and
+   package manifests, `packageManager`, lockfiles, `pnpm-workspace.yaml`, CI jobs,
+   lint configs and matching source/test folders. Use existing paths only. Use
+   the actual integration branch and required job names; never apply rulesets
+   during init. Treat Claude's session worktrees separately from SDK worktrees.
+2. **Decide together.** Show one short table of pending overlaps and level or
+   component proposals. Default to preserving their existing CI, review workflow,
+   hooks, PR template and CODEOWNERS. Compare choices, then wait for the human.
+   Record only their answers with `bash scripts/sdk decide id=choice ...`.
+   Keep L6 on unless the owner chooses to remove it: mention any missing web tests,
+   package coverage or mutation command. For approved level reductions, show the
+   files that would be deleted or kept from `init --plan` and use the printed
+   owner-only approval command. Optional component removal and accepting a check
+   exception also require the owner. Never record an acceptance just to get green.
+3. **Apply.** Run `bash scripts/sdk init --apply`; it prints its plan first and
+   reconciles recorded decisions without staging files or reinstalling hooks.
+   For a non-standard canonical file that cannot be merged mechanically, show
+   the smallest proposed diff for human review. CI needs full checkout history,
+   Gitleaks and `bash scripts/ci-gates.sh test`; explain a Semgrep skip on
+   self-hosted runners. Never alter executable configuration through raw Edit/Write
+   in an attempt to work around a sandbox denial. If the client blocks a required
+   protected write, show exactly which operation the owner needs to approve.
+4. **Verify and fill.** Do not overwrite existing human-set values. For each blank
+   or setup-marked value, discover the actual command from the package's scripts.
+   For example, run
+   `bash scripts/sdk init --verify 'TEST_CMD=pnpm --filter @example/base test'`
+   then `bash scripts/sdk fill 'TEST_CMD=pnpm --filter @example/base test'` only
+   if it passed. Verify format, lint, typecheck and build with their own gate;
+   do not guess a formatter from a config file or install one. Format must be
+   check-only. Leave failed/unsupported commands blank and report the reason. Clear a failed
+   setup guess with `sdk fill 'KEY='`; never clear a human-set value.
+   Fill `modules.web|backend|db|mobile` with confirmed directories only. Never
+   fill the owner or a credential. Treat mutation and boundary as owner decisions.
+5. **Document actual behavior.** Update only the managed block of instructions and
+   the selected kit rules; preserve existing prose. Replace the unedited
+   `REVIEW.md` sample with concise project rules derived from AGENTS/CLAUDE,
+   CONTRIBUTING, lint config and source. Start with `bash scripts/sdk init --review`
+   for reproducible source counts, then verify rule-specific matches. Group rules under Structure, Data, UI,
+   and Code. Report the baseline count and search scope for every measured rule;
+   mark new-code rules separately and list old hard-rule violations as follow-ups
+   with file paths. Do not alter application code. Write baseline specs only for
+   features you verified, then run `bash scripts/sdk map`.
+6. **Check removed references.** Inspect `init --plan` output for tracked deleted
+   commands or skills; also search the instructions, rules, agents and modes for
+   the old command spellings and removed paths. Exclude worktrees, dependencies
+   and application directories. Fix references only in eligible managed docs;
+   propose a diff for user-owned files rather than overwriting them. List
+   orphaned skills for the owner to review, without removing them.
+7. **Finish.** Run `bash scripts/sdk init --finish` (runs `sdk check`). Resolve
+   fixable MISS and repeat. For a genuine owner-approved non-security exception,
+   record it with the supported owner command and a reason. A removed item is
+   a SKIP, not an unexplained MISS. If a real failure remains, say what blocks
+   it; do not say setup is ready. On success the CLI closes the init phase. If
+   the session is abandoned, clear it with `bash scripts/sdk phase clear`.
+
+Report what was filled, overwritten guesses, decisions, removals, accepted MISS
+and follow-ups. Leave the Git index exactly as it was. End with:
+“Review the diff, then `git add -A` and commit using the repo's commit format.
+Next: `/sdk:new <id>`.”

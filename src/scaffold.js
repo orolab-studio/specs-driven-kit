@@ -3,15 +3,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseConfig, readConfig, writeConfig } from './config.js';
-import { AREA_SKILLS, AREAS, COMMANDS, CORE_SKILLS, MARKER, TOOLS, packageRoot } from './constants.js';
+import { AREA_SKILLS, AREAS, COMMANDS, CORE_SKILLS, DEFAULT_MODULES, MARKER, TOOLS, packageRoot } from './constants.js';
 import { detectDevcontainer } from './devcontainer.js';
 import { OPTIONAL_IDS, activeModules, moduleFiles } from './modules.js';
 import { ALL_LEVELS, fileActive, levelsOf, skillActive } from './levels.js';
 import { renderFeatureMap } from './feature-map.js';
-import { readCanonical } from './prune.js';
+import { readCanonical, readRemoved } from './prune.js';
 import { pendingOverlaps } from './overlaps.js';
+import { claudeSettingsFor, codeownersFor } from './project-protection.js';
 import { claudePointer, invocationHint, kiroPointer, ruleRel, skillPath, skillRoot, wrapInstruction, wrapRule } from './layout.js';
-import { detectModules, detectStack, platformsFromAreas, renderCommandsEnv } from './stack.js';
+import { detectModules, detectStack, platformsFromAreas, renderCommandsEnv, validModulePath } from './stack.js';
 
 function readTemplate(rel) {
   return fs.readFileSync(path.join(packageRoot, 'templates', rel), 'utf8');
@@ -39,7 +40,7 @@ export function parseModulePaths(value) {
   for (const pair of String(value).split(',')) {
     const [key, rawPath] = pair.split('=').map((item) => item.trim());
     if (!key || !rawPath || !AREAS[key]) throw new Error(`Invalid --module-paths: ${pair}`);
-    if (!/^[A-Za-z0-9._/-]+$/.test(rawPath) || rawPath.startsWith('/')) {
+    if (!/^[A-Za-z0-9._/-]+$/.test(rawPath) || rawPath.startsWith('/') || rawPath.split('/').includes('..')) {
       throw new Error(`Unsafe module path: ${rawPath}`);
     }
     modules[key] = rawPath;
@@ -90,7 +91,7 @@ function fillIn(target, source) {
   }
 }
 
-function mergeClaudeSettings(existingText, incomingText) {
+function mergeClaudeSettings(existingText, incomingText, refresh = false) {
   const incoming = JSON.parse(incomingText);
   if (!existingText) return { content: `${JSON.stringify(incoming, null, 2)}\n` };
   let existing;
@@ -122,6 +123,10 @@ function mergeClaudeSettings(existingText, incomingText) {
     existing.hooks[event] = current;
   }
   if (incoming.version && !existing.version) existing.version = incoming.version;
+  if (refresh && Array.isArray(existing.sandbox?.network?.allowedDomains) && Array.isArray(incoming.sandbox?.network?.allowedDomains)) {
+    // A refresh is permitted only for unedited, manifest-backed settings.
+    existing.sandbox.network.allowedDomains = incoming.sandbox.network.allowedDomains;
+  }
   for (const key of ['permissions', 'sandbox']) {
     if (!incoming[key]) continue;
     if (!isObject(existing[key])) existing[key] = {};
@@ -156,7 +161,8 @@ function fillCommands(text, envText) {
   let next = text;
   for (const key of ['BUILD_CMD', 'TEST_CMD', 'LINT_CMD']) {
     const match = envText.match(new RegExp(`^${key}=(.*)$`, 'm'));
-    if (match && match[1] && !match[1].includes('<')) next = next.replaceAll(`<${key}>`, match[1]);
+    if (match && match[1] && !match[1].includes('<')) next = next.replaceAll(`<${key}>`, () => match[1]);
+    else if (match && !match[1]) next = next.replaceAll(`\`<${key}>\``, 'not configured in scripts/commands.env');
   }
   return next;
 }
@@ -194,6 +200,8 @@ if ! command -v npx >/dev/null 2>&1; then
   printf 'npx is not installed. Fix: install Node.js 18+.\\n' >&2
   exit 1
 fi
+root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+export npm_config_cache="$root/.npm-cache"
 # Pass the kit's exit code through (0 ok, 1 check/validation failed, 2 usage, 130 aborted).
 npx --yes "@orolab/specs-driven-kit@\${KIT_VERSION}" "$@"
 code=$?
@@ -214,6 +222,8 @@ if ! command -v npx >/dev/null 2>&1; then
   printf 'npx is not installed. Fix: install Node.js 18+.\\n' >&2
   exit 1
 fi
+root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+export npm_config_cache="$root/.npm-cache"
 # Pass the kit's exit code through (0 ok, 1 check/validation failed, 2 usage, 130 aborted).
 npx --yes "github:orolab-studio/specs-driven-kit#\${KIT_SHA}" "$@"
 code=$?
@@ -339,7 +349,9 @@ function mergeConfigText(existingText, incomingText) {
     if (reserved.has(key)) continue;
     if (typeof value === 'string' || typeof value === 'number') incoming[key] = value;
   }
-  incoming.modules = { ...(existing.modules || {}), ...(incoming.modules || {}) };
+  for (const [area, value] of Object.entries(existing.modules || {})) {
+    if (!incoming.areas.includes(area) && existing.moduleGuesses?.[area] !== value) incoming.modules[area] = value;
+  }
   if (Number.isInteger(existing.review?.maxAutoRuns)) incoming.review = { maxAutoRuns: existing.review.maxAutoRuns };
   if (existing.limits) incoming.limits = { ...existing.limits };
   if (existing.owner && !String(existing.owner).includes('<')) incoming.owner = existing.owner;
@@ -373,7 +385,8 @@ function ciWorkflowRel(dir) {
 // Files that stand in for each overlap id in the plan.
 const OVERLAP_RELS = {
   ci: ['.github/workflows/ci.yml', '.github/workflows/specs-driven-ci.yml'],
-  hooks: ['.githooks/pre-commit', '.githooks/pre-push', 'lefthook.yml'],
+  hooks: ['.githooks/pre-commit', '.githooks/pre-push', 'lefthook.yml', 'scripts/lefthook-sdk.yml'],
+  'agent-review': ['.github/workflows/agent-review.yml'],
   devcontainer: ['.devcontainer/devcontainer.json'],
   codeowners: ['.github/CODEOWNERS'],
 };
@@ -412,6 +425,7 @@ function applyDecisions(dir, plan, prRel, components, levels) {
 
 export function planInit(dir, options) {
   const existing = readConfig(dir);
+  const removed = options.removed || readRemoved(dir);
   const requested = options.tools || [options.tool];
   const previous = existing?.tools?.length ? existing.tools : existing?.tool ? [existing.tool] : [];
   const tools = !previous.length || options.force || options.exactTools ? requested : [...new Set([...previous, ...requested])];
@@ -419,7 +433,20 @@ export function planInit(dir, options) {
   const detected = detectStack(dir);
   const incomingAreas = options.areas?.length ? options.areas : detected.areas.length ? detected.areas : Object.keys(AREAS);
   const areas = options.exactAreas ? incomingAreas : [...new Set([...(existing?.areas || []), ...incomingAreas])];
-  const modules = { ...detectModules(dir), ...(existing?.modules || {}), ...(options.modules || {}) };
+  const detectedModules = detectModules(dir, detected);
+  const modules = {};
+  const moduleGuesses = {};
+  for (const area of areas) {
+    const given = options.modules?.[area];
+    const current = existing?.modules?.[area];
+    if (given && !validModulePath(dir, given)) throw new Error(`Module path does not exist in the checkout: ${given}`);
+    if (given) modules[area] = given;
+    else if (current && existing?.moduleGuesses?.[area] !== current) modules[area] = current;
+    else {
+      const guess = detectedModules[area] || (current && validModulePath(dir, current) ? current : '');
+      if (guess) modules[area] = moduleGuesses[area] = guess;
+    }
+  }
   const owner = options.owner || existing?.owner || '<OWNER>';
   const sha = kitSha();
   const platforms = options.platforms || existing?.platforms || [];
@@ -427,13 +454,17 @@ export function planInit(dir, options) {
   const components = (options.components || existing?.components || []).filter((id) => OPTIONAL_IDS.includes(id));
   // Adoption levels: the caller's, else the saved ones (all eight for an install that predates levels).
   const levels = options.levels || levelsOf(existing) || ALL_LEVELS;
-  const config = { tool: primary, tools, levels, components, owner, ...(platforms.length ? { platforms } : {}), areas, modules, ...(sha ? { kit: sha } : {}) };
+  const config = { tool: primary, tools, levels, components, owner, ...(platforms.length ? { platforms } : {}), areas, modules, moduleGuesses, ...(sha ? { kit: sha } : {}) };
   const plan = [];
   const skills = skillsFor(options.exactAreas ? areas : options.areas?.length ? options.areas : detected.areas, levels);
-  const commandsEnv = renderCommandsEnv(dir);
+  const commandsEnv = renderCommandsEnv(dir, detected);
   const skillsDir = skillRoot(primary);
   const instruction = fillCommands(
-    readTemplate('instruction.md').replaceAll('{{SKILLS}}', skills.join(', ')).replaceAll('{{SKILLS_DIR}}', skillsDir),
+    readTemplate('instruction.md')
+      .replace('{{MODULE_LAYOUT}}', Object.entries(modules).map(([area, rel]) => `- \`${rel}\`: ${area} module`).join('\n') ||
+        '- Module paths are not configured yet; see `specs-driven/config.yaml`.')
+      .replaceAll('{{SKILLS}}', skills.join(', '))
+      .replaceAll('{{SKILLS_DIR}}', skillsDir),
     commandsEnv,
   );
   pushFile(plan, dir, 'AGENTS.md', wrapInstruction('codex', instruction), { merge: 'instruction' });
@@ -445,11 +476,12 @@ export function planInit(dir, options) {
   }
   for (const tool of tools) {
     for (const area of areas) {
+      if (tool === 'codex' && (!modules[area] || modules[area] === '.' || !validModulePath(dir, modules[area]))) continue;
       pushFile(
         plan,
         dir,
-        ruleRel(tool, area, modules),
-        wrapRule(tool, area, modules[area], readTemplate(path.join('rules', AREAS[area].template))),
+        ruleRel(tool, area, { ...DEFAULT_MODULES, ...modules }),
+        wrapRule(tool, area, modules[area] || DEFAULT_MODULES[area], readTemplate(path.join('rules', AREAS[area].template))),
       );
     }
   }
@@ -476,7 +508,7 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('specs-driven', 'changes', 'archive', '.gitkeep'), '\n');
   pushFile(plan, dir, 'GOVERNANCE.md', withOwner(fs.readFileSync(path.join(packageRoot, 'GOVERNANCE.md'), 'utf8'), owner));
   pushFile(plan, dir, 'REVIEW.md', readTemplate('REVIEW.md'), { keep: true });
-  for (const file of moduleFiles(activeModules(components, levels), { dir, tools, platforms: platformsForImage, areas, sandbox, components })) {
+  for (const file of moduleFiles(activeModules(components, levels, removed), { dir, tools, platforms: platformsForImage, areas, sandbox, components })) {
     pushFile(plan, dir, file.rel, file.content, { executable: Boolean(file.executable) });
   }
   for (const tool of tools) {
@@ -535,10 +567,10 @@ export function planInit(dir, options) {
   pushFile(plan, dir, path.join('specs-driven', 'feature-map.md'), renderFeatureMap(dir));
   pushFile(plan, dir, path.join('specs-driven', 'agent-prompt.md'), readTemplate('agent-prompt.md').replaceAll('{{SKILLS_DIR}}', skillsDir));
   pushFile(plan, dir, path.join('specs-driven', 'ruleset.json'), readTemplate('ruleset.json'));
-  pushFile(plan, dir, path.join('.github', 'CODEOWNERS'), withOwner(readTemplate('github/CODEOWNERS'), owner));
+  pushFile(plan, dir, path.join('.github', 'CODEOWNERS'), withOwner(codeownersFor(readTemplate('github/CODEOWNERS'), dir, tools, levels, detected), owner));
   if (tools.includes('claude')) {
     pushFile(plan, dir, path.join('.claude', 'agents', 'reviewer.md'), readTemplate(path.join('agents', 'reviewer.md')));
-    pushFile(plan, dir, path.join('.claude', 'settings.json'), readTemplate(path.join('hooks', 'claude-settings.json')), {
+    pushFile(plan, dir, path.join('.claude', 'settings.json'), claudeSettingsFor(readTemplate(path.join('hooks', 'claude-settings.json')), detected), {
       merge: 'claude-settings',
     });
   }
@@ -562,7 +594,15 @@ export function planInit(dir, options) {
   pushFile(plan, dir, '.gitattributes', readTemplate('gitattributes').trim(), { merge: 'gitignore' });
   // Files of levels that are off are left out (and pruned when unedited).
   const leveled = plan.filter((item) => item.linkTo || fileActive(item.rel, levels));
-  return { plan: applyDecisions(dir, leveled, prRel, components, levels), config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
+  const selected = applyDecisions(dir, leveled, prRel, components, levels).filter((item) => !removed.includes(item.rel));
+  // On secondary tools a skill is a relative symlink or a fallback copy; do not
+  // recreate either when its canonical file (or local copy) has been removed.
+  for (const item of selected) {
+    if (!item.linkTo) continue;
+    item.skillFiles = item.skillFiles.filter(({ name }) =>
+      !removed.includes(`${item.linkTo}/${name}/SKILL.md`) && !removed.includes(`${item.rel}/${name}/SKILL.md`));
+  }
+  return { plan: selected, config, hint: tools.map((tool) => invocationHint(tool)).join(' ') };
 }
 
 function keptSkill(name) {
@@ -712,7 +752,10 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
         results.push({ path: item.rel, action: 'would-update', note: item.backup ? 'replaces yours; backup kept' : 'kit file updated in place' });
         continue;
       }
-      if (item.backup) fs.writeFileSync(`${item.dest}.sdk-backup`, current);
+      if (item.backup) {
+        try { fs.writeFileSync(`${item.dest}.sdk-backup`, current, { flag: 'wx', mode: 0o600 }); }
+        catch (error) { if (error.code !== 'EEXIST') throw error; }
+      }
       fs.writeFileSync(item.dest, item.content);
       if (item.dest.endsWith('.sh') || item.executable) fs.chmodSync(item.dest, 0o755);
       results.push({ path: item.rel, action: 'update', note: item.backup ? `replaced yours; backup at ${item.rel}.sdk-backup` : 'outdated kit file updated in place' });
@@ -808,7 +851,7 @@ export async function applyPlan(plan, { force = false, dryRun = false, yes = fal
     }
     if (item.merge) {
       const current = exists ? fs.readFileSync(item.dest, 'utf8') : '';
-      const merged = item.merge === 'kiro-hooks' ? mergeKiroHooks(current, item.content) : mergeClaudeSettings(current, item.content);
+      const merged = item.merge === 'kiro-hooks' ? mergeKiroHooks(current, item.content) : mergeClaudeSettings(current, item.content, item.merge === 'claude-settings' && item.refresh);
       if (merged.skip) {
         results.push({ path: item.rel, action: 'skip', note: merged.note || '' });
         continue;

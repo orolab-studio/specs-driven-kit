@@ -32,13 +32,15 @@ function readManifestFile(dir) {
     if (parsed && typeof parsed === 'object') {
       return {
         files: parsed.files && typeof parsed.files === 'object' && !Array.isArray(parsed.files) ? parsed.files : {},
+        removed: Array.isArray(parsed.removed) ? parsed.removed.filter(safeRel) : [],
+        accepted: parsed.accepted && typeof parsed.accepted === 'object' && !Array.isArray(parsed.accepted) ? parsed.accepted : {},
         canonical: parsed.canonical && typeof parsed.canonical === 'object' && !Array.isArray(parsed.canonical) ? parsed.canonical : {},
       };
     }
   } catch {
     // A missing or broken manifest only means fewer files can be proven unmodified.
   }
-  return { files: {}, canonical: {} };
+  return { files: {}, canonical: {}, removed: [], accepted: {} };
 }
 
 export function readManifest(dir) {
@@ -50,17 +52,115 @@ export function readCanonical(dir) {
   return readManifestFile(dir).canonical;
 }
 
-export function writeManifest(dir, files, canonical) {
+export function readRemoved(dir) {
+  return readManifestFile(dir).removed;
+}
+
+export function readAccepted(dir) {
+  return readManifestFile(dir).accepted;
+}
+
+function safeRel(rel) {
+  return typeof rel === 'string' && /^[A-Za-z0-9._/-]+$/.test(rel) &&
+    rel.split('/').every((part) => part && part !== '.' && part !== '..' && part !== '.git');
+}
+
+function writeManifest(dir, { files, canonical, removed, accepted }) {
   const sorted = Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
   const file = path.join(dir, MANIFEST);
+  if (behindSymlink(dir, posix(MANIFEST)) || lstat(file)?.isSymbolicLink()) {
+    throw new Error('Refusing to write a manifest through a symlink.');
+  }
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const body = { version: 1, files: sorted, ...(Object.keys(canonical).length ? { canonical } : {}) };
+  const body = {
+    version: 1,
+    files: sorted,
+    ...(Object.keys(canonical).length ? { canonical } : {}),
+    ...(removed.length ? { removed: [...new Set(removed)].sort() } : {}),
+    ...(Object.keys(accepted).length ? { accepted } : {}),
+  };
   fs.writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`);
 }
 
 export function recordCanonical(dir, decisions) {
   const current = readManifestFile(dir);
-  writeManifest(dir, current.files, { ...current.canonical, ...decisions });
+  writeManifest(dir, { ...current, canonical: { ...current.canonical, ...decisions } });
+}
+
+export function recordAccepted(dir, id, record) {
+  const manifest = readManifestFile(dir);
+  if (record) manifest.accepted[id] = record;
+  else delete manifest.accepted[id];
+  writeManifest(dir, manifest);
+}
+
+export const DEVCONTAINER_FILES = [
+  '.devcontainer/devcontainer.json',
+  '.devcontainer/init-firewall.sh',
+  '.devcontainer/firewall-allow.txt',
+];
+export const REVIEW_FILES = ['.github/workflows/agent-review.yml', 'scripts/review-cap.sh'];
+const REMOVABLE_FEATURES = { devcontainer: DEVCONTAINER_FILES, 'agent-review': REVIEW_FILES };
+
+export function devcontainerDisabled(removed) {
+  return DEVCONTAINER_FILES.every((rel) => removed.includes(rel));
+}
+
+// Only an explicit owner action records an opt-out. Manual deletions may be accidental
+// and unselected/pruned files must still come back when the owner re-enables their level.
+export function removeOwnedPaths(dir, names, { dryRun = false } = {}) {
+  const manifest = readManifestFile(dir);
+  const paths = new Map();
+  for (const name of names) {
+    const feature = Object.hasOwn(REMOVABLE_FEATURES, name) && REMOVABLE_FEATURES[name];
+    for (const rel of feature || [name]) {
+      // User-owned files (including keep-theirs choices) are not eligible for deletion.
+      if (!safeRel(rel) || (!feature && !manifest.removed.includes(rel) && !Object.hasOwn(manifest.files, rel))) {
+        throw new Error(`Not a kit-owned path or optional feature: ${rel}`);
+      }
+      if (behindSymlink(dir, rel)) throw new Error(`Refusing to remove a file behind a symlink: ${rel}`);
+      const dest = path.join(dir, rel);
+      const stat = lstat(dest);
+      if (stat && (!stat.isFile() || manifest.files[rel] !== sha(fs.readFileSync(dest, 'utf8')))) {
+        if (!feature) throw new Error(`Not an unchanged kit file: ${rel}. Remove it yourself if intended, then run sdk remove again to record it.`);
+        // The owner can disable the kit feature even when a team-owned equivalent
+        // remains. Do not delete that equivalent.
+        paths.set(rel, { path: rel, action: 'kept', note: 'local file kept; kit will no longer install it' });
+        continue;
+      }
+      paths.set(rel, { path: rel, action: stat ? (dryRun ? 'would-remove' : 'remove') : 'skip', note: 'removed by owner' });
+    }
+  }
+  // A retained review workflow can still reference the cap. Opting out of
+  // kit maintenance must not silently delete a live workflow dependency.
+  const cap = paths.get(REVIEW_FILES[1]);
+  const reviewer = paths.get(REVIEW_FILES[0]);
+  const reviewerPath = path.join(dir, REVIEW_FILES[0]);
+  if (cap && /^(?:would-)?remove$/.test(cap.action) && (!reviewer || reviewer.action === 'kept') &&
+    !behindSymlink(dir, REVIEW_FILES[0]) && lstat(reviewerPath)?.isFile() &&
+    fs.readFileSync(reviewerPath, 'utf8').includes(REVIEW_FILES[1])) {
+    paths.set(REVIEW_FILES[1], { path: REVIEW_FILES[1], action: 'kept', note: 'still used by the retained workflow' });
+  }
+  if (!dryRun) {
+    // Persist the opt-out first so a later setup cannot bring back an already
+    // removed path, even when a failure interrupts removal.
+    manifest.removed.push(...paths.keys());
+    writeManifest(dir, manifest);
+    for (const result of paths.values()) {
+      if (result.action === 'remove') {
+        const dest = path.join(dir, result.path);
+        fs.unlinkSync(dest);
+        removeEmptyParents(dir, dest);
+      }
+    }
+  }
+  return [...paths.values()];
+}
+
+export function restoreOwnedPaths(dir, paths) {
+  const manifest = readManifestFile(dir);
+  manifest.removed = manifest.removed.filter((rel) => !paths.includes(rel));
+  writeManifest(dir, manifest);
 }
 
 export function manifestHash(text) {
@@ -83,8 +183,10 @@ export function variants(item) {
 
 export function recordManifest(dir, plan, { dryRun = false } = {}) {
   if (dryRun) return;
-  const { files, canonical } = readManifestFile(dir);
+  const manifest = readManifestFile(dir);
+  const { files } = manifest;
   for (const rel of Object.keys(files)) {
+    if (!safeRel(rel) || behindSymlink(dir, rel)) { delete files[rel]; continue; }
     const stat = lstat(path.join(dir, rel));
     if (!stat?.isFile()) delete files[rel];
   }
@@ -95,7 +197,7 @@ export function recordManifest(dir, plan, { dryRun = false } = {}) {
     const current = fs.readFileSync(item.dest, 'utf8');
     if (variants(item).has(current)) files[item.rel] = sha(current);
   }
-  writeManifest(dir, files, canonical);
+  writeManifest(dir, manifest);
 }
 
 // True when a folder above `rel` is a symlink: the file would be reached through a link.
@@ -159,14 +261,17 @@ export function pruneUnselected(dir, plan, render, { dryRun = false } = {}) {
   }
   const manifest = readManifest(dir);
   const known = knownContents(render);
-  for (const [rel, contents] of [...known].sort(([a], [b]) => a.localeCompare(b))) {
-    if (selected.has(rel) || behindSymlink(dir, rel)) continue;
+  // Paths no longer rendered may still be owned; names alone are not ownership.
+  const removed = new Set(readRemoved(dir));
+  const keepCanonical = new Set(Object.values(readCanonical(dir)).filter(({ choice }) => choice === 'keep-theirs').map(({ path: rel }) => rel));
+  for (const rel of Object.keys(manifest).sort()) {
+    if (!safeRel(rel) || selected.has(rel) || removed.has(rel) || keepCanonical.has(rel) || behindSymlink(dir, rel)) continue;
     const dest = path.join(dir, rel);
     const stat = lstat(dest);
     if (!stat) continue;
     if (!stat.isFile()) continue;
     const current = fs.readFileSync(dest, 'utf8');
-    const unmodified = contents.has(current) || manifest[rel] === sha(current);
+    const unmodified = manifest[rel] === sha(current) || Boolean(known.get(rel)?.has(current));
     if (!unmodified) {
       results.push({ path: rel, action: 'kept', note: 'not selected, but edited; kept. Delete it by hand if you do not need it' });
       continue;

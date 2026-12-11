@@ -75,7 +75,10 @@ export function stripToBody(content) {
     if (end !== -1) text = text.slice(end + 5);
   }
   const markerLine = `${MARKER}\n`;
-  if (text.startsWith(markerLine)) text = text.slice(markerLine.length);
+  if (text.startsWith(markerLine)) {
+    text = text.slice(markerLine.length);
+    text = text.replace(/<!-- specs-driven-kit:managed:end -->\n$/, '');
+  }
   return text;
 }
 
@@ -83,7 +86,7 @@ export function wrapInstruction(tool, body) {
   assertTool(tool);
   const text = body.replace(/\r\n/g, '\n').replace(/^\uFEFF/, '');
   const normalized = text.endsWith('\n') ? text : `${text}\n`;
-  const marked = `${MARKER}\n${normalized}`;
+  const marked = `${MARKER}\n${normalized}<!-- specs-driven-kit:managed:end -->\n`;
   if (tool === 'kiro') {
     return `---\ninclusion: always\n---\n${marked}`;
   }

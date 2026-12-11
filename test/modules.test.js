@@ -73,10 +73,11 @@ test('mcp-db adds the read-only database server; add, remove, and flags round-tr
   assert.match(read(dir, 'specs-driven/config.yaml'), /components:\n {2}- mcp-db/);
   sdk(dir, ['setup', '--yes', '--mcp', 'none']);
   assert.doesNotMatch(read(dir, 'specs-driven/config.yaml'), /mcp-db/);
-  assert.equal(run(dir, ['add', 'devcontainer']).status, 2, 'level modules follow their level');
+  sdk(dir, ['add', 'devcontainer']);
+  assert.equal(run(dir, ['add', 'mcp']).status, 2, 'mandatory level modules follow their level');
   assert.equal(run(dir, ['add', 'bogus']).status, 2);
   assert.equal(run(dir, ['setup', '--yes', '--mcp', 'maybe']).status, 2);
-  assert.equal(run(dir, ['setup', '--yes', '--no-devcontainer']).status, 2);
+  assert.equal(run(dir, ['setup', '--yes', '--no-mcp']).status, 2);
 });
 
 test('every registry entry has the fields setup, check and docs rely on', () => {

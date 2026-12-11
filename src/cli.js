@@ -2,8 +2,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { stdin } from 'node:process';
+import { mergeCanonical } from './canonical-merge.js';
 import { UsageError, parseArgs } from './args.js';
-import { evaluate } from './check.js';
+import { canAccept, evaluate } from './check.js';
 import { readConfig, selectedTools } from './config.js';
 import { AREAS, LABELS, PLATFORMS, TOOLS, TOOL_LABELS, packageRoot } from './constants.js';
 import { MODULES, MODULE_IDS, OPTIONAL_IDS, applyModuleChange, enabledModules, moduleById, moduleFlags, pickedModules } from './modules.js';
@@ -12,16 +13,19 @@ import { fillValues } from './fill.js';
 import { createFix, formatFix } from './fix.js';
 import { KeyReader, multiSelect } from './select.js';
 import { ALL_LEVELS, DEFAULT_LEVELS, LEVELS, closeLevels, dropLevels, formatLevels, levelsOf, parseLevels } from './levels.js';
+import { approveInitLevels, endInit, initPhase, runInit, startInit, verifyInitCommand } from './init.js';
 import { runDoctor } from './doctor.js';
 import { parseTools } from './layout.js';
 import { openDraft } from './github.js';
 import { applyPlan, installGitHooks, linkCodexPrompts, migrateRootSkills, parseAreas, parseModulePaths, planInit } from './scaffold.js';
 import { detectDevcontainer, fillDevcontainerPlaceholders } from './devcontainer.js';
-import { pruneUnselected, readCanonical, recordCanonical, recordManifest } from './prune.js';
+import { DEVCONTAINER_FILES, devcontainerDisabled, pruneUnselected, readCanonical, readRemoved, recordAccepted, recordCanonical, recordManifest, removeOwnedPaths, restoreOwnedPaths } from './prune.js';
 import { auditRepo, formatAudit, moveReplacedFiles, outdatedPaths } from './audit.js';
 import { clearPending, decide, effectiveChoice, pendingOverlaps, writePending } from './overlaps.js';
 import { detectPlatforms, detectTools, platformsFromAreas } from './stack.js';
+import { formatReviewBaseline, reviewBaseline } from './review-baseline.js';
 import { renderStatus } from './status.js';
+import { applyValidatedRuleset } from './ruleset.js';
 import { applyChange, archiveChange, createChange, listChangeIds, validateChange, validateWorkspace } from './workspace.js';
 
 const ALIASES = {
@@ -29,6 +33,8 @@ const ALIASES = {
   audit: 'audit',
   add: 'add',
   remove: 'remove',
+  accept: 'accept',
+  unaccept: 'unaccept',
   modules: 'modules',
   decide: 'decide',
   init: 'setup',
@@ -61,12 +67,15 @@ function helpText() {
     'bash scripts/sdk status   Active change, phase, and the next step.',
     'bash scripts/sdk check [<id>] [--trace] [--prune] [--json]   Check the repo, the plan, and the gates.',
     'bash scripts/sdk doctor [--tool LIST]   Check the tools on this machine.',
-    'bash scripts/sdk modules | add <id> | remove <id>   List, add, or remove modules. L2 adds mcp (Context7) and devcontainer; mcp-db is optional (--mcp db|none).',
-    'bash scripts/sdk ruleset   Apply the GitHub ruleset (L5). Setup does this when gh is signed in, the owner is set, and origin is GitHub. Safe to re-run.',
+    'bash scripts/sdk modules | add <id> | remove <id>   List, add, or remove modules. Devcontainer can be removed without turning off L2.',
+    'bash scripts/sdk remove <path|agent-review|devcontainer>   Record an owner opt-out and remove only unchanged kit-owned files.',
+    'bash scripts/sdk accept <check-id> --reason "..." | unaccept <check-id>   Record or clear an owner exception for a non-security check.',
+    'bash scripts/sdk ruleset   Apply the GitHub ruleset (L5) as an owner, after CI checks and the integration branch are verified. Safe to re-run.',
     'bash scripts/sdk audit [--json]   List what the repo has against what the kit adds, and files that do the same job.',
     'bash scripts/sdk decide ID=keep-theirs|replace|keep-both ...   Record the owner\'s choice for an overlap.',
     'bash scripts/sdk fix "<bug>" | - (stdin) [--files a,b] [--req REQ-x] [--hotfix]   Find the requirement a bug came from and open a tier-0 fix change.',
-    'bash scripts/sdk fill KEY=VALUE ...   Fill blank values only (used by /sdk:init).',
+    'bash scripts/sdk init --plan|--apply|--finish   Inspect, reconcile, and verify the installed kit without staging or changing GitHub settings.',
+    'bash scripts/sdk fill KEY=VALUE ...   Fill blank/unchanged setup guesses (used by /sdk:init).',
     'sdk --version | --help',
     '',
     'In the agent chat, type /sdk',
@@ -109,9 +118,12 @@ const ID_COMMANDS = new Set(['change', 'validate', 'apply', 'archive', 'draft'])
 
 function resolveWorkdir(flags, rest, cwd, command) {
   const positionals = [...rest];
+  if (['remove', 'accept', 'unaccept'].includes(command)) return { dir: path.resolve(cwd, flags.dir || '.'), positionals };
   if (flags.dir) return { dir: path.resolve(cwd, flags.dir), positionals };
   if (positionals.length) {
     const last = positionals[positionals.length - 1];
+    // Assignment values belong to fill even when a shell argument contains slashes or spaces.
+    if (command === 'fill' && last.includes('=')) return { dir: cwd, positionals };
     // An id like "a/b" is a bad id, not a missing directory: let the command say so.
     if (ID_COMMANDS.has(command) && last !== '.' && last !== '..' && !fs.existsSync(path.resolve(cwd, last))) return { dir: cwd, positionals };
     if (last === '.' || last === '..' || last.includes('/') || last.startsWith('.')) {
@@ -141,11 +153,13 @@ function onlyChange(dir) {
 
 function formatCheck(result) {
   const lines = result.items.map((entry) => {
-    const flag = entry.detail?.startsWith('warn:') ? 'WARN' : entry.ok ? 'PASS' : 'MISS';
-    return `${flag} ${entry.id} ${entry.path} ${entry.detail || ''}`.trim();
+    const flag = entry.skipped ? 'SKIP' : entry.accepted ? 'ACCEPTED' : entry.detail?.startsWith('warn:') ? 'WARN' : entry.ok ? 'PASS' : 'MISS';
+    const detail = [entry.detail, entry.accepted ? `(owner accepted MISS: ${entry.accepted})` : ''].filter(Boolean).join(' ');
+    return `${flag} ${entry.id} ${entry.path} ${detail}`.trim();
   });
-  const missing = result.items.filter((entry) => !entry.ok).length;
-  lines.push(`RESULT missing=${missing}`);
+  const missing = result.items.filter((entry) => !entry.ok && !entry.accepted).length;
+  const accepted = result.items.filter((entry) => entry.accepted).length;
+  lines.push(`RESULT missing=${missing}${accepted ? ` accepted=${accepted}` : ''}`);
   return lines.join('\n');
 }
 
@@ -195,20 +209,10 @@ function applyRuleset(dir) {
   if (!config || !config.owner || String(config.owner).includes('<')) {
     return 'Ruleset not applied: owner not set. Fix: set owner: in specs-driven/config.yaml, then bash scripts/sdk ruleset';
   }
-  const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: dir, encoding: 'utf8' });
-  const match = (remote.stdout || '').trim().match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?$/);
-  if (!match) return 'Ruleset not applied: no GitHub origin. Fix: git remote add origin <url>, then bash scripts/sdk ruleset';
   const file = path.join(dir, 'specs-driven', 'ruleset.json');
   if (!fs.existsSync(file)) return 'Ruleset not applied: specs-driven/ruleset.json is missing. Fix: sdk setup';
-  const name = JSON.parse(fs.readFileSync(file, 'utf8')).name;
-  const api = `repos/${match[1]}/${match[2]}/rulesets`;
-  const listed = spawnSync('gh', ['api', '-H', 'Accept: application/vnd.github+json', api, '--jq', '.[].name'], { cwd: dir, encoding: 'utf8' });
-  if (listed.error?.code === 'ENOENT') return 'Ruleset not applied: gh is not installed. Fix: install gh, gh auth login, then bash scripts/sdk ruleset';
-  if (listed.status !== 0) return `Ruleset not applied: ${(listed.stderr || '').trim() || 'gh api failed'}. Fix: gh auth login (repo admin), then bash scripts/sdk ruleset`;
-  if ((listed.stdout || '').split('\n').includes(name)) return `Ruleset ${name} already applied.`;
-  const result = spawnSync('gh', ['api', '--method', 'POST', '-H', 'Accept: application/vnd.github+json', api, '--input', file], { cwd: dir, encoding: 'utf8' });
-  if (result.status !== 0) return `Ruleset not applied: ${(result.stderr || result.stdout || '').trim()}. Fix: gh auth login (repo admin), then bash scripts/sdk ruleset`;
-  return `Applied the GitHub ruleset ${name}.`;
+  return applyValidatedRuleset(dir, JSON.parse(fs.readFileSync(file, 'utf8')));
+
 }
 
 
@@ -354,6 +358,13 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
   if (!platforms && !flags.areas) platforms = defaultPlatforms;
   const tool = !exactTools && !flags.force && savedTools.length ? savedTools[0] : tools[0];
   const dryRun = Boolean(flags['dry-run']);
+  const removals = change.remove.includes('devcontainer') ? removeOwnedPaths(dir, ['devcontainer'], { dryRun }) : [];
+  if (change.add.includes('devcontainer') && !dryRun && DEVCONTAINER_FILES.some((rel) => readRemoved(dir).includes(rel))) {
+    restoreOwnedPaths(dir, DEVCONTAINER_FILES);
+  }
+  const currentRemoved = readRemoved(dir);
+  const removed = change.add.includes('devcontainer') ? currentRemoved.filter((rel) => !DEVCONTAINER_FILES.includes(rel))
+    : change.remove.includes('devcontainer') ? [...new Set([...currentRemoved, ...DEVCONTAINER_FILES])] : currentRemoved;
   const migrated = migrateRootSkills(dir, tool, { dryRun });
   const planOptions = {
     tool,
@@ -367,6 +378,7 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
     force: Boolean(flags.force),
     components: components || pickedModules(config),
     levels,
+    removed,
   };
   // Opt-in: settle overlaps at setup time (CI, scripts). Otherwise setup never asks; /sdk:init does.
   if (flags.decide && !dryRun) {
@@ -400,6 +412,7 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
             areas: Object.keys(AREAS),
             components: MODULE_IDS,
             levels: ALL_LEVELS,
+            removed: [],
             platforms: planned.platforms || [],
             modules: planned.modules,
             owner: planned.owner,
@@ -407,10 +420,12 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
         { dryRun },
       );
   const replaced = moveReplacedFiles(dir, readCanonical(dir), { dryRun });
-  const results = [...migrated, ...pruned, ...replaced, ...(await applyPlan(plan, { force: Boolean(flags.force), dryRun }))];
+  const results = [...removals, ...migrated, ...pruned, ...replaced, ...(await applyPlan(plan, { force: Boolean(flags.force), dryRun }))];
   if (!dryRun) {
     fillOwner(dir, readConfig(dir)?.owner);
-    fillDevcontainerPlaceholders(dir, detectDevcontainer(dir, { platforms: planned.platforms || platformsFromAreas(areas), tools: planned.tools }));
+    if (!devcontainerDisabled(removed) && !removed.includes(DEVCONTAINER_FILES[0]) && levels.includes(2)) {
+      fillDevcontainerPlaceholders(dir, detectDevcontainer(dir, { platforms: planned.platforms || platformsFromAreas(areas), tools: planned.tools }));
+    }
     recordManifest(dir, plan);
   }
   const hookChoice = effectiveChoice(dir, 'hooks', planOptions.components, levels);
@@ -440,7 +455,7 @@ async function setup({ flags, dir, stdout, stderr, isTTY, stdin: input }) {
   }
   ensureLabels(dir, selected[0], stdout, levels);
   if (process.env.SDK_SKIP_GH !== '1' && (levelsOf(readConfig(dir)) || ALL_LEVELS).includes(5)) {
-    stdout.write(`${applyRuleset(dir)}\n`);
+    stdout.write('GitHub ruleset unchanged. An owner can run bash scripts/sdk ruleset after CI is in place.\n');
   }
   stdout.write('Next: in the agent chat, type /sdk:init\n');
   return 0;
@@ -501,19 +516,77 @@ export async function main(argv, io = {}) {
     }
     const id = rest[0];
 
+    if (command === 'init' && Object.keys(flags).some((key) => ['apply', 'plan', 'finish', 'approve-levels', 'verify', 'review'].includes(key))) {
+      const actions = ['apply', 'plan', 'finish', 'approve-levels', 'verify', 'review'].filter((key) => flags[key]);
+      if (rest.length || actions.length !== 1 || Object.keys(flags).some((key) => key !== 'dir' && key !== actions[0])) {
+        throw new UsageError('Use one of sdk init --plan|--apply|--review|--finish, --verify KEY=VALUE, or --approve-levels <levels>.');
+      }
+      if (flags['approve-levels']) {
+        approveInitLevels(dir, flags['approve-levels'], stdout);
+        return 0;
+      }
+      if (flags.review) {
+        stdout.write(`${formatReviewBaseline(reviewBaseline(dir))}\n`);
+        return 0;
+      }
+      if (flags.verify) return verifyInitCommand(dir, flags.verify, stdout, stderr);
+      if (flags.finish) {
+        if (initPhase(dir) !== 'init') throw new UsageError('No active init phase.');
+        const code = await main(['check', '--dir', dir], { ...io, stdout, stderr, cwd: dir, isTTY: false });
+        if (code === 0) {
+          endInit(dir);
+          stdout.write('Init ready. Review git status, then git add -A and commit using the repo format. Next: /sdk:new <id>\n');
+        }
+        return code;
+      }
+      return await runInit(dir, flags.plan ? 'plan' : 'apply', stdout, mergeCanonical);
+    }
+
     if (normalized === 'setup') return await setup({ flags, dir, stdout, stderr, isTTY, stdin: io.stdin || stdin });
 
     if (normalized === 'add' || normalized === 'remove') {
-      if (!rest.length) throw new UsageError(`usage: sdk ${normalized} <${OPTIONAL_IDS.join('|')}> ...`);
+      if (!rest.length) throw new UsageError(`usage: sdk ${normalized} <devcontainer|${OPTIONAL_IDS.join('|')}${normalized === 'remove' ? '|agent-review|path' : ''}> ...`);
+      if (!readConfig(dir)) throw new UsageError('No specs-driven/config.yaml. Run setup first.');
+      if (normalized === 'remove' && !rest.every((name) => name === 'mcp-db')) {
+        let results;
+        try {
+          results = removeOwnedPaths(dir, rest, { dryRun: Boolean(flags['dry-run']) });
+        } catch (error) {
+          throw new UsageError(error.message);
+        }
+        emit(stdout, flags, { ok: true, results }, summarize(results, true));
+        return 0;
+      }
       for (const name of rest) {
         const entry = moduleById(name);
         if (!entry) throw new UsageError(`Unknown module: ${name}. Available: ${OPTIONAL_IDS.join(', ')}. List: sdk modules`);
-        if (entry.level) throw new UsageError(`${name} is part of L${entry.level}. Use: bash scripts/sdk level ${normalized} ${entry.level}`);
+        if (entry.level && name !== 'devcontainer') throw new UsageError(`${name} is part of L${entry.level}. Use: bash scripts/sdk level ${normalized} ${entry.level}`);
       }
-      if (!readConfig(dir)) throw new UsageError('No specs-driven/config.yaml. Run setup first.');
       // Same path as setup, with the saved selection plus or minus these modules. remove keeps edited files.
       const key = normalized === 'add' ? 'with' : 'without';
       return await setup({ flags: { ...flags, yes: true, [key]: rest.join(',') }, dir, stdout, stderr, isTTY: false, stdin: io.stdin || stdin });
+    }
+
+    if (normalized === 'accept' || normalized === 'unaccept') {
+      if (rest.length !== 1 || !/^[a-z][a-z0-9:-]*$/.test(id)) {
+        throw new UsageError('usage: sdk accept <check-id> --reason "..." | sdk unaccept <check-id>');
+      }
+      if (!readConfig(dir)) throw new UsageError('No specs-driven/config.yaml. Run setup first.');
+      if (normalized === 'unaccept') {
+        if (!flags['dry-run']) recordAccepted(dir, id, null);
+        emit(stdout, flags, { ok: true, id }, `${flags['dry-run'] ? 'would clear' : 'cleared'} acceptance: ${id}`);
+        return 0;
+      }
+      const reason = flags.reason?.trim();
+      if (!reason || reason.length > 500 || /[\p{Cc}\p{Cf}]/u.test(reason)) throw new UsageError('Give a one-line --reason (1–500 characters).');
+      const failed = evaluate(dir, { includeAccepted: false }).items.filter((entry) => entry.id === id && !entry.ok);
+      if (failed.length !== 1 || !canAccept(failed[0])) {
+        throw new UsageError(`No eligible MISS for ${id}. Security/workspace gates cannot be accepted. Run: bash scripts/sdk check`);
+      }
+      const { path: rel, detail } = failed[0];
+      if (!flags['dry-run']) recordAccepted(dir, id, { path: rel, detail, reason });
+      emit(stdout, flags, { ok: true, id, reason }, `${flags['dry-run'] ? 'would accept' : 'accepted'} ${id}: ${reason}`);
+      return 0;
     }
 
     if (normalized === 'level') {
@@ -540,9 +613,9 @@ export async function main(argv, io = {}) {
     }
 
     if (normalized === 'modules') {
-      const enabled = enabledModules(readConfig(dir));
+      const enabled = enabledModules(readConfig(dir), dir);
       const list = MODULES.map((entry) => ({ id: entry.id, on: enabled.includes(entry.id), level: entry.level || null, label: entry.label, description: entry.description, files: entry.touches }));
-      const how = (entry) => (entry.level ? `part of L${entry.level} (bash scripts/sdk level)` : entry.on ? `remove: bash scripts/sdk remove ${entry.id}` : `add: bash scripts/sdk add ${entry.id}`);
+      const how = (entry) => (entry.level && entry.id !== 'devcontainer' ? `part of L${entry.level} (bash scripts/sdk level)` : entry.on ? `remove: bash scripts/sdk remove ${entry.id}` : `add: bash scripts/sdk add ${entry.id}`);
       emit(stdout, flags, { ok: true, modules: list }, list.map((entry) => `${entry.on ? '[on] ' : '[off]'} ${entry.id}  ${entry.label}\n      ${entry.description}\n      files: ${entry.files.join(', ')}\n      ${how(entry)}`).join('\n'));
       return 0;
     }
@@ -617,14 +690,21 @@ export async function main(argv, io = {}) {
     if (normalized === 'phase') {
       const phase = id || '';
       const file = path.join(dir, '.sdk', 'phase');
+      if (phase === 'init') {
+        startInit(dir);
+        stdout.write('phase init\n');
+        return 0;
+      }
       if (phase === 'ask' || phase === 'tests') {
+        if (initPhase(dir) === 'init') throw new UsageError('Finish or clear init before changing phase.');
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, `${phase}\n`);
         stdout.write(`phase ${phase}\n`);
         return 0;
       }
-      if (phase && phase !== 'clear') throw new UsageError(`Unknown phase: ${phase}. Use ask, tests, or clear.`);
-      if (fs.existsSync(file)) fs.rmSync(file);
+      if (phase && phase !== 'clear') throw new UsageError(`Unknown phase: ${phase}. Use ask, tests, init, or clear.`);
+      if (initPhase(dir) === 'init') endInit(dir);
+      else if (fs.existsSync(file)) fs.rmSync(file);
       stdout.write('phase clear\n');
       return 0;
     }

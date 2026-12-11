@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # L4: 1 task = 1 worktree = 1 branch = 1 session. Refuses a new worktree once this clone has
-# `limits.sessions` (default 3 [estimate]) task worktrees, however they were made (this script,
-# `git worktree add`, `claude --worktree`). The guard also blocks agent edits past the limit.
+# `limits.sessions` (default 3 [estimate]) task worktrees in .worktrees/. Claude Code worktrees are managed separately.
+# The guard also blocks agent edits past the limit.
 # Copies .env files, shares the package cache, and writes per-worktree PORT, DB_SCHEMA,
 # REDIS_PREFIX, CACHE_DIR, STORAGE_DIR, and BROWSER_PROFILE_DIR to .worktree.env.
 set -euo pipefail
@@ -14,14 +14,24 @@ fi
 started="$(date +%s)"
 
 # Always the main checkout, also when run from inside a task worktree.
-root="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
+root=""
+linked=0
+while IFS= read -r -d '' row; do
+  case "$row" in
+    'worktree '*)
+      if [[ -z "$root" ]]; then
+        root="${row#worktree }"
+      elif [[ "${row#worktree }" == "$root/.worktrees/"* ]]; then
+        linked=$((linked + 1))
+      fi
+      ;;
+  esac
+done < <(git worktree list --porcelain -z)
 [[ -n "$root" ]] || root="$(git rev-parse --show-toplevel)"
 cd "$root"
 
 limit="$(awk '/^limits:/ { f = 1; next } f && /^[^ ]/ { f = 0 } f && /^  sessions:/ { gsub(/[^0-9]/, "", $2); print $2; exit }' specs-driven/config.yaml 2>/dev/null || true)"
 [[ "$limit" =~ ^[1-9][0-9]*$ ]] || limit=3
-linked="$(git worktree list --porcelain | grep -c '^worktree ' || true)"
-linked="$((linked - 1))"
 if [[ "$linked" -ge "$limit" ]]; then
   printf 'Already %s task worktrees in this clone. Limit is %s per dev (limits.sessions in specs-driven/config.yaml).\n' "$linked" "$limit" >&2
   git worktree list >&2
