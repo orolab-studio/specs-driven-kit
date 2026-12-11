@@ -8,11 +8,11 @@ AI coding agents work faster than people can review. This kit gives agents a pla
 
 ## How it works
 
-![specs-driven-kit overview with L6 enabled](https://raw.githubusercontent.com/orolab-studio/specs-driven-kit/v0.9.0/docs/diagrams/overview.svg)
+![Default L1–L5 workflow for a planned change](https://raw.githubusercontent.com/orolab-studio/specs-driven-kit/v0.9.0/docs/diagrams/overview.svg)
 
 *Editable source: [`docs/diagrams/overview.drawio`](https://github.com/orolab-studio/specs-driven-kit/blob/v0.9.0/docs/diagrams/overview.drawio) (open it in [diagrams.net](https://app.diagrams.net)).*
 
-The diagram shows the full L6 flow, with separate approvals for the plan and the failing tests. Without L6, tests and code are written together after plan approval. The steps below add the detail; every file is listed in [Files the kit installs](#files-the-kit-installs).
+The diagram shows the default L1–L5 workflow for a planned change: the owner approves the plan, then the agent writes tests and code together. With L6 enabled, the agent writes failing tests first and waits for the owner's `tests-approved` label before implementing. The steps below add the detail; every file is listed in [Files the kit installs](#files-the-kit-installs).
 
 1. **Setup.** `sdk setup` asks for your tools, platforms, optional modules, and levels (L1–L8, see [Levels](#levels)), then writes only the files for that choice. It records file hashes in `specs-driven/manifest.json`, so later runs update unedited kit files and remove files of choices you dropped, but keep anything you edited. It installs git hooks (Lefthook if available, else `.githooks`) and creates the GitHub labels when `gh` is logged in.
 2. **Init, once.** Use `/sdk:init` or, in Codex, the `init` project skill. It first settles the file overlaps setup found (it explains each one, asks you, and runs `sdk decide`), then fills build/test/lint commands and module paths, tunes the rules and `REVIEW.md`, and writes baseline specs for existing features.
