@@ -11,7 +11,6 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  security-events: write
 jobs:
   ci:
     runs-on: ubuntu-latest
@@ -38,6 +37,36 @@ jobs:
         uses: ./.github/actions/gitleaks
         with:
           base-ref: ${{ github.event.pull_request.base.ref }}
+      # Scan the checked-out source before project build/test tooling runs.
+      - name: semgrep
+        if: env.CI_LANE != 'hotfix'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sdk-semgrep"
+          . "$RUNNER_TEMP/sdk-semgrep/bin/activate"
+          python -m pip install --disable-pip-version-check "semgrep==1.188.0"
+          semgrep ci --config p/default --metrics=off --no-suppress-errors --disable-version-check
+      # OSV runs without GitHub Code Security. No checkout changes or package install.
+      - name: OSV-Scanner
+        if: env.CI_LANE != 'hotfix'
+        run: |
+          osv="$(mktemp "$RUNNER_TEMP/osv-scanner.XXXXXX")"
+          trap 'rm -f "$osv"' EXIT
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64 \
+            --output "$osv"
+          printf '%s  %s\n' 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8' "$osv" \
+            | sha256sum --check --status || { echo "OSV-Scanner checksum mismatch" >&2; exit 1; }
+          chmod +x "$osv"
+          "$osv" scan source --recursive --no-resolve --allow-no-lockfiles .
+      # Optional PR-only dependency diff/validation. Enable only where supported.
+      - name: dependency review
+        if: |
+          (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') &&
+          env.CI_LANE != 'hotfix' && vars.SDK_DEPENDENCY_REVIEW == 'true'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          base-ref: ${{ github.event.pull_request.base.sha }}
+          head-ref: ${{ github.event.pull_request.head.sha }}
       - name: format
         run: bash scripts/ci-gates.sh format
       - name: lint
@@ -50,15 +79,6 @@ jobs:
       - name: build
         if: env.CI_LANE != 'hotfix'
         run: bash scripts/ci-gates.sh build
-      # semgrep 1.188.0. `semgrep ci` with p/default. OSV-Scanner can replace dependency-review-action.
-      - name: semgrep
-        if: env.CI_LANE != 'hotfix'
-        run: |
-          python3 -m pip install --disable-pip-version-check "semgrep==1.188.0"
-          semgrep ci --config p/default
-      - name: dependency review
-        if: (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && env.CI_LANE != 'hotfix'
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
       - name: plan
         run: bash scripts/ci-gates.sh plan
       - name: diff gates

@@ -48,7 +48,7 @@ export const LEVELS = [
     capability: '4 layers of checks outside the agent, no silent bypass',
     speed: 'mechanical (format/lint) comments in human review = 0 per PR',
     quality: 'lint/type/secret findings reaching CI = 0; unapproved suppression or config change merged = 0',
-    adds: 'agent hooks (destructive commands, secret reads, non-local migrations, hook bypass), Lefthook pre-commit (< 30s [estimate]) + pre-push, CI gates (gitleaks, semgrep, dependency review, new suppressions, lint-config-approved), ruleset + CODEOWNERS, read-only reviewer agent with a run cap, hotfix lane',
+    adds: 'agent hooks (destructive commands, secret reads, non-local migrations, hook bypass), Lefthook pre-commit (< 30s [estimate]) + pre-push, CI gates (gitleaks, semgrep, OSV-Scanner, optional GitHub Dependency Review, new suppressions, lint-config-approved), ruleset + CODEOWNERS, read-only reviewer agent with a run cap, hotfix lane',
   },
   {
     level: 6,
