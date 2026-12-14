@@ -4,6 +4,7 @@ import { packageRoot, WORKSPACE } from './constants.js';
 import { renderDevcontainer, renderFirewallAllow } from './devcontainer.js';
 import { mcpRel } from './layout.js';
 import { ALL_LEVELS, levelsOf } from './levels.js';
+import { devcontainerDisabled, readRemoved } from './prune.js';
 
 // Modules: optional ones are off unless the user picks them; level ones come with their level. Setup prompts,
 // flags, the plan, pruning, `sdk check`, doctor, and `sdk add|remove|modules`
@@ -48,7 +49,7 @@ function mcpConfig(tool, components) {
   return `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`;
 }
 
-// Entries with `level` are part of that level (on whenever it is on). The others are optional.
+// Entries with `level` follow that level. The devcontainer has an independent owner opt-out.
 export const MODULES = [
   {
     id: 'mcp',
@@ -125,8 +126,9 @@ export const MODULE_IDS = MODULES.map((entry) => entry.id);
 export const OPTIONAL_IDS = MODULES.filter((entry) => !entry.level).map((entry) => entry.id);
 
 // Modules in force: optional ones the user picked plus the ones of levels that are on.
-export function activeModules(components = [], levels = ALL_LEVELS) {
-  return MODULES.filter((entry) => (entry.level ? levels.includes(entry.level) : components.includes(entry.id))).map((entry) => entry.id);
+export function activeModules(components = [], levels = ALL_LEVELS, removed = []) {
+  return MODULES.filter((entry) => (entry.level ? levels.includes(entry.level) : components.includes(entry.id)))
+    .filter(({ id }) => id !== 'devcontainer' || !devcontainerDisabled(removed)).map((entry) => entry.id);
 }
 
 export function moduleById(id) {
@@ -143,9 +145,9 @@ export function parseModuleList(value) {
 }
 
 // Modules on in this repo. Order follows the registry.
-export function enabledModules(config) {
+export function enabledModules(config, dir) {
   const list = Array.isArray(config?.components) ? config.components : [];
-  return activeModules(list, levelsOf(config) || ALL_LEVELS);
+  return activeModules(list, levelsOf(config) || ALL_LEVELS, dir ? readRemoved(dir) : []);
 }
 
 // The optional modules saved in config (components:).
@@ -173,7 +175,7 @@ export function moduleFlags(flags) {
   const levels = [...add].map((id) => moduleById(id).level).filter(Boolean);
   for (const id of remove) {
     const level = moduleById(id).level;
-    if (level) throw new Error(`${id} is part of L${level}. Remove it with: bash scripts/sdk level remove ${level}`);
+    if (level && id !== 'devcontainer') throw new Error(`${id} is part of L${level}. Remove it with: bash scripts/sdk level remove ${level}`);
   }
   return { add: [...add], remove: [...remove], levels, given: add.size + remove.size > 0 };
 }

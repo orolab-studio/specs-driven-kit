@@ -8,7 +8,7 @@ import { detectStack, mutationSuggestion } from './stack.js';
 
 function reportProject(dir, out) {
   if (!dir || !out) return;
-  for (const line of moduleDoctorLines(enabledModules(readConfig(dir)), { dir })) out.write(`${line}\n`);
+  for (const line of moduleDoctorLines(enabledModules(readConfig(dir), dir), { dir })) out.write(`${line}\n`);
   const envFile = path.join(dir, 'scripts', 'commands.env');
   if (!fs.existsSync(envFile)) return;
   const envText = fs.readFileSync(envFile, 'utf8');

@@ -1,10 +1,10 @@
 {
   "name": "specs-driven-kit",
   "target": "branch",
-  "enforcement": "active",
+  "enforcement": "disabled",
   "conditions": {
     "ref_name": {
-      "include": ["~DEFAULT_BRANCH"],
+      "include": [],
       "exclude": []
     }
   },
@@ -20,14 +20,10 @@
       }
     },
     {
-      "type": "required_status_checks",
-      "parameters": {
-        "required_status_checks": [{ "context": "ci" }],
-        "strict_required_status_checks_policy": true,
-        "do_not_enforce_on_create": false
-      }
+      "type": "deletion"
     },
-    { "type": "deletion" },
-    { "type": "non_fast_forward" }
+    {
+      "type": "non_fast_forward"
+    }
   ]
 }

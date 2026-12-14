@@ -137,6 +137,7 @@ test('--no-prune keeps files of unselected tools, and --dry-run lists what would
 
 test('a platform switch removes the unselected platform files of a selected tool', () => {
   const dir = project();
+  for (const rel of ['apps/web', 'apps/api', 'db']) fs.mkdirSync(path.join(dir, rel), { recursive: true });
   sdk(dir, ['setup', '--yes', '--tool', 'codex', '--platform', 'fullstack']);
   assert.ok(exists(dir, 'apps/api/AGENTS.md'));
   sdk(dir, ['setup', '--yes', '--tool', 'codex', '--platform', 'frontend']);

@@ -75,7 +75,7 @@ test('sdk phase rejects a typo instead of silently clearing the phase', () => {
   assert.equal(run(['phase', 'ask', '--dir', dir]).status, 0);
   const typo = run(['phase', 'test', '--dir', dir]);
   assert.equal(typo.status, 2);
-  assert.match(typo.stderr, /Unknown phase: test\. Use ask, tests, or clear/);
+  assert.match(typo.stderr, /Unknown phase: test\. Use ask, tests, init, or clear/);
   assert.equal(fs.readFileSync(path.join(dir, '.sdk/phase'), 'utf8'), 'ask\n', 'phase kept');
   assert.equal(run(['phase', 'clear', '--dir', dir]).status, 0);
   assert.equal(fs.existsSync(path.join(dir, '.sdk/phase')), false);
