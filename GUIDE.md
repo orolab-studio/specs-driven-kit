@@ -19,7 +19,7 @@ The diagram shows the default L1–L5 workflow for a planned change: the owner a
 3. **Plan.** `/sdk:new <id> <goal>` writes a change under `specs-driven/changes/<id>/` and opens a draft PR. The owner adds `plan-approved`.
 4. **Tests, then code.** With L6, `/sdk:code` writes failing tests and stops. The owner adds `tests-approved`, which freezes the tests. `/sdk:code` again implements until they pass. Without L6, the agent writes tests and code together without waiting for `tests-approved`. `scripts/guard.sh`, called by every tool's hook, blocks edits outside the plan, edits before approval, edits to existing tests and applied migrations, secret reads, and destructive commands.
 5. **Gates and PR.** `/sdk:check` runs the gates and the local reviewer and updates the PR. Pre-commit checks secrets, format, lint, and typecheck; pre-push runs tests.
-6. **CI and review.** `ci.yml` runs the same gates plus Semgrep, dependency review, plan checks, diff gates, and the AC-to-test trace. `agent-review.yml` runs the reviewer agent on non-draft PRs (3 automatic runs at most). A code owner approves and merges.
+6. **CI and review.** `ci.yml` runs the same gates plus Semgrep, OSV-Scanner, optional GitHub Dependency Review, plan checks, diff gates, and the AC-to-test trace. `agent-review.yml` runs the reviewer agent on non-draft PRs (3 automatic runs at most). A code owner approves and merges.
 7. **Archive.** `/sdk:done` merges the change's spec delta into `specs-driven/specs/` and refreshes `specs-driven/feature-map.md`. How your project releases is up to you; the kit adds no release pipeline.
 
 ## Quick start
@@ -181,7 +181,7 @@ The example paths are for Claude Code with the fullstack platform. **Edit?** say
 | --- | --- | --- | --- | --- |
 | `.github/PULL_REQUEST_TEMPLATE.md` | PR body: Reference / Ticket (required), Backlog link, Change, Screenshots, Evidence artifacts | `sdk draft`, reviewer | Adjust sections | Always |
 | `.github/actions/gitleaks/action.yml` | Composite action for the secret scan: runs the gitleaks CLI (no `GITLEAKS_LICENSE` needed), verifies the release checksum, caches the binary with `actions/cache` per version and runner OS/arch; on a PR scans only `origin/<base>..HEAD`. Inputs: `version`, `base-ref`, `config`, `args` | The `gitleaks` step in `ci.yml` (or your own CI) | Bump `version` | Always |
-| `.github/workflows/ci.yml` | The `ci` check: gitleaks, format, lint, typecheck, test, build, Semgrep, dependency review, plan, diff gates, mutation, boundary, trace. The `hotfix` label skips the slow ones | GitHub Actions on PRs, reviews, pushes to `main` | Add jobs | Always |
+| `.github/workflows/ci.yml` | The `ci` check: gitleaks, format, lint, typecheck, test, build, Semgrep, OSV-Scanner, optional GitHub Dependency Review, plan, diff gates, mutation, boundary, trace. The `hotfix` label skips the slow ones | GitHub Actions on PRs, reviews, pushes to `main` | Add jobs | Always |
 | `.github/workflows/agent-review.yml` | Reviewer agent on non-draft PRs; re-run with the `<tool>-review` label or an `@<tool> review` comment. Needs that tool's secret (for example `CLAUDE_CODE_OAUTH_TOKEN`) | GitHub Actions | No | Primary tool |
 | `.github/workflows/agent-ready.yml` | An `agent-ready` label on an issue starts the CI agent (writer access, at most 5 open PRs, never merges) | GitHub Actions | No | Always |
 | `.github/CODEOWNERS` | Makes the owner review kit files, workflows, guard, and config | GitHub | Set `<OWNER_GITHUB>` (setup fills it) | Always |
@@ -210,7 +210,13 @@ The example paths are for Claude Code with the fullstack platform. **Edit?** say
 
 **Small fixes: just describe the bug; review happens on the PR.** A fix change from `sdk fix` (`Kind: fix`, `Tier: tier-0`, `Risk: low`, no spec delta, no `tasks.md`) edits code without `plan-approved`. The guard adds each file it touches to `## Files` in `design.md`, up to 10 files. It still waits for an owner's `plan-approved` when it edits CI, workflows, lint or type config, agent or kit files (`scripts/`, `.github/`, `AGENTS.md`, skills, hooks, `specs-driven/` outside `changes/`); CI fails such a PR without the label. A fix that needs a spec delta, tasks, or a higher tier is a normal change and needs approval as before. Existing-test edits, `tests-approved`, migrations, secrets, gitleaks and tests all apply as usual. Only `sdk fix` writes `Kind: fix`; the guard blocks an agent that types it.
 
-**Hotfix.** Say production is down when you describe the bug; the `fix` skill takes the hotfix path (a `hotfix/*` branch, the `hotfix` label) and reminds you of the follow-up spec. CI skips mutation, boundary, Semgrep, dependency review, build, and typecheck; tests and the guard still apply.
+**Security scans in L5.** The stock CI runs three independent checks: Gitleaks checks secrets, Semgrep Community Edition checks source, and OSV-Scanner checks known vulnerabilities in dependencies recorded in supported lockfiles/SBOMs and other supported package sources. Commit lockfiles for the apps and workspaces you expect to scan; OSV skips a project with no package sources and does not infer an unresolved dependency graph. OSV looks up package coordinates (name/version) in its advisory database. A finding or scanner failure fails CI; a successful job is not proof that every dependency was scannable.
+
+GitHub Dependency Review is optional, for PR dependency diffs and GitHub-specific policies. Enable the dependency graph and set the repository Actions variable `SDK_DEPENDENCY_REVIEW=true` only on [eligible repos](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependency-review) (public, or private with GitHub Code Security/GHAS enabled). Leave it unset on other private repos; OSV still runs. Neither check needs a personal token or SARIF upload.
+
+If you kept your CI (`ci=keep-theirs`), copy the applicable scanner steps from [the stock workflow](templates/github/workflows/ci.yml) into your existing job; setup does not silently rewrite that workflow or add a duplicate. If you do not use the kit's lane step, omit the `CI_LANE` filter rather than creating an alternate bypass. `sdk check` checks workflow wiring, not actual scanner coverage; verify the CI run.
+
+**Hotfix.** Say production is down when you describe the bug; the `fix` skill takes the hotfix path (a `hotfix/*` branch, the `hotfix` label) and reminds you of the follow-up spec. CI skips mutation, boundary, Semgrep, OSV-Scanner, dependency review, build, and typecheck; tests and the guard still apply.
 
 ## Troubleshooting / FAQ
 
