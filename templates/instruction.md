@@ -10,8 +10,7 @@ Do not copy the README into this file.
 
 ## Layout
 
-- `<MODULE_PATH>`: module being edited
-- `<WEB_ROOT>`, `<API_ROOT>`, `<DB_ROOT>`, `<MOBILE_ROOT>`: delete lines the repo does not have
+{{MODULE_LAYOUT}}
 - `specs-driven/`: specs and changes. L1–L8 rules are in `specs-driven/PLAYBOOK.md`
 
 ## Boundaries

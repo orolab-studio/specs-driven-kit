@@ -46,12 +46,12 @@ Skills live in `{{SKILLS_DIR}}/`. Other tools link each skill there. A same-name
 | --- | --- |
 | Pre-commit (Lefthook or `.githooks`) | Format check, lint, typecheck on staged files, `gitleaks git --staged` |
 | Pre-push | Tests |
-| CI (`ci.yml` → `scripts/ci-gates.sh`) | The same, plus the gitleaks secret scan (`.github/actions/gitleaks`: cached CLI, PR range only), Semgrep `p/default`, dependency review, AC↔test trace, feature-map drift, mutation, boundary |
+| CI (`ci.yml` → `scripts/ci-gates.sh`) | The same, plus the gitleaks secret scan (`.github/actions/gitleaks`: cached CLI, PR range only), Semgrep `p/default`, OSV-Scanner, optional GitHub Dependency Review, AC↔test trace, feature-map drift, mutation, boundary |
 | Diff gates | New `eslint-disable`, `@ts-ignore`, `# noqa`, … ; baseline growth; edits to tests on the base; test deletions without `tests-approved`; lint config changes without `lint-config-approved` |
 | Test freeze | Tests are frozen at the commit where a human added `tests-approved`. No commit found → CI fails |
 | Ruleset (`specs-driven/ruleset.json`) | `ci` check, one approval, code owner review. Apply: `bash scripts/sdk ruleset` |
 
-Commands come from `scripts/commands.env`. Empty commands skip with a notice. `hotfix` label or `hotfix/*` branch skips mutation, boundary, Semgrep, dependency review, build, and typecheck.
+Commands come from `scripts/commands.env`. Empty commands skip with a notice. `hotfix` label or `hotfix/*` branch skips mutation, boundary, Semgrep, OSV-Scanner, dependency review, build, and typecheck.
 
 ## Mutation and boundaries
 

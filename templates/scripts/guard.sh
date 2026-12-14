@@ -57,12 +57,22 @@ limit_of() {
   [[ "$value" =~ ^[1-9][0-9]*$ ]] && printf '%s' "$value" || printf '%s' "$2"
 }
 
-# Linked worktrees of this clone (one per task session).
+# Only SDK task worktrees count; Claude Code's worktrees are managed separately.
+# The first entry is the main checkout even when the hook runs in a linked worktree.
 worktree_count() {
-  local n
-  n="$(git worktree list --porcelain 2>/dev/null | grep -c '^worktree ' || true)"
-  [[ "$n" =~ ^[0-9]+$ ]] || n=1
-  printf '%s' "$((n > 0 ? n - 1 : 0))"
+  local row root="" n=0
+  while IFS= read -r -d '' row; do
+    case "$row" in
+      'worktree '*)
+        if [[ -z "$root" ]]; then
+          root="${row#worktree }"
+        elif [[ "${row#worktree }" == "$root/.worktrees/"* ]]; then
+          n=$((n + 1))
+        fi
+        ;;
+    esac
+  done < <(git worktree list --porcelain -z 2>/dev/null)
+  printf '%s' "$n"
 }
 
 trim() {
@@ -148,12 +158,8 @@ normalize_repo_path() {
 }
 
 relativize() {
-  local path status
-  path="$(normalize_repo_path "$1")"
-  status=$?
-  if [[ "$status" -ne 0 ]]; then
-    block "escapes repo $1"
-  fi
+  local path
+  path="$(normalize_repo_path "$1")" || return 1
   printf '%s' "$path"
 }
 
@@ -189,7 +195,7 @@ is_agent_mode() {
 
 is_protected_config() {
   case "$1" in
-    scripts/* | .claude/settings.json | .claude/settings.local.json | .claude/agents/* | .kiro/hooks/* | .codex/hooks.json | .cursor/hooks.json | lefthook.yml | lefthook-local.yml | .githooks/* | .gitleaks.toml | specs-driven/config.yaml | .github/CODEOWNERS | CODEOWNERS | .github/workflows/* | .github/actions/* | .sdk | .sdk/*)
+    scripts/* | .claude/settings.json | .claude/settings.local.json | .claude/agents/* | .kiro/hooks/* | .codex/hooks.json | .cursor/hooks.json | lefthook.yml | lefthook-local.yml | .githooks/* | .gitleaks.toml | specs-driven/config.yaml | specs-driven/manifest.json | specs-driven/pending-decisions.json | .git | .git/* | .github/CODEOWNERS | CODEOWNERS | .github/workflows/* | .github/actions/* | .sdk | .sdk/*)
       return 0
       ;;
     *) return 1 ;;
@@ -451,6 +457,36 @@ phase_is_tests() {
   [[ "$(tr -d '[:space:]' < .sdk/phase)" == tests ]]
 }
 
+# Init is workflow state, not proof of an owner approval. It never grants writes
+# to executable config or source, and is not inherited from the environment.
+phase_is_init() {
+  [[ -d .sdk && ! -L .sdk && -f .sdk/phase && ! -L .sdk/phase ]] || return 1
+  [[ "$(< .sdk/phase)" == init ]]
+}
+
+init_doc_write() {
+  local path="$1"
+  case "$path" in
+    REVIEW.md | .claude/rules/*.md | specs-driven/specs/*/spec.md) ;;
+    *) return 1 ;;
+  esac
+  node -e '
+    const fs = require("node:fs");
+    const crypto = require("node:crypto");
+    const resolve = require("node:path").resolve;
+    const [path, raw, cwd] = process.argv.slice(1);
+    if (resolve(cwd, raw) !== resolve(path)) process.exit(1);
+    try {
+      const manifest = JSON.parse(fs.readFileSync("specs-driven/manifest.json", "utf8"));
+      if (manifest.version !== 1 || !manifest.files || Array.isArray(manifest.files)) process.exit(1);
+      if (!fs.existsSync(path) && /^specs-driven\/specs\/[a-zA-Z0-9_-]+\/spec\.md$/.test(path)) process.exit(0);
+      if (!Object.hasOwn(manifest.files, path)) process.exit(1);
+      const actual = crypto.createHash("sha256").update(fs.readFileSync(path)).digest("hex");
+      process.exit(manifest.files[path] === actual ? 0 : 1);
+    } catch { process.exit(1); }
+  ' "$path" "$2" "${work_dir:-$(repo_root)}"
+}
+
 tests_approved_now() {
   load_pr_labels
   has_label tests-approved || return 1
@@ -580,9 +616,71 @@ resolve_design() {
   block "multiple open changes; set SPEC_CHANGE or name the branch after the change"
 }
 
+# Temporary scratch files are supported only in an owned, private directory
+# under the OS temp root. No symlinks, foreign checkouts, secrets, or operations
+# on a directory itself. Repository paths always use the repository policy.
+scratch_file() {
+  node -e '
+    const fs = require("node:fs");
+    const os = require("node:os");
+    const path = require("node:path");
+    const [raw, root] = process.argv.slice(1);
+    if (!path.isAbsolute(raw) || raw.endsWith("/") || raw.split("/").some(p => p === "..")) process.exit(1);
+    const uid = process.getuid();
+    const allowed = ["/tmp", "/var/tmp", "/private/var/folders", "/var/folders"];
+    const below = (file, dir) => file.startsWith(dir + path.sep);
+    const roots = allowed.map(dir => { try { return fs.realpathSync(dir); } catch { return null; } }).filter(Boolean);
+    const candidate = path.resolve(raw);
+    const osTemp = os.tmpdir();
+    const basePaths = [...roots, ...allowed, "/private/tmp", osTemp];
+    for (const base of new Set(basePaths.map(p => path.resolve(p)))) {
+      if (!below(candidate, base)) continue;
+      let real;
+      try { real = fs.realpathSync(base); } catch { continue; }
+      if (!roots.some(dir => real === dir || below(real, dir))) continue;
+      const parts = candidate.slice(base.length + 1).split(path.sep);
+      if (parts.some(p => p === ".git" || p === ".sdk" || p === "secrets" || /^\.env(?:\.|$)/i.test(p))) continue;
+      const target = path.join(real, ...parts);
+      if (target === root || below(target, root)) continue;
+      let current = real;
+      const privateDir = st => st.uid === uid && (st.mode & 0o077) === 0;
+      const gitCheckout = dir => {
+        const dotgit = path.join(dir, ".git");
+        try {
+          const marker = fs.lstatSync(dotgit);
+          return !marker.isDirectory() || fs.existsSync(path.join(dotgit, "HEAD"));
+        } catch (error) { return error.code !== "ENOENT"; }
+      };
+      let owned = false;
+      let valid = true;
+      for (let n = -1; n < parts.length; n += 1) {
+        if (n >= 0) current = path.join(current, parts[n]);
+        const last = n === parts.length - 1;
+        try {
+          const st = fs.lstatSync(current);
+          if (last ? !st.isFile() || st.uid !== uid || st.nlink !== 1 : !st.isDirectory() || gitCheckout(current)) {
+            valid = false; break;
+          }
+          if (!last && privateDir(st)) owned = true;
+        } catch (error) {
+          if (error.code === "ENOENT" && owned) break;
+          valid = false; break;
+        }
+      }
+      if (valid && owned) process.exit(0);
+    }
+    process.exit(1);
+  ' "$1" "$(repo_root)"
+}
+
 check_edit() {
   local path
-  path="$(relativize "$1")"
+  if ! path="$(relativize "$1")"; then
+    if [[ "${2:-}" == native ]] && is_agent_mode && ! phase_is_ask && scratch_file "$1"; then
+      return 0
+    fi
+    block "escapes repo $1"
+  fi
   [[ -n "$path" ]] || return 0
   if is_agent_mode && is_protected_config "$path"; then
     block "protected config $path"
@@ -612,6 +710,13 @@ check_edit() {
   fi
   if level_on 7 && is_migration_path "$path" && ! allow_migrations; then
     block "migration edit $path"
+  fi
+  if is_agent_mode && phase_is_init; then
+    read_only_edit "$path"
+    if [[ "${2:-}" == native ]] && init_doc_write "$path" "$(trim "$1")"; then
+      return 0
+    fi
+    block "not an init document $path. Finish /sdk:init before editing source; use sdk init --apply for managed configuration"
   fi
   if ! plan_on; then
     read_only_edit "$path"
@@ -662,7 +767,10 @@ check_read() {
   if glob_hits_secret "$1"; then
     block "secret read $1"
   fi
-  path="$(relativize "$1")"
+  if ! path="$(relativize "$1")"; then
+    is_agent_mode && scratch_file "$1" && return 0
+    block "escapes repo $1"
+  fi
   if is_secret_path "$path"; then
     block "secret read $path"
   fi
@@ -722,7 +830,7 @@ each_file() {
   while IFS= read -r path; do
     [[ -z "$path" ]] && continue
     if [[ "$kind" == edit ]]; then
-      check_edit "$path"
+      check_edit "$path" "${2:-}"
     else
       check_read "$path"
     fi
@@ -737,13 +845,10 @@ shell_findings() {
 
 shell_write() {
   local raw="$1" path
-  case "$raw" in
-    /tmp/* | /private/tmp/* | /var/folders/*) return 0 ;;
-  esac
-  if [[ -n "${TMPDIR:-}" && "$raw" == "${TMPDIR%/}"/* ]]; then
-    return 0
+  if ! path="$(relativize "$raw")"; then
+    ! phase_is_ask && scratch_file "$raw" && return 0
+    block "escapes repo $raw"
   fi
-  path="$(relativize "$raw")"
   if [[ -z "$path" ]]; then
     block "the command writes into the repo root ($raw). Fix: name the files, or use the Edit tool"
   fi
@@ -758,7 +863,7 @@ shell_write() {
 
 shell_delete_tree() {
   local raw="$1" path found
-  path="$(relativize "$raw")"
+  path="$(relativize "$raw")" || block "escapes repo $raw"
   if [[ -z "$path" ]]; then
     block "destructive command (rm -r $raw)"
   fi
@@ -771,7 +876,17 @@ shell_delete_tree() {
 
 check_worktree_add() {
   level_on 4 || return 0
-  local cap linked
+  local raw="$1" cap linked main abs row
+  if [[ -n "$raw" ]]; then
+    IFS= read -r -d '' row < <(git worktree list --porcelain -z 2>/dev/null) || row=""
+    main="${row#worktree }"
+    abs="$raw"
+    [[ "$abs" == /* ]] || abs="${work_dir:-$(repo_root)}/$abs"
+    abs="$(collapse_abs "$abs")" || block "could not resolve worktree path"
+    if [[ -n "$main" && "$abs" != "$main/.worktrees/"* ]]; then
+      return 0
+    fi
+  fi
   cap="$(limit_of sessions 3)"
   linked="$(worktree_count)"
   if [[ "$linked" -ge "$cap" ]]; then
@@ -831,36 +946,33 @@ check_bash() {
   if is_agent_mode && [[ "$command" =~ Kind:[[:space:]]*fix ]]; then
     block "Kind: fix change. Only sdk fix sets it"
   fi
-  if ! command -v node >/dev/null 2>&1; then
-    if ! bash_is_readonly "$command"; then
-      block "node is needed to check where this command writes. Fix: install Node.js"
-    fi
-  else
-    findings="$(shell_findings "$command")" || block "could not check the command"
-    while IFS= read -r token; do
-      [[ -n "$token" ]] || continue
-      kind="${token%% *}"
-      value="${token#* }"
-      case "$kind" in
-        S)
-          if is_secret_path "$value" || is_secret_path "$(basename -- "$value" 2>/dev/null || printf '%s' "$value")"; then
-            block "secret read $value"
-          fi
-          ;;
-        X) block "$value" ;;
-      esac
-    done <<< "$findings"
-    while IFS= read -r token; do
-      [[ -n "$token" ]] || continue
-      kind="${token%% *}"
-      value="${token#* }"
-      case "$kind" in
-        W) shell_write "$value" ;;
-        D) shell_delete_tree "$value" ;;
-        T) check_worktree_add ;;
-      esac
-    done <<< "$findings"
-  fi
+  command -v node >/dev/null 2>&1 || block "node is needed to check this command. Fix: install Node.js"
+  local read_only=1
+  findings="$(shell_findings "$command")" || block "could not check the command"
+  while IFS= read -r token; do
+    [[ -n "$token" ]] || continue
+    kind="${token%% *}"
+    value="${token#* }"
+    case "$kind" in
+      S)
+        if is_secret_path "$value" || is_secret_path "$(basename -- "$value" 2>/dev/null || printf '%s' "$value")"; then
+          block "secret read $value"
+        fi
+        ;;
+      X) block "$value" ;;
+      A) read_only=0 ;;
+    esac
+  done <<< "$findings"
+  while IFS= read -r token; do
+    [[ -n "$token" ]] || continue
+    kind="${token%% *}"
+    value="${token#* }"
+    case "$kind" in
+      W) shell_write "$value" ;;
+      D) shell_delete_tree "$value" ;;
+      T) check_worktree_add "$value" ;;
+    esac
+  done <<< "$findings"
   if enforce_on && is_migrate_cmd "$command"; then
     local url host
     url="${DATABASE_URL:-}"
@@ -869,35 +981,15 @@ check_bash() {
       block "non-local migration"
     fi
   fi
-  if bash_needs_allowlist && ! bash_is_readonly "$command"; then
+  if [[ "$read_only" -eq 0 ]] && bash_needs_allowlist; then
     if phase_is_ask; then
       block "read-only command"
     fi
     block "not approved command. ${GH_APPROVAL_NOTE:-Fix: an owner adds the plan-approved label}"
   fi
-  if [[ -n "$design" ]] && tests_gate_on && ! tests_approved_now && ! bash_is_readonly "$command"; then
+  if [[ "$read_only" -eq 0 && -n "$design" ]] && tests_gate_on && ! tests_approved_now; then
     block "tests-approved required. Write the failing tests with the Edit tool and run them. Fix: an owner adds the tests-approved label"
   fi
-}
-
-# Commands that only read, run tests, or run kit commands (the shell analysis blocks the kit
-# commands an agent may not run).
-bash_segment_ok() {
-  local segment
-  segment="$(trim "$1")"
-  [[ -z "$segment" ]] && return 0
-  [[ "$segment" =~ ^(cat|ls|rg|grep|egrep|fgrep|echo|printf|pwd|head|tail|wc|true|false|find|tree|stat|file|du|df|which|type|date|sort|uniq|cut|tr|diff|cmp|jq|basename|dirname|realpath|readlink|sed[[:space:]]+-n|command[[:space:]]+-v|git[[:space:]]+(status|diff|log|rev-parse|branch|show|fetch|ls-files|grep|blame|remote|worktree[[:space:]]+list|config[[:space:]]+--get|merge-base|describe|shortlog)|gh[[:space:]]+(pr|issue|run)[[:space:]]+(view|list|status|diff|checks)|gh[[:space:]]+auth[[:space:]]+status|(npm|pnpm|bun)[[:space:]]+(test|run[[:space:]]+test([:-][A-Za-z0-9:_-]*)?|ls)|yarn[[:space:]]+test|npx[[:space:]]+(vitest|jest)|pytest|python3?[[:space:]]+-m[[:space:]]+pytest|go[[:space:]]+(test|vet)|cargo[[:space:]]+test|dotnet[[:space:]]+test|mvn[[:space:]]+test|gradle[[:space:]]+test|\./gradlew[[:space:]]+test|bundle[[:space:]]+exec[[:space:]]+rspec|rspec|phpunit|(bash[[:space:]]+)?scripts/sdk|bash[[:space:]]+scripts/ci-gates\.sh|(node|npm|git|gh|python3?|go)[[:space:]]+--version)([[:space:]].*)?$ ]]
-}
-
-bash_is_readonly() {
-  local raw="$1" segment
-  raw="${raw//||/$'\n'}"
-  raw="${raw//&&/$'\n'}"
-  raw="${raw//;/$'\n'}"
-  raw="${raw//|/$'\n'}"
-  while IFS= read -r segment; do
-    bash_segment_ok "$segment" || return 1
-  done <<< "$raw"
 }
 
 has_open_change() {
@@ -914,6 +1006,7 @@ has_open_change() {
 # runs kit commands. Writes are checked against the plan by the shell analysis.
 bash_needs_allowlist() {
   phase_is_ask && return 0
+  is_agent_mode && phase_is_init && return 0
   plan_on || return 1
   has_open_change || return 0
   local count
@@ -1024,7 +1117,8 @@ dispatch_tool() {
   case "$tool" in
     Bash | bash | shell | execute_bash | executeBash | executePwsh | Shell | run_shell_command) check_bash "$cmd" ;;
     Read | read | fs_read | readFile | readMultipleFiles | Grep | grep | grepSearch | Glob | glob | fileSearch | LS | ls | list | listDirectory | NotebookRead | read_file | search | codebase_search) each_file read ;;
-    Edit | Write | MultiEdit | NotebookEdit | fs_write | write | fsWrite | fsAppend | strReplace | deleteFile | Delete | delete | edit | edit_file | write_file) each_file edit ;;
+    Edit | Write | MultiEdit | NotebookEdit | fs_write | write | fsWrite | fsAppend | strReplace | edit | edit_file | write_file) each_file edit native ;;
+    deleteFile | Delete | delete) each_file edit ;;
     apply_patch) check_patch ;;
     *)
       if [[ -n "$cmd" ]]; then
@@ -1037,10 +1131,11 @@ dispatch_tool() {
 }
 
 read -r -d '' SHELL_JS <<'SDK_SHELL_JS' || true
-// Reads a shell command (argv[1]) and prints one line per finding:
+// Reads SDK_CMD and prints one line per finding:
 //   W <path>  the command writes or deletes <path>
 //   D <path>  recursive delete of <path>
-//   S <word>  a word to test as a secret path
+//   S <path>  a path operand to test for secrets
+//   A         not on the read/test/kit allowlist
 //   T         git worktree add
 //   X <why>   block: destructive, unverifiable write, or a kit command agents may not run
 const fs = require('fs');
@@ -1057,19 +1152,25 @@ function lex(text) {
   let seg = { words: [], redirs: [] };
   let word = null;
   let dyn = false;
+  let quoted = false;
   let pendingRedir = null;
   let i = 0;
   const flushWord = () => {
     if (word === null) return;
     if (pendingRedir) {
-      seg.redirs.push({ op: pendingRedir, target: word, dyn });
+      if (pendingRedir === '<<' || pendingRedir === '<<-') {
+        if (!/^[A-Za-z0-9_]+$/.test(word)) throw new Error('unsupported heredoc delimiter');
+        heredocs.push({ tag: word, quoted, tabs: pendingRedir === '<<-' });
+      } else seg.redirs.push({ op: pendingRedir, target: word, dyn });
       pendingRedir = null;
     } else seg.words.push({ v: word, dyn });
     word = null;
     dyn = false;
+    quoted = false;
   };
   const flushSeg = () => {
     flushWord();
+    if (pendingRedir) throw new Error('incomplete redirection');
     if (seg.words.length || seg.redirs.length) segs.push(seg);
     seg = { words: [], redirs: [] };
   };
@@ -1108,16 +1209,19 @@ function lex(text) {
         continue;
       }
       add(text[i + 1] ?? '');
+      quoted = true;
       i += 2;
       continue;
     }
     if (ch === "'") {
+      quoted = true;
       const end = text.indexOf("'", i + 1);
       add(end === -1 ? text.slice(i + 1) : text.slice(i + 1, end));
       i = end === -1 ? text.length : end + 1;
       continue;
     }
     if (ch === '"') {
+      quoted = true;
       i += 1;
       word = word ?? '';
       while (i < text.length && text[i] !== '"') {
@@ -1129,12 +1233,14 @@ function lex(text) {
         if (text.startsWith('$(', i)) {
           i += 2;
           nested.push(readSubst('(', ')'));
+          add('$SUBST');
           dyn = true;
           continue;
         }
         if (text[i] === '`') {
           i += 1;
           nested.push(readSubst('', '`'));
+          add('$SUBST');
           dyn = true;
           continue;
         }
@@ -1180,51 +1286,52 @@ function lex(text) {
     if (/\s/.test(ch)) {
       flushWord();
       if (ch === '\n') {
-        if (heredocs.length) {
-          // skip heredoc bodies
-          for (const tag of heredocs.splice(0)) {
-            const re = new RegExp(`\\n[\\t ]*${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\t ]*(\\n|$)`);
-            const rest = text.slice(i);
-            const m = rest.match(re);
-            i = m ? i + m.index + m[0].length - (m[1] ? 1 : 0) : text.length;
+        // Shell input is data through the exact terminator. Arbitrary expansions
+        // in unquoted heredocs cannot be reviewed as plain text; quote the tag.
+        for (const { tag, quoted, tabs } of heredocs.splice(0)) {
+          let found = false;
+          while (i < text.length) {
+            const start = i + 1;
+            const end = text.indexOf('\n', start);
+            i = end === -1 ? text.length : end;
+            const line = text.slice(start, i);
+            if ((tabs ? line.replace(/^\t+/, '') : line) === tag) { found = true; break; }
+            if (!quoted && /[$`]/.test(line)) throw new Error('quote the heredoc delimiter to use literal text');
           }
+          if (!found) throw new Error('unterminated heredoc');
         }
         flushSeg();
       }
       i += 1;
       continue;
     }
-    const op = text.slice(i).match(/^(\|\||&&|;;|\|&|[;|&()])/);
-    if (op && !(op[0] === '&' && text[i - 1] === '>')) {
-      flushSeg();
-      i += op[0].length;
-      continue;
-    }
-    const redir = text.slice(i).match(/^([0-9]*|&)(>>|>\||>&|>|<<<|<<-?|<>|<)/);
-    if (redir && (word === null || /^[0-9]+$/.test(word))) {
-      if (word !== null) word = null;
+    if (text.startsWith('<(', i) || text.startsWith('>(', i)) throw new Error('process substitution is not supported by the guard');
+    const redir = text.slice(i).match(/^(&>>|&>|>>|>\||>&|>|<<<|<<-?|<>|<&|<)/);
+    if (redir) {
+      // A numeric, unquoted prefix is an fd; otherwise the operator ends the word.
+      if (word !== null && !quoted && /^[0-9]+$/.test(word)) { word = null; dyn = false; }
+      else flushWord();
       i += redir[0].length;
       while (text[i] === ' ' || text[i] === '\t') i += 1;
-      const kind = redir[2];
-      if (kind.startsWith('<<') && kind !== '<<<') {
-        const m = text.slice(i).match(/^(['"]?)([A-Za-z0-9_]+)\1/);
-        if (m) {
-          heredocs.push(m[2]);
-          i += m[0].length;
-        }
-        continue;
-      }
-      if (kind === '>&' && /^[0-9-]/.test(text[i] || '')) {
+      const kind = redir[0];
+      if (['>&', '<&'].includes(kind) && /^[0-9-]/.test(text[i] || '')) {
         while (i < text.length && /[0-9-]/.test(text[i])) i += 1;
         continue;
       }
       pendingRedir = kind;
       continue;
     }
+    const op = text.slice(i).match(/^(\|\||&&|;;|\|&|[;|&()])/);
+    if (op) {
+      flushSeg();
+      i += op[0].length;
+      continue;
+    }
     add(ch);
     i += 1;
   }
   flushSeg();
+  if (heredocs.length || pendingRedir) throw new Error('incomplete redirection');
   return segs;
 }
 
@@ -1305,13 +1412,88 @@ function flagsOf(args) {
 
 function sdkSub(args) {
   const { rest, flags } = flagsOf(args);
-  if (flags.includes('--force')) return 'X sdk --force rewrites kit files. A person runs setup';
+  if (args[0] === 'init' && args.length === 2 && ['--plan', '--apply', '--finish', '--review'].includes(args[1])) return '';
+  if (args[0] === 'init' && args.length === 3 && args[1] === '--verify' && /^(?:BUILD|FORMAT|LINT|TEST|TYPECHECK)_CMD=.+$/.test(args[2])) return '';
+  if (flags.includes('--force')) return 'X sdk --force rewrites kit files. A person runs it';
   const sub = rest[0] || (flags.find((flag) => AGENT_SDK.has(flag)) ?? '');
   if (!sub) return 'X sdk setup is run by a person, not the agent';
+  if (sub === 'phase' && rest[1] === 'init' && !(args.length === 2 && args[0] === 'phase' && args[1] === 'init')) return 'X use sdk phase init in the current checkout';
   if (!AGENT_SDK.has(sub) && !((sub === 'level' || sub === 'modules') && rest.length === 1)) {
     return `X sdk ${sub} changes the kit setup (levels, modules, ruleset). A person runs it`;
   }
   return '';
+}
+
+// Only a known package-manager test/typecheck shape is eligible. A string in
+// commands.env is not itself an authorization to execute arbitrary shell code.
+function configuredPnpmCommand(argv) {
+  if (argv[0] !== 'pnpm') return false;
+  const filtered = argv[1] === '--filter';
+  if (filtered && !/^@?[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(argv[2] || '')) return false;
+  const action = argv.slice(filtered ? 3 : 1).join(' ');
+  const test = filtered && ['test', 'run test'].includes(action);
+  const typecheck = action === 'exec tsc --noEmit';
+  if (!test && !typecheck) return false;
+  try {
+    const file = fs.readFileSync('scripts/commands.env', 'utf8');
+    const key = test ? 'TEST_CMD=' : 'TYPECHECK_CMD=';
+    const raw = file.split(/\r?\n/).find(line => line.startsWith(key));
+    const value = raw?.slice(key.length).replace(/\s+# guessed by setup\s*$/i, '').trim();
+    return value === argv.join(' ');
+  } catch { return false; }
+}
+
+function allowedBeforeApproval(seg) {
+  if (!seg.words.length || seg.words[0].dyn || /\s/.test(seg.words[0].v)) return false;
+  const words = seg.words.map(w => w.v);
+  const [cmd, ...args] = words;
+  if (cmd === 'find' && args.some(a => /^-(?:exec|ok|delete|fprint|fls)/.test(a))) return false;
+  if (cmd === 'sort' && args.some(a => /^-(?:o|-[^=]*output)(?:.|$)/.test(a))) return false;
+  if (cmd === 'uniq' && args.filter(a => !a.startsWith('-')).length > 1) return false;
+  if (cmd === 'sed' && (args.length < 2 || !/^(?:[0-9]+(?:,[0-9]+)?|\$)p$/.test(args[1]))) return false;
+  if (cmd === 'bash' && args[0] === 'scripts/ci-gates.sh' &&
+      (args.length > 2 || (args[1] && !/^(?:format|lint|typecheck|test|build|diff|mutation|trace|boundary|prune|plan|lane|all)$/.test(args[1])))) return false;
+  if (cmd === 'command' && args[0] === 'npx' && ['vitest', 'jest'].includes(args[1])) return true;
+  if (configuredPnpmCommand(words)) return true;
+  // Only a strict command name or prefix can enter here. Spaces/operators inside
+  // argument values are data; the lexer already handled unquoted operators.
+  return /^(cat|ls|rg|grep|egrep|fgrep|echo|printf|pwd|head|tail|wc|true|false|find|tree|stat|file|du|df|which|type|date|sort|uniq|cut|tr|diff|cmp|jq|basename|dirname|realpath|readlink|sed\s+-n|command\s+-v|git\s+(status|diff|log|rev-parse|branch|show|fetch|ls-files|grep|blame|remote|worktree\s+list|config\s+--get|merge-base|describe|shortlog)|gh\s+(pr|issue|run)\s+(view|list|status|diff|checks)|gh\s+auth\s+status|(npm|pnpm|bun)\s+(test|run\s+test([:-][A-Za-z0-9:_-]*)?|ls)|yarn\s+test|npx\s+(vitest|jest)|pytest|python3?\s+-m\s+pytest|go\s+(test|vet)|cargo\s+test|dotnet\s+test|mvn\s+test|gradle\s+test|\.\/gradlew\s+test|bundle\s+exec\s+rspec|rspec|phpunit|(bash\s+)?scripts\/sdk|bash\s+scripts\/ci-gates\.sh|(node|npm|git|gh|python3?|go)\s+--version)(\s[\s\S]*)?$/.test(words.join(' '));
+}
+
+function secretPathOperand(path) {
+  emit('S', path);
+  if (globHitsSecret(path)) emit('X', `secret read (glob ${path} matches a secret file)`);
+}
+
+// grep's pattern argument (-e or the first positional argument) is not a file;
+// -f takes a file, as do input paths after the pattern.
+function searchPathOperands(args) {
+  let hasPattern = false;
+  let options = true;
+  for (let k = 0; k < args.length; k += 1) {
+    const arg = args[k];
+    if (options && arg === '--') { options = false; continue; }
+    if (options && /^(?:-[iEFGPrvwnHzoqcxUas]*e|--regexp)(?:=.*)?$/.test(arg)) {
+      if (!arg.includes('=')) k += 1;
+      hasPattern = true;
+    } else if (options && /^-[iEFGPrvwnHzoqcxUas]*e./.test(arg)) {
+      hasPattern = true;
+    } else if (options && /^(?:-[iEFGPrvwnHzoqcxUas]*f|--file)(?:=.*)?$/.test(arg)) {
+      const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : args[++k];
+      if (value) secretPathOperand(value);
+      hasPattern = true;
+    } else if (options && /^-[iEFGPrvwnHzoqcxUas]*f./.test(arg)) {
+      secretPathOperand(arg.replace(/^-[iEFGPrvwnHzoqcxUas]*f/, ''));
+      hasPattern = true;
+    } else if (options && /^-(?:g|-glob|-iglob)(?:=.*)?$/.test(arg)) {
+      const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : args[++k];
+      if (value) secretPathOperand(value);
+    } else if (options && arg.startsWith('-') && arg !== '-') {
+      const at = arg.indexOf('=');
+      if (at > 0) secretPathOperand(arg.slice(at + 1));
+    } else if (!hasPattern) hasPattern = true;
+    else secretPathOperand(arg);
+  }
 }
 
 function analyze(text, depth) {
@@ -1323,27 +1505,24 @@ function analyze(text, depth) {
   heredocs = [];
   const segs = lex(text);
   const inner = nested;
-  for (const seg of segs) segment(seg, depth);
+  for (const seg of segs) {
+    if (!allowedBeforeApproval(seg)) emit('A', '');
+    segment(seg, depth);
+  }
   for (const sub of inner) analyze(sub, depth + 1);
 }
 
 function segment(seg, depth) {
   for (const r of seg.redirs) {
     const target = expand({ v: r.target });
-    emit('S', target);
-    if (r.op === '<' || r.op === '<<<') continue;
+    if (r.op === '<<<') continue;
+    secretPathOperand(target);
+    if (r.op === '<' || r.op === '<&') continue;
     if (['/dev/null', '/dev/stdout', '/dev/stderr'].includes(target)) continue;
     if (r.dyn && /\$/.test(target)) emit('X', `cannot tell where ${r.target} points; write files with the Edit tool`);
     else emit('W', target);
   }
   let words = seg.words.map((w) => ({ ...w, v: expand(w) }));
-  for (const w of words) {
-    emit('S', w.v);
-    const eq = w.v.indexOf('=');
-    if (eq > 0) emit('S', w.v.slice(eq + 1));
-    for (const m of w.v.matchAll(/[A-Za-z0-9_./~-]*\.env(?:\.[A-Za-z0-9_-]+)?/g)) emit('S', m[0]);
-    if (globHitsSecret(w.v)) emit('X', `secret read (glob ${w.v} matches a secret file)`);
-  }
   while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0].v)) {
     const [name, ...value] = words[0].v.split('=');
     vars[name] = value.join('=');
@@ -1359,6 +1538,14 @@ function segment(seg, depth) {
   const name = words[0].v.split('/').pop();
   const args = words.slice(1).map((w) => w.v);
   const { flags, rest } = flagsOf(args);
+  if (['rg', 'grep', 'egrep', 'fgrep'].includes(name)) searchPathOperands(args);
+  else if (!['echo', 'printf', 'export', 'declare', 'local', 'readonly'].includes(name)) {
+    for (const arg of args) {
+      secretPathOperand(arg);
+      const at = arg.indexOf('=');
+      if (at > 0) secretPathOperand(arg.slice(at + 1));
+    }
+  }
   const write = (p) => emit('W', p);
   if (name === 'export' || name === 'declare' || name === 'local' || name === 'readonly') {
     for (const a of args) if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(a)) vars[a.split('=')[0]] = a.split('=').slice(1).join('=');
@@ -1446,24 +1633,32 @@ function segment(seg, depth) {
     if (sub === 'checkout' && !subArgs.includes('--') && split.rest.length > 1) for (const p of split.rest.slice(1)) write(p);
     if (sub === 'apply' || sub === 'am') emit('X', `git ${sub} writes files from a patch; edit them with the Edit tool`);
     if (sub === 'clean' && split.flags.some((f) => /f/.test(f) || f === '--force')) emit('X', 'destructive command (git clean)');
-    if (sub === 'worktree' && split.rest[0] === 'add') emit('T', 'add');
+    if (sub === 'worktree' && subArgs[0] === 'add') {
+      let k = 1;
+      const consumesValue = new Set(['-b', '-B', '--reason']);
+      while (k < subArgs.length && subArgs[k].startsWith('-')) {
+        if (subArgs[k] === '--') { k += 1; break; }
+        k += consumesValue.has(subArgs[k]) ? 2 : 1;
+      }
+      emit('T', subArgs[k] || '');
+    }
     return;
   }
   if (['bash', 'sh', 'zsh', 'dash', 'ksh'].includes(name)) {
     const c = flags.findIndex((f) => /^-[A-Za-z]*c$/.test(f));
     if (c !== -1) {
       const idx = args.indexOf(flags[c]);
-      if (args[idx + 1] !== undefined) analyze(args[idx + 1], 1);
+      if (args[idx + 1] !== undefined) analyze(args[idx + 1], depth + 1);
       return;
     }
     if (rest[0] && /(^|\/)scripts\/sdk$/.test(rest[0])) {
-      const why = sdkSub(rest.slice(1));
+      const why = sdkSub(args.slice(args.indexOf(rest[0]) + 1));
       if (why) emit('X', why.slice(2));
     }
     return;
   }
   if (name === 'eval') {
-    analyze(args.join(' '), 1);
+    analyze(args.join(' '), depth + 1);
     return;
   }
   if (name === 'sdk' || name === 'specs-driven-kit' || (/(^|\/)scripts\/sdk$/.test(words[0].v))) {
@@ -1481,7 +1676,11 @@ function segment(seg, depth) {
   }
   if (['node', 'nodejs', 'deno', 'bun', 'python', 'python3', 'php', 'ruby', 'perl', 'osascript', 'pwsh'].includes(name) || /^python3(\.[0-9]+)?$/.test(name)) {
     const k = args.findIndex((a) => ['-e', '--eval', '-p', '--print', '-c', '-r', 'eval', '-E', '-Command'].includes(a));
-    if (k !== -1 && args[k + 1] !== undefined && WRITE_API.test(args[k + 1])) inline(args[k + 1]);
+    if (k !== -1 && args[k + 1] !== undefined) {
+      const code = args[k + 1];
+      for (const p of pathLiterals(code)) secretPathOperand(p);
+      if (WRITE_API.test(code)) inline(code);
+    }
   }
 }
 

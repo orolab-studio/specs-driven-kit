@@ -21,7 +21,10 @@ function unquote(value) {
 export function parseConfig(text) {
   const config = { areas: [], owners: [], modules: {} };
   let section = null;
+  let previous = '';
   for (const raw of text.replace(/\r\n/g, '\n').split('\n')) {
+    const marker = previous.trim();
+    previous = raw;
     if (!raw.trim() || raw.trim().startsWith('#')) continue;
     if (raw.trim() === 'areas:') {
       section = 'areas';
@@ -77,7 +80,11 @@ export function parseConfig(text) {
     }
     if (section === 'modules' && raw.startsWith('  ') && !raw.startsWith('   -')) {
       const match = raw.trim().match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
-      if (match) config.modules[match[1]] = unquote(match[2]);
+      if (match) {
+        const value = unquote(match[2]);
+        config.modules[match[1]] = value;
+        if (marker === moduleGuess(match[1], value)) (config.moduleGuesses ||= {})[match[1]] = value;
+      }
       continue;
     }
     if ((section === 'review' || section === 'limits') && raw.startsWith('  ') && !raw.trim().startsWith('- ')) {
@@ -149,7 +156,9 @@ export function limitsOf(config) {
   return out;
 }
 
-const CONFIG_RESERVED = new Set(['schema', 'tool', 'tools', 'components', 'platforms', 'owner', 'owners', 'areas', 'modules', 'levels', 'review', 'limits', 'migratedFrom']);
+export const moduleGuess = (key, value) => `# guessed by setup: modules.${key}=${value}`;
+
+const CONFIG_RESERVED = new Set(['schema', 'tool', 'tools', 'components', 'platforms', 'owner', 'owners', 'areas', 'modules', 'moduleGuesses', 'levels', 'review', 'limits', 'migratedFrom']);
 
 export function writeConfig(config) {
   const extras = Object.entries(config).filter(
@@ -171,7 +180,10 @@ export function writeConfig(config) {
     'areas:',
     ...config.areas.map((area) => `  - ${area}`),
     'modules:',
-    ...Object.entries(config.modules || {}).map(([key, value]) => `  ${key}: ${JSON.stringify(value)}`),
+    ...Object.entries(config.modules || {}).flatMap(([key, value]) => [
+      ...(config.moduleGuesses?.[key] === value ? [`  ${moduleGuess(key, value)}`] : []),
+      `  ${key}: ${JSON.stringify(value)}`,
+    ]),
     'review:',
     `  maxAutoRuns: ${maxAutoRuns}`,
     '# [estimate] values from the Level-Up spec. Tune them for your team.',
